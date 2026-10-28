@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="oteam-avatar-title">
+  <title id="oteam-avatar-title">oteam app icon</title>
+  <rect width="512" height="512" rx="116" fill="#11151C"/>
+  <g transform="translate(121 121) scale(1.646341463414634)">
+  <path d="M56.6 22.17A65 65 0 0 1 107.4 22.17" stroke="#FF5A5F" stroke-width="34" stroke-linecap="round" fill="none"/>
+  <path d="M141.83 56.6A65 65 0 0 1 141.83 107.4" stroke="#FFB020" stroke-width="34" stroke-linecap="round" fill="none"/>
+  <path d="M107.4 141.83A65 65 0 0 1 56.6 141.83" stroke="#12CE86" stroke-width="34" stroke-linecap="round" fill="none"/>
+  <path d="M22.17 107.4A65 65 0 0 1 22.17 56.6" stroke="#2E7DFF" stroke-width="34" stroke-linecap="round" fill="none"/>
+  </g>
+</svg>

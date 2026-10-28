@@ -1,0 +1,7 @@
+xujinglei-subtitle.woff2
+
+This is a 10-glyph subset (让AI在企业里真干活) of 方正静蕾简体 / FZJingLeiS-R-GB,
+copyright Beijing Founder Electronics Co., Ltd. It is bundled here solely to render
+the oteam slogan. Commercial use and web embedding of 方正静蕾体 require a license
+from Founder (https://www.foundertype.com/). Replace this file with your licensed
+full font (keeping the same file name) or regenerate the subset for new copy.

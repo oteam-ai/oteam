@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>oteam 系统架构</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&family=Noto+Serif:ital@0;1&family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@400&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f7f6f3;
+      --color-ink:     #11151c;
+      --color-muted:   #475066;
+      --color-soft:    #5d6678;
+      --color-accent:  #d22b31;
+      --color-link:    #1d5fd6;
+      --font-sans:     'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif SC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    .caption {
+      font-size: 13px;
+      color: var(--color-soft);
+      margin-top: 1.25rem;
+      line-height: 1.7;
+    }
+
+    svg { width: 100%; min-width: 1120px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Architecture · oteam monorepo</p>
+    <h1>oteam 系统架构</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1120 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="oteam-architecture-title oteam-architecture-desc">
+        <title id="oteam-architecture-title">oteam 系统架构</title>
+        <desc id="oteam-architecture-desc">多用户 AI agent 应用 oteam 的架构总览：Next.js 前端经服务端代理调用 NestJS API，鉴权后由 AgentGateway 把会话分发到 CLI、Pi 两种适配器，消息经 Prisma 存入 SQLite，并通过 WebSocket 广播进度。</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#475066"/></marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#d22b31"/></marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1d5fd6"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f7f6f3"/>
+
+        <!-- ===== Zones (drawn first) ===== -->
+        <rect x="32" y="96" width="232" height="296" rx="8" fill="rgba(17,21,28,0.02)" stroke="rgba(17,21,28,0.10)" stroke-width="0.8"/>
+        <rect x="110" y="100" width="76" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="148" y="109" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">WEB · APPS/WEB</text>
+
+        <rect x="380" y="96" width="316" height="368" rx="8" fill="rgba(17,21,28,0.02)" stroke="rgba(17,21,28,0.10)" stroke-width="0.8"/>
+        <rect x="474" y="100" width="128" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="538" y="109" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">API · APPS/API · NESTJS</text>
+
+        <rect x="732" y="116" width="272" height="296" rx="8" fill="rgba(17,21,28,0.02)" stroke="rgba(17,21,28,0.10)" stroke-width="0.8"/>
+        <rect x="782" y="120" width="172" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="868" y="129" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.14em">AGENT ADAPTERS · AGENTS/ADAPTERS</text>
+
+        <!-- ===== Arrows (before nodes) ===== -->
+
+        <!-- 1 · UI -> Next proxy: POST /api/chat -->
+        <path d="M 148,204 V 296" fill="none" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="156" y="240" width="76" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="194" y="249" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">POST /API/CHAT</text>
+
+        <!-- 2 · UI -> API: REST -->
+        <path d="M 244,156 H 404" fill="none" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="300" y="136" width="48" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="324" y="145" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REST API</text>
+
+        <!-- 3 · Next proxy -> API: SSE -->
+        <path d="M 244,328 H 316 Q 324,328 324,320 V 196 Q 324,188 332,188 H 404" fill="none" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <rect x="332" y="250" width="32" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="348" y="259" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SSE</text>
+
+        <!-- 4 · API -> UI: WebSocket broadcast (dashed) -->
+        <path d="M 612,136 V 72 Q 612,64 604,64 H 204 Q 196,64 196,72 V 136" fill="none" stroke="#1d5fd6" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow-link)"/>
+        <rect x="304" y="44" width="72" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="340" y="53" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">WEBSOCKET /WS</text>
+
+        <!-- 5 · API -> Gateway: run() (accent, headline path) -->
+        <path d="M 526,212 V 252" fill="none" stroke="#d22b31" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <rect x="482" y="218" width="36" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="500" y="227" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">RUN()</text>
+
+        <!-- 6 · Gateway -> API: yielded events (dashed return) -->
+        <path d="M 550,252 V 212" fill="none" stroke="#475066" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <rect x="558" y="218" width="36" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="576" y="227" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YIELD</text>
+
+        <!-- 7 · API -> SQLite: Prisma -->
+        <path d="M 420,212 V 388" fill="none" stroke="#475066" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="428" y="334" width="40" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="448" y="343" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PRISMA</text>
+
+        <!-- 8 · Gateway -> CLI adapter -->
+        <path d="M 640,268 H 700 Q 708,268 708,252 V 232 Q 708,224 716,224 H 756" fill="none" stroke="#475066" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <rect x="716" y="206" width="40" height="12" rx="2" fill="#f7f6f3"/>
+        <text x="736" y="215" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">EVENTS</text>
+
+        <!-- 9 · Gateway -> Pi adapter -->
+        <path d="M 640,284 H 716 Q 724,284 724,300 V 316 Q 724,324 732,324 H 756" fill="none" stroke="#475066" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- ===== Nodes ===== -->
+
+        <!-- Chat UI (input) -->
+        <rect x="52" y="136" width="192" height="68" rx="6" fill="#f7f6f3"/>
+        <rect x="52" y="136" width="192" height="68" rx="6" fill="rgba(71,80,102,0.10)" stroke="#5d6678" stroke-width="1"/>
+        <rect x="60" y="142" width="36" height="12" rx="2" fill="transparent" stroke="rgba(93,102,120,0.40)" stroke-width="0.8"/>
+        <text x="78" y="151" fill="rgba(93,102,120,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLIENT</text>
+        <text x="148" y="176" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">聊天界面</text>
+        <text x="148" y="192" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">apps/web · chat-panel.tsx</text>
+
+        <!-- Next.js server proxy -->
+        <rect x="52" y="296" width="192" height="64" rx="6" fill="#f7f6f3"/>
+        <rect x="52" y="296" width="192" height="64" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+        <rect x="60" y="302" width="32" height="12" rx="2" fill="transparent" stroke="rgba(17,21,28,0.40)" stroke-width="0.8"/>
+        <text x="76" y="311" fill="rgba(17,21,28,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ROUTE</text>
+        <text x="148" y="330" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Next 服务端代理</text>
+        <text x="148" y="346" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">app/api/chat · streamText</text>
+
+        <!-- NestJS API core -->
+        <rect x="404" y="136" width="268" height="76" rx="6" fill="#f7f6f3"/>
+        <rect x="404" y="136" width="268" height="76" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+        <rect x="412" y="142" width="28" height="12" rx="2" fill="transparent" stroke="rgba(17,21,28,0.40)" stroke-width="0.8"/>
+        <text x="426" y="151" fill="rgba(17,21,28,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+        <text x="538" y="170" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">NestJS API</text>
+        <text x="538" y="188" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chat · agents · conversations · auth</text>
+        <text x="538" y="202" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">AuthGuard · Bearer / Cookie</text>
+
+        <!-- AgentGateway (focal) -->
+        <rect x="436" y="252" width="204" height="64" rx="6" fill="#f7f6f3"/>
+        <rect x="436" y="252" width="204" height="64" rx="6" fill="rgba(210,43,49,0.08)" stroke="#d22b31" stroke-width="1"/>
+        <rect x="444" y="258" width="44" height="12" rx="2" fill="transparent" stroke="rgba(210,43,49,0.40)" stroke-width="0.8"/>
+        <text x="466" y="267" fill="rgba(210,43,49,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">GATEWAY</text>
+        <text x="538" y="286" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">AgentGateway</text>
+        <text x="538" y="302" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">gateway.run() · ChatStreamEvent</text>
+
+        <!-- SQLite store -->
+        <rect x="404" y="388" width="188" height="56" rx="6" fill="#f7f6f3"/>
+        <rect x="404" y="388" width="188" height="56" rx="6" fill="rgba(17,21,28,0.05)" stroke="#475066" stroke-width="1"/>
+        <rect x="412" y="394" width="32" height="12" rx="2" fill="transparent" stroke="rgba(71,80,102,0.40)" stroke-width="0.8"/>
+        <text x="428" y="403" fill="rgba(71,80,102,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+        <text x="498" y="420" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">SQLite</text>
+        <text x="498" y="436" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">Prisma · schema.prisma</text>
+
+        <!-- CLI adapter -->
+        <rect x="756" y="196" width="208" height="56" rx="6" fill="#f7f6f3"/>
+        <rect x="756" y="196" width="208" height="56" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+        <rect x="764" y="202" width="44" height="12" rx="2" fill="transparent" stroke="rgba(17,21,28,0.40)" stroke-width="0.8"/>
+        <text x="786" y="211" fill="rgba(17,21,28,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ADAPTER</text>
+        <text x="860" y="228" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">CLI 适配器</text>
+        <text x="860" y="244" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">cli.adapter.ts · spawn</text>
+
+        <!-- Pi adapter -->
+        <rect x="756" y="296" width="208" height="56" rx="6" fill="#f7f6f3"/>
+        <rect x="756" y="296" width="208" height="56" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+        <rect x="764" y="302" width="44" height="12" rx="2" fill="transparent" stroke="rgba(17,21,28,0.40)" stroke-width="0.8"/>
+        <text x="786" y="311" fill="rgba(17,21,28,0.80)" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">ADAPTER</text>
+        <text x="860" y="328" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Pi 适配器</text>
+        <text x="860" y="344" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">pi.adapter.ts · pi-coding-agent</text>
+
+        <!-- ===== Legend (horizontal bottom strip) ===== -->
+        <line x1="32" y1="496" x2="1088" y2="496" stroke="rgba(17,21,28,0.12)" stroke-width="0.8"/>
+        <text x="32" y="520" fill="#475066" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+
+        <rect x="104" y="504" width="16" height="16" rx="3" fill="rgba(71,80,102,0.10)" stroke="#5d6678" stroke-width="1"/>
+        <text x="128" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">客户端</text>
+
+        <rect x="200" y="504" width="16" height="16" rx="3" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+        <text x="224" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">服务</text>
+
+        <rect x="276" y="504" width="16" height="16" rx="3" fill="rgba(210,43,49,0.08)" stroke="#d22b31" stroke-width="1"/>
+        <text x="300" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">焦点</text>
+
+        <rect x="348" y="504" width="16" height="16" rx="3" fill="rgba(17,21,28,0.05)" stroke="#475066" stroke-width="1"/>
+        <text x="372" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">存储</text>
+
+        <line x1="424" y1="512" x2="460" y2="512" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <text x="468" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">HTTP · SSE · WS</text>
+
+        <line x1="592" y1="512" x2="628" y2="512" stroke="#d22b31" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+        <text x="636" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">主调用流</text>
+
+        <line x1="716" y1="512" x2="752" y2="512" stroke="#475066" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+        <text x="760" y="517" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">异步 · 返回</text>
+
+      </svg>
+    </div>
+
+    <p class="caption">packages/shared 定义 API 契约与 ChatStreamEvent 等共享类型；前后端均内置 i18n（zh-CN / en）。WebSocket /ws 通道暂未接入 AuthGuard 鉴权，为后续迭代项。</p>
+  </div>
+</body>
+</html>

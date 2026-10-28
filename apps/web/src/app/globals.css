@@ -1,0 +1,355 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@plugin "@tailwindcss/typography";
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --radius: 0.625rem;
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.145 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.145 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.985 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.396 0.141 25.723);
+  --destructive-foreground: oklch(0.985 0 0);
+  --border: oklch(0.269 0 0);
+  --input: oklch(0.269 0 0);
+  --ring: oklch(0.439 0 0);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+}
+
+/* ── oteam brand ─────────────────────────────────────────────────────────── */
+
+:root {
+  --oteam-red: #df1419;
+  --oteam-yellow: #fbc412;
+  --oteam-green: #089446;
+  --oteam-blue: #075fab;
+  --oteam-slogan: #46505e;
+  /* left-rail hover: light grey block from the reference row */
+  --oteam-nav-hover: #eff1f2;
+  --oteam-nav-hover-foreground: var(--foreground);
+}
+
+.dark {
+  --oteam-slogan: #b9c1ce;
+  /* dark mode keeps the neutral accent hover */
+  --oteam-nav-hover: var(--accent);
+  --oteam-nav-hover-foreground: var(--accent-foreground);
+}
+
+@font-face {
+  font-family: 'Xu Jinglei';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/xujinglei-subtitle.woff2') format('woff2');
+}
+
+/* full-screen boot splash */
+.oteam-splash {
+  --oteam-lockup: clamp(60px, 7.4vw, 96px);
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background-color: var(--background);
+  color: var(--foreground);
+  transition: opacity 260ms ease;
+}
+
+.oteam-splash--leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.oteam-splash::before {
+  content: '';
+  position: absolute;
+  width: min(72vmin, 640px);
+  aspect-ratio: 1;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 180deg,
+    rgba(223, 20, 25, 0.07),
+    rgba(251, 196, 18, 0.07),
+    rgba(8, 148, 70, 0.06),
+    rgba(7, 95, 171, 0.07),
+    rgba(223, 20, 25, 0.07)
+  );
+  filter: blur(90px);
+  opacity: 0.55;
+  pointer-events: none;
+}
+
+/* brand lockup: four-color O + "team" wordmark; size it via --oteam-lockup */
+.oteam-lockup {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--oteam-lockup) * 0.1595);
+}
+
+.oteam-lockup__mark {
+  display: block;
+  width: var(--oteam-lockup);
+  height: var(--oteam-lockup);
+  overflow: visible;
+}
+
+/* "team" wordmark lifted out of the supplied logo bitmap as an alpha mask,
+   so it inherits the current text color in light and dark themes. */
+.oteam-lockup__wordmark {
+  display: block;
+  width: calc(var(--oteam-lockup) * 3.362);
+  height: calc(var(--oteam-lockup) * 1.1104);
+  background-color: currentColor;
+  transform: translateY(calc(var(--oteam-lockup) * -0.0368));
+  -webkit-mask-image: url('/brand/oteam-wordmark.png');
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-image: url('/brand/oteam-wordmark.png');
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* boot splash */
+.oteam-splash__lockup {
+  animation: oteam-splash-rise 550ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+/* left rail: the splash brand block at nav scale */
+.oteam-sidebar-brand {
+  --oteam-lockup: 22px;
+}
+
+.oteam-sidebar-slogan {
+  font-family: 'Xu Jinglei', '方正静蕾简体', 'FZJingLeiS-R-GB', cursive;
+  font-size: 15px;
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  color: var(--oteam-slogan);
+  white-space: nowrap;
+}
+
+.oteam-splash__slogan {
+  position: relative;
+  margin: calc(var(--oteam-lockup) * 0.36) 0 0;
+  font-family: 'Xu Jinglei', '方正静蕾简体', 'FZJingLeiS-R-GB', cursive;
+  font-size: clamp(21px, 2.3vw, 28px);
+  line-height: 1.4;
+  letter-spacing: 0.06em;
+  color: var(--oteam-slogan);
+  animation: oteam-splash-rise 700ms 120ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+@keyframes oteam-splash-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* four-color O: four 0.5s strokes, one 2s loop, then repaint */
+.oteam-o--animated .oteam-o__fill {
+  animation: oteam-o-cycle 2s linear infinite;
+}
+
+.oteam-o--animated .oteam-o__fill path {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+}
+
+.oteam-o--animated .oteam-o__arc--1 {
+  animation: oteam-o-fill-1 2s linear infinite;
+}
+
+.oteam-o--animated .oteam-o__arc--2 {
+  animation: oteam-o-fill-2 2s linear infinite;
+}
+
+.oteam-o--animated .oteam-o__arc--3 {
+  animation: oteam-o-fill-3 2s linear infinite;
+}
+
+.oteam-o--animated .oteam-o__arc--4 {
+  animation: oteam-o-fill-4 2s linear infinite;
+}
+
+@keyframes oteam-o-cycle {
+  0% {
+    opacity: 0;
+  }
+  2%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes oteam-o-fill-1 {
+  0% {
+    stroke-dashoffset: 100;
+  }
+  21%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes oteam-o-fill-2 {
+  0%,
+  21% {
+    stroke-dashoffset: 100;
+  }
+  42%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes oteam-o-fill-3 {
+  0%,
+  42% {
+    stroke-dashoffset: 100;
+  }
+  63%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes oteam-o-fill-4 {
+  0%,
+  63% {
+    stroke-dashoffset: 100;
+  }
+  84%,
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+
+/* long workspace titles loop left while the row is hovered */
+@keyframes oteam-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.oteam-marquee {
+  animation-name: oteam-marquee;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+}
+
+.oteam-marquee-window {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 7%, #000 93%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oteam-marquee {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oteam-splash__lockup,
+  .oteam-splash__slogan {
+    animation: none;
+  }
+
+  .oteam-o--animated .oteam-o__fill {
+    animation: none;
+    opacity: 1;
+  }
+
+  .oteam-o--animated .oteam-o__fill path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}

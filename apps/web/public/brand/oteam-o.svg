@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200" viewBox="0 0 200 200" fill="none" role="img" aria-labelledby="oteam-o-title">
+  <title id="oteam-o-title">oteam — four-color O</title>
+  <path d="M 8.42 100.00 A 91.58 91.58 0 0 1 100.00 8.42" stroke="#DF1419" stroke-width="8.83" fill="none"/>
+  <path d="M 100.00 8.42 A 91.58 91.58 0 0 1 191.58 100.00" stroke="#FBC412" stroke-width="8.83" fill="none"/>
+  <path d="M 191.58 100.00 A 91.58 91.58 0 0 1 100.00 191.58" stroke="#089446" stroke-width="8.83" fill="none"/>
+  <path d="M 100.00 191.58 A 91.58 91.58 0 0 1 8.42 100.00" stroke="#075FAB" stroke-width="8.83" fill="none"/>
+</svg>
