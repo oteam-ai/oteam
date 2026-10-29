@@ -21,6 +21,8 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** Square avatar as a data URL, or null when the user has none. */
+  avatar: string | null;
   createdAt: string;
 }
 

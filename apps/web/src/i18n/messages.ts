@@ -51,6 +51,11 @@ export const en = {
   'settings.saved': 'Saved',
   'settings.passwordHint': 'Leave blank to keep the current password',
   'settings.updateFailed': 'Failed to update profile',
+  'settings.avatar.change': 'Change photo',
+  'settings.edit': 'Edit',
+  'settings.cancel': 'Cancel',
+  'settings.avatar.remove': 'Remove',
+  'settings.avatar.invalid': 'Choose a PNG, JPG or WebP image.',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -108,6 +113,11 @@ export const zh: Record<MessageKey, string> = {
   'settings.saved': '已保存',
   'settings.passwordHint': '留空则不修改密码',
   'settings.updateFailed': '更新资料失败',
+  'settings.avatar.change': '更换头像',
+  'settings.edit': '编辑',
+  'settings.cancel': '取消',
+  'settings.avatar.remove': '移除',
+  'settings.avatar.invalid': '请选择 PNG、JPG 或 WebP 图片',
 };
 
 export type Locale = 'en' | 'zh';

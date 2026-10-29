@@ -353,3 +353,12 @@
     stroke-dashoffset: 0;
   }
 }
+
+/* settings dialog: every clickable control shows the clickable cursor */
+.oteam-settings-dialog :is(button, a, [role='option'], label[for]) {
+  cursor: pointer;
+}
+
+.oteam-settings-dialog :is(button:disabled) {
+  cursor: default;
+}

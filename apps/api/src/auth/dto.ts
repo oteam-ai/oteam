@@ -1,4 +1,11 @@
-import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsEmail,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class RegisterDto {
   @IsEmail()
@@ -39,4 +46,11 @@ export class UpdateProfileDto {
   @MinLength(8)
   @MaxLength(128)
   password?: string;
+
+  /** Data URL of a square avatar; an empty string clears it. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(150_000)
+  @Matches(/^$|^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/)
+  avatar?: string;
 }

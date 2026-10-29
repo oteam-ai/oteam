@@ -45,7 +45,12 @@ export const api = {
       body: JSON.stringify({ name, email, password }),
     }),
   me: () => request<{ user: User }>('/auth/me'),
-  updateProfile: (data: { name?: string; email?: string; password?: string }) =>
+  updateProfile: (data: {
+    name?: string;
+    email?: string;
+    password?: string;
+    avatar?: string;
+  }) =>
     request<{ user: User }>('/auth/profile', {
       method: 'PATCH',
       body: JSON.stringify(data),

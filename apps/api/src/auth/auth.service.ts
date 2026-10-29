@@ -12,6 +12,7 @@ import type { RequestUser } from './current-user.decorator';
 import type { LoginDto, RegisterDto, UpdateProfileDto } from './dto';
 
 export interface PublicUser extends RequestUser {
+  avatar: string | null;
   createdAt: string;
 }
 
@@ -93,11 +94,19 @@ export class AuthService {
         throw new ConflictException(this.i18n.t('auth.emailRegistered'));
       }
     }
-    const data: { name?: string; email?: string; passwordHash?: string } = {};
+    const data: {
+      name?: string;
+      email?: string;
+      passwordHash?: string;
+      avatar?: string | null;
+    } = {};
     if (dto.name !== undefined) data.name = dto.name;
     if (dto.email !== undefined) data.email = dto.email;
     if (dto.password !== undefined) {
       data.passwordHash = await bcrypt.hash(dto.password, 10);
+    }
+    if (dto.avatar !== undefined) {
+      data.avatar = dto.avatar === '' ? null : dto.avatar;
     }
     const user = await this.prisma.user.update({ where: { id: userId }, data });
     return this.toPublic(user);
@@ -123,12 +132,14 @@ export class AuthService {
     id: string;
     email: string;
     name: string;
+    avatar: string | null;
     createdAt: Date;
   }): PublicUser {
     return {
       id: user.id,
       email: user.email,
       name: user.name,
+      avatar: user.avatar,
       createdAt: user.createdAt.toISOString(),
     };
   }
