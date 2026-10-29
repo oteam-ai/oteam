@@ -35,6 +35,17 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export interface ModelProviderConfig {
+  key: string;
+  name: string;
+  custom: boolean;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
 export type MessageRole = 'user' | 'assistant' | 'system';
 
 export interface Message {

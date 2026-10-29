@@ -29,9 +29,10 @@ import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/messages';
+import { ModelsIcon, ModelsSection } from './models-section';
 import { cn } from '@/lib/utils';
 
-type SettingsTab = 'profile' | 'general';
+type SettingsTab = 'profile' | 'general' | 'models';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -438,6 +439,7 @@ export function SettingsDialog({
   const tabs = [
     { key: 'profile' as const, label: t('settings.profile'), Icon: UserRound },
     { key: 'general' as const, label: t('settings.general'), Icon: SettingsIcon },
+    { key: 'models' as const, label: t('settings.models'), Icon: ModelsIcon },
   ];
 
   return (
@@ -501,8 +503,10 @@ export function SettingsDialog({
             <div className="mx-auto w-full max-w-3xl">
               {tab === 'profile' ? (
                 <ProfileSection user={user} onUserUpdated={onUserUpdated} />
-              ) : (
+              ) : tab === 'general' ? (
                 <GeneralSection />
+              ) : (
+                <ModelsSection />
               )}
             </div>
           </div>

@@ -1,4 +1,11 @@
-import type { Agent, AuthResponse, Conversation, Message, User } from '@oteam/shared';
+import type {
+  Agent,
+  AuthResponse,
+  Conversation,
+  Message,
+  ModelProviderConfig,
+  User,
+} from '@oteam/shared';
 import { getToken } from './auth';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
@@ -56,6 +63,26 @@ export const api = {
       body: JSON.stringify(data),
     }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  modelProviders: () => request<ModelProviderConfig[]>('/model-providers'),
+  updateModelProvider: (
+    key: string,
+    data: {
+      name?: string;
+      custom?: boolean;
+      baseUrl?: string;
+      apiKey?: string;
+      model?: string;
+      enabled?: boolean;
+    },
+  ) =>
+    request<ModelProviderConfig>(
+      `/model-providers/${encodeURIComponent(key)}`,
+      { method: 'PATCH', body: JSON.stringify(data) },
+    ),
+  deleteModelProvider: (key: string) =>
+    request<void>(`/model-providers/${encodeURIComponent(key)}`, {
+      method: 'DELETE',
+    }),
   agents: () => request<Agent[]>('/agents'),
   conversations: () => request<Conversation[]>('/conversations'),
   conversation: (id: string) =>
