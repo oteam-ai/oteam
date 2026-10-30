@@ -3,6 +3,7 @@ import type {
   AuthResponse,
   Conversation,
   Message,
+  ModelDefinition,
   ModelProviderConfig,
   User,
 } from '@oteam/shared';
@@ -63,15 +64,23 @@ export const api = {
       body: JSON.stringify(data),
     }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  fetchProviderModels: (baseUrl: string, apiKey: string) =>
+    request<{ models: string[] }>('/model-providers/models', {
+      method: 'POST',
+      body: JSON.stringify({ baseUrl, apiKey }),
+    }),
   modelProviders: () => request<ModelProviderConfig[]>('/model-providers'),
   updateModelProvider: (
     key: string,
     data: {
       name?: string;
       custom?: boolean;
+      protocol?: string;
+      verified?: boolean;
       baseUrl?: string;
       apiKey?: string;
       model?: string;
+      models?: ModelDefinition[];
       enabled?: boolean;
     },
   ) =>

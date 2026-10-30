@@ -6,6 +6,8 @@ export interface ModelProviderSite {
   label: string;
   /** Small flag (or globe) shown in front of the site label. */
   flag?: string;
+  /** Wire protocol used by this site. */
+  protocol: string;
   baseUrl: string;
   model: string;
 }
@@ -26,6 +28,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'anthropic',
+        protocol: 'anthropic-messages',
         label: '默认',
         baseUrl: 'https://api.anthropic.com/v1',
         model: 'claude-sonnet-4-20250514',
@@ -39,6 +42,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'dashscope',
+        protocol: 'openai-chat',
         flag: '/brand/flags/cn.svg',
         label: '中国',
         baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
@@ -46,6 +50,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       },
       {
         id: 'dashscope-intl',
+        protocol: 'openai-chat',
         flag: '/brand/flags/sg.svg',
         label: '新加坡',
         baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
@@ -53,6 +58,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       },
       {
         id: 'dashscope-us',
+        protocol: 'openai-chat',
         flag: '/brand/flags/us.svg',
         label: '美国',
         baseUrl: 'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
@@ -67,6 +73,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'deepseek',
+        protocol: 'openai-chat',
         label: '默认',
         baseUrl: 'https://api.deepseek.com/v1',
         model: 'deepseek-v4-flash',
@@ -80,6 +87,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'gemini',
+        protocol: 'openai-chat',
         label: '默认',
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
         model: 'gemini-3.1-pro-preview',
@@ -93,6 +101,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'groq',
+        protocol: 'openai-chat',
         label: '默认',
         baseUrl: 'https://api.groq.com/openai/v1',
         model: 'llama-3.3-70b-versatile',
@@ -106,6 +115,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'kimi-cn',
+        protocol: 'openai-chat',
         flag: '/brand/flags/cn.svg',
         label: '中国',
         baseUrl: 'https://api.moonshot.cn/v1',
@@ -113,6 +123,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       },
       {
         id: 'kimi-intl',
+        protocol: 'openai-chat',
         flag: '/brand/flags/globe.svg',
         label: '国际',
         baseUrl: 'https://api.moonshot.ai/v1',
@@ -127,6 +138,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'minimax-cn',
+        protocol: 'openai-chat',
         flag: '/brand/flags/cn.svg',
         label: '中国',
         baseUrl: 'https://api.minimaxi.com/v1',
@@ -134,6 +146,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       },
       {
         id: 'minimax-intl',
+        protocol: 'openai-chat',
         flag: '/brand/flags/globe.svg',
         label: '国际',
         baseUrl: 'https://api.minimax.io/v1',
@@ -148,6 +161,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'modelscope',
+        protocol: 'openai-chat',
         label: '默认',
         baseUrl: 'https://api-inference.modelscope.cn/v1',
         model: 'Qwen/Qwen3.5-122B-A10B',
@@ -161,6 +175,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'ollama',
+        protocol: 'openai-chat',
         label: '本地',
         baseUrl: 'http://localhost:11434/v1',
         model: 'llama3',
@@ -174,6 +189,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'openai',
+        protocol: 'openai-chat',
         label: '默认',
         baseUrl: 'https://api.openai.com/v1',
         model: 'gpt-5.2',
@@ -187,6 +203,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'openrouter',
+        protocol: 'openai-chat',
         label: '默认',
         baseUrl: 'https://openrouter.ai/api/v1',
         model: 'anthropic/claude-sonnet-4',
@@ -200,6 +217,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'siliconflow-cn',
+        protocol: 'openai-chat',
         flag: '/brand/flags/cn.svg',
         label: '中国',
         baseUrl: 'https://api.siliconflow.cn/v1',
@@ -207,6 +225,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       },
       {
         id: 'siliconflow-intl',
+        protocol: 'openai-chat',
         flag: '/brand/flags/globe.svg',
         label: '国际',
         baseUrl: 'https://api.siliconflow.com/v1',
@@ -221,6 +240,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'volcengine-cn',
+        protocol: 'openai-chat',
         flag: '/brand/flags/cn.svg',
         label: '华北',
         baseUrl: 'https://ark.cn-beijing.volces.com/api/v3',
@@ -235,6 +255,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
     sites: [
       {
         id: 'zhipu-cn',
+        protocol: 'openai-chat',
         flag: '/brand/flags/cn.svg',
         label: '国内',
         baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
@@ -242,6 +263,7 @@ export const MODEL_PROVIDERS: ModelProvider[] = [
       },
       {
         id: 'zhipu-intl',
+        protocol: 'openai-chat',
         flag: '/brand/flags/globe.svg',
         label: '国际',
         baseUrl: 'https://api.z.ai/api/paas/v4',

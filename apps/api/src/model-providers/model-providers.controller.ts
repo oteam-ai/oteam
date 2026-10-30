@@ -6,12 +6,13 @@ import {
   HttpCode,
   Param,
   Patch,
+  Post,
   UseGuards,
 } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestUser } from '../auth/current-user.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
-import { UpdateModelProviderDto } from './dto';
+import { FetchProviderModelsDto, UpdateModelProviderDto } from './dto';
 import { ModelProvidersService } from './model-providers.service';
 
 @Controller('model-providers')
@@ -22,6 +23,11 @@ export class ModelProvidersController {
   @Get()
   list(@CurrentUser() user: RequestUser) {
     return this.modelProviders.list(user.id);
+  }
+
+  @Post('models')
+  fetchModels(@Body() dto: FetchProviderModelsDto) {
+    return this.modelProviders.fetchModels(dto).then((models) => ({ models }));
   }
 
   @Patch(':key')

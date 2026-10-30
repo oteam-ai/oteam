@@ -35,13 +35,26 @@ export interface Conversation {
   updatedAt: string;
 }
 
+export interface ModelDefinition {
+  id: string;
+  name: string;
+  contextWindow: string;
+  maxOutputTokens: string;
+  inputText: boolean;
+  inputImage: boolean;
+  reasoning: boolean;
+}
+
 export interface ModelProviderConfig {
   key: string;
   name: string;
   custom: boolean;
+  protocol: string;
+  verified: boolean;
   baseUrl: string;
   apiKey: string;
   model: string;
+  models: ModelDefinition[];
   enabled: boolean;
   updatedAt: string;
 }
