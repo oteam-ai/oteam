@@ -9,8 +9,9 @@ import type {
   Workspace,
 } from '@oteam/shared';
 import { getToken } from './auth';
+import { browserApiBase } from './api-base';
 
-const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
+const BASE = process.env.NEXT_PUBLIC_API_URL || browserApiBase();
 
 function acceptLanguage(): string {
   if (typeof window === 'undefined') return 'en';

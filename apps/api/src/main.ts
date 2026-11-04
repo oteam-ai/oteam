@@ -5,7 +5,7 @@ import { IoAdapter } from '@nestjs/platform-socket.io';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
 import { ensureDatabaseUrl } from './config/paths';
-import { getWebOrigins } from './config/web-origins';
+import { webOriginCors } from './config/web-origins';
 import { I18nService } from './i18n/i18n.service';
 import { createValidationPipe } from './i18n/validation-pipe';
 
@@ -15,7 +15,7 @@ async function bootstrap(): Promise<void> {
 
   app.setGlobalPrefix('api');
   app.enableCors({
-    origin: getWebOrigins(),
+    origin: webOriginCors,
     credentials: true,
   });
   app.use(cookieParser());
@@ -23,10 +23,11 @@ async function bootstrap(): Promise<void> {
   const i18n = app.get(I18nService);
   app.useGlobalPipes(createValidationPipe(i18n));
 
-  const port = Number(process.env.PORT ?? 3001);
-  await app.listen(port);
+  const port = Number(process.env.PORT ?? 5081);
+  // Bind all interfaces so the API is reachable from LAN devices.
+  await app.listen(port, '0.0.0.0');
   console.log(
-    `oteam api listening on http://localhost:${port}/api (OTEAM_HOME=${process.env.OTEAM_HOME})`,
+    `oteam api listening on http://0.0.0.0:${port}/api (LAN: http://<your-ip>:${port}/api, OTEAM_HOME=${process.env.OTEAM_HOME})`,
   );
 }
 

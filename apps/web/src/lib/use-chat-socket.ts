@@ -3,8 +3,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import type { ChatWsEvent } from '@oteam/shared';
+import { browserWsBase } from './api-base';
 
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL ?? 'http://localhost:3001';
+const WS_URL = process.env.NEXT_PUBLIC_WS_URL || browserWsBase();
 
 export function useChatSocket(conversationId: string | null) {
   const socketRef = useRef<Socket | null>(null);

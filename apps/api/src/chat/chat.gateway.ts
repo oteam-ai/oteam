@@ -7,12 +7,12 @@ import {
 } from '@nestjs/websockets';
 import type { ChatWsEvent } from '@oteam/shared';
 import type { Server, Socket } from 'socket.io';
-import { getWebOrigins } from '../config/web-origins';
+import { webOriginCors } from '../config/web-origins';
 
 @WebSocketGateway({
   path: '/ws',
   cors: {
-    origin: getWebOrigins(),
+    origin: webOriginCors,
     credentials: true,
   },
 })

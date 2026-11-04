@@ -50,11 +50,25 @@ pnpm --filter @oteam/api prisma:push
 # 3. Configure the frontend environment
 cp apps/web/.env.example apps/web/.env.local
 
-# 4. Start frontend and backend together (api: 3001, web: 3000)
+# 4. Start frontend and backend together (api: 5081, web: 5080, both bound to 0.0.0.0)
 pnpm dev
 ```
 
 On first backend startup, `AgentsService` seeds three default agents: `codex`, `opencode`, and `pi`.
+
+### LAN access
+
+The web app listens on `0.0.0.0:5080` and the API on `0.0.0.0:5081`, so other devices on
+the same LAN can open:
+
+```text
+http://<host-LAN-IP>:5080
+```
+
+The browser derives the API/WebSocket origin from the current hostname on port `5081`
+(override with `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL`). API CORS allows localhost
+plus `10.*` / `172.16-31.*` / `192.168.*` origins on web port `5080`; add extra origins
+through `WEB_ORIGIN` in `apps/api/.env`.
 
 ## Default Agents and Adapters
 

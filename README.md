@@ -50,11 +50,24 @@ pnpm --filter @oteam/api prisma:push
 # 3. 配置前端环境
 cp apps/web/.env.example apps/web/.env.local
 
-# 4. 同时启动前后端（api: 3001, web: 3000）
+# 4. 同时启动前后端（api: 5081, web: 5080，均绑定 0.0.0.0）
 pnpm dev
 ```
 
 首次启动后端时，`AgentsService` 会自动写入 3 个默认 agent：`codex`、`opencode`、`pi`。
+
+### 局域网访问
+
+前端监听 `0.0.0.0:5080`、后端监听 `0.0.0.0:5081`，同一局域网内的设备可直接访问：
+
+```text
+http://<本机局域网IP>:5080
+```
+
+浏览器会自动使用当前页面主机名的 `5081` 端口访问 API 与 WebSocket（可通过
+`NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` 覆盖）。API 的 CORS 默认允许本机及
+`10.*` / `172.16-31.*` / `192.168.*` 私网主机在 `5080` 端口的来源；如需额外来源，
+修改 `apps/api/.env` 的 `WEB_ORIGIN`。
 
 ## 默认 Agent 与适配器
 

@@ -11,7 +11,7 @@ import { attachmentBlocks } from '@/lib/attachment-prompt';
 export const runtime = 'nodejs';
 export const maxDuration = 300;
 
-const API_URL = process.env.API_URL ?? 'http://localhost:3001';
+const API_URL = process.env.API_URL ?? 'http://localhost:5081';
 
 /** Accept only a known permission mode; anything else leaves the agent default. */
 function parsePermission(raw: unknown): PermissionMode | undefined {
