@@ -4,11 +4,13 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
+import { ensureDatabaseUrl } from './config/paths';
 import { getWebOrigins } from './config/web-origins';
 import { I18nService } from './i18n/i18n.service';
 import { createValidationPipe } from './i18n/validation-pipe';
 
 async function bootstrap(): Promise<void> {
+  ensureDatabaseUrl();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
   app.setGlobalPrefix('api');
@@ -23,7 +25,9 @@ async function bootstrap(): Promise<void> {
 
   const port = Number(process.env.PORT ?? 3001);
   await app.listen(port);
-  console.log(`oteam api listening on http://localhost:${port}/api`);
+  console.log(
+    `oteam api listening on http://localhost:${port}/api (OTEAM_HOME=${process.env.OTEAM_HOME})`,
+  );
 }
 
 void bootstrap();

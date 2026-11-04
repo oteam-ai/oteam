@@ -1,12 +1,23 @@
+import { randomUUID } from 'node:crypto';
 import type { ChatStreamEvent } from '@oteam/shared';
 import type {
   AgentSessionEvent,
+  ModelRuntime,
+  PiExtensionFactory,
   ThinkingLevel,
 } from '@earendil-works/pi-coding-agent';
 import type { TranslateFn } from '../../../i18n/messages';
+import { approvalRegistry } from '../../../chat/approval-registry';
+import { previewValue } from '../../../chat/trace';
 import type { AgentAdapter, AgentRunContext } from '../agent-adapter';
 import { PiSdkClient } from './pi-sdk.client';
 import type { AgentSession } from './pi-sdk.client';
+import {
+  needsApproval,
+  permissionPromptPolicy,
+  permissionSessionOptions,
+  READ_ONLY_TOOLS,
+} from './permission';
 
 interface PiConfig {
   cwd?: string;
@@ -43,15 +54,24 @@ function parseConfig(raw: Record<string, unknown>): PiConfig {
   return config;
 }
 
-function buildPrompt(message: string, history: AgentRunContext['history']): string {
-  if (history.length === 0) return message;
-  const transcript = history
-    .map((entry) => {
-      const speaker = entry.role === 'user' ? 'User' : 'Assistant';
-      return `${speaker}: ${entry.content}`;
-    })
-    .join('\n');
-  return `Conversation so far:\n${transcript}\n\nUser: ${message}`;
+function buildPrompt(
+  message: string,
+  history: AgentRunContext['history'],
+  policy?: string,
+): string {
+  const sections: string[] = [];
+  if (policy) sections.push(policy);
+  if (history.length > 0) {
+    const transcript = history
+      .map((entry) => {
+        const speaker = entry.role === 'user' ? 'User' : 'Assistant';
+        return `${speaker}: ${entry.content}`;
+      })
+      .join('\n');
+    sections.push(`Conversation so far:\n${transcript}`);
+  }
+  sections.push(`User: ${message}`);
+  return sections.join('\n\n');
 }
 
 /**
@@ -70,45 +90,167 @@ export class PiAdapter implements AgentAdapter {
   async *run(context: AgentRunContext): AsyncGenerator<ChatStreamEvent> {
     const config = parseConfig(context.config);
     const cwd = config.cwd ?? process.cwd();
-
-    let session: AgentSession;
-    try {
-      session = await this.sdkClient.createSession({
-        cwd,
-        agentDir: config.agentDir,
-        thinkingLevel: config.thinkingLevel,
-        tools: config.tools,
-        noTools: config.noTools,
-        excludeTools: config.excludeTools,
-      });
-    } catch (err) {
-      yield {
-        type: 'error',
-        message:
-          this.t?.('pi.failedStart', { message: this.describe(err) }) ??
-          `failed to start Pi session: ${this.describe(err)}`,
-      };
-      return;
-    }
+    const permissionOptions = permissionSessionOptions(context.permission);
+    const permissionPolicy = permissionPromptPolicy(context.permission, cwd);
 
     const queue: ChatStreamEvent[] = [];
     let finished = false;
     let failure: unknown = null;
     const state: { wake: (() => void) | null } = { wake: null };
-
     const push = (event: ChatStreamEvent): void => {
       queue.push(event);
       if (state.wake) state.wake();
     };
 
-    const unsubscribe = session.subscribe((event: AgentSessionEvent) => {
+    // Restricted turns surface a one-time approval prompt before running a
+    // tool that the current sandbox mode does not allow (read-only: every
+    // write/exec tool; workspace-write: writes or shell commands that escape cwd).
+    const pendingApprovalIds = new Set<string>();
+    const approvalFactory: PiExtensionFactory = (pi) => {
+      pi.on('tool_call', async (event) => {
+        if (!needsApproval(context.permission, event.toolName, event.input, cwd)) {
+          return undefined;
+        }
+        const approvalId = randomUUID();
+        pendingApprovalIds.add(approvalId);
+        const decision = approvalRegistry.request(approvalId);
+        push({
+          type: 'approval-request',
+          approvalId,
+          toolName: event.toolName,
+          args: previewValue(event.input),
+        });
+        const approved = await decision;
+        pendingApprovalIds.delete(approvalId);
+        push({ type: 'approval-resolved', approvalId, approved });
+        return approved
+          ? undefined
+          : { block: true, reason: 'User denied tool execution' };
+      });
+    };
+
+    let model: unknown;
+    let modelRuntime: ModelRuntime | undefined;
+    if (context.model) {
+      try {
+        const resolved = await this.sdkClient.createModelRuntime(context.model);
+        model = resolved.model;
+        modelRuntime = resolved.runtime;
+      } catch (err) {
+        yield {
+          type: 'error',
+          message:
+            this.t?.('pi.failedModel', { message: this.describe(err) }) ??
+            `failed to resolve model: ${this.describe(err)}`,
+        };
+        return;
+      }
+    }
+
+    const baseOptions = {
+      cwd,
+      agentDir: config.agentDir,
+      model,
+      modelRuntime,
+      thinkingLevel: config.thinkingLevel,
+      noTools: permissionOptions.noTools ?? config.noTools,
+      excludeTools: config.excludeTools,
+    };
+
+    let session: AgentSession | null = null;
+    let approvalGateFailed = false;
+    if (context.permission === 'read-only' || context.permission === 'workspace-write') {
+      try {
+        const created = await this.sdkClient.createSession(baseOptions, {
+          factory: approvalFactory,
+        });
+        session = created.session;
+      } catch (err) {
+        // Older SDK builds (or a broken extension) cannot load the approval
+        // gate; fall back to the hard read-only allowlist (no prompts).
+        console.warn(
+          `[pi] approval gate unavailable, falling back: ${this.describe(err)}`,
+        );
+        approvalGateFailed = true;
+        session = null;
+      }
+    }
+    if (session === null) {
+      // If the approval gate cannot load, never let a restricted mode silently
+      // run unprompted tools: read-only already carries its allowlist, and a
+      // failed workspace-write gate degrades to that same inspection allowlist.
+      const fallbackTools =
+        permissionOptions.tools ??
+        (approvalGateFailed && context.permission === 'workspace-write'
+          ? [...READ_ONLY_TOOLS]
+          : config.tools);
+      try {
+        const created = await this.sdkClient.createSession({
+          ...baseOptions,
+          tools: fallbackTools,
+        });
+        session = created.session;
+      } catch (err) {
+        yield {
+          type: 'error',
+          message:
+            this.t?.('pi.failedStart', { message: this.describe(err) }) ??
+            `failed to start Pi session: ${this.describe(err)}`,
+        };
+        return;
+      }
+    }
+    const activeSession = session;
+
+    // Per-turn provider token usage: pi reports it on each assistant
+    // `message_end`; sum across tool-loop messages and stream the running total
+    // so the assistant footer can show "用量 N tok".
+    const usage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, totalTokens: 0, seen: false };
+    // Pi ends a failed provider call as an assistant message with
+    // `stopReason: "error"` instead of rejecting `prompt()`; remember the last
+    // one so the turn can surface it instead of silently returning nothing.
+    let lastAssistantError: string | null = null;
+    const unsubscribe = activeSession.subscribe((event: AgentSessionEvent) => {
       this.forward(event, push);
+      if (event.type !== 'message_end') return;
+      const message = event.message as
+        | { role?: unknown; usage?: { input?: unknown; output?: unknown; cacheRead?: unknown; totalTokens?: unknown }; stopReason?: unknown; errorMessage?: unknown }
+        | undefined;
+      if (message?.role === 'assistant') {
+        lastAssistantError =
+          message.stopReason === 'error' &&
+          typeof message.errorMessage === 'string' &&
+          message.errorMessage !== ''
+            ? message.errorMessage
+            : null;
+      }
+      if (message?.role !== 'assistant' || message.usage === undefined) return;
+      const number = (value: unknown): number =>
+        typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
+      usage.inputTokens += number(message.usage.input);
+      usage.outputTokens += number(message.usage.output);
+      usage.cacheReadTokens += number(message.usage.cacheRead);
+      usage.totalTokens +=
+        number(message.usage.totalTokens) ||
+        number(message.usage.input) + number(message.usage.output) + number(message.usage.cacheRead);
+      usage.seen = true;
+      push({
+        type: 'usage',
+        usage: {
+          inputTokens: usage.inputTokens,
+          outputTokens: usage.outputTokens,
+          cacheReadTokens: usage.cacheReadTokens,
+          totalTokens: usage.totalTokens,
+        },
+      });
     });
 
     const run = (async (): Promise<void> => {
       try {
-        await session.prompt(buildPrompt(context.message, context.history));
-        await session.waitForIdle();
+        await activeSession.prompt(
+          buildPrompt(context.message, context.history, permissionPolicy),
+        );
+        await activeSession.waitForIdle();
       } catch (err) {
         failure = err;
       } finally {
@@ -133,14 +275,21 @@ export class PiAdapter implements AgentAdapter {
         yield { type: 'error', message: this.describe(failure) };
         return;
       }
+      if (lastAssistantError !== null) {
+        yield { type: 'error', message: lastAssistantError };
+        return;
+      }
       yield { type: 'done', messageId: '' };
     } finally {
       if (!finished) {
-        await session.abort().catch(() => undefined);
+        await activeSession.abort().catch(() => undefined);
+      }
+      for (const approvalId of pendingApprovalIds) {
+        approvalRegistry.cancel(approvalId);
       }
       await run.catch(() => undefined);
       unsubscribe();
-      session.dispose();
+      activeSession.dispose();
     }
   }
 
@@ -153,11 +302,28 @@ export class PiAdapter implements AgentAdapter {
         const delta = event.assistantMessageEvent;
         if (delta.type === 'text_delta' && delta.delta) {
           push({ type: 'text-delta', delta: delta.delta });
+        } else if (delta.type === 'thinking_delta' && delta.delta) {
+          push({ type: 'reasoning-delta', delta: delta.delta });
         }
         return;
       }
       case 'tool_execution_start':
-        push({ type: 'tool-call', name: event.toolName, args: event.args });
+        push({
+          type: 'tool-call',
+          toolCallId: event.toolCallId,
+          name: event.toolName,
+          args: previewValue(event.args),
+        });
+        return;
+      case 'tool_execution_end':
+        push({
+          type: 'tool-result',
+          toolCallId: event.toolCallId,
+          name: event.toolName,
+          result: previewValue(event.result),
+          isError: event.isError,
+          durationMs: event.durationMs,
+        });
         return;
       default:
         return;

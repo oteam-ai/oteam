@@ -1,6 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ComponentType,
+  type FormEvent,
+} from 'react';
 import type { User } from '@oteam/shared';
 import {
   Camera,
@@ -30,9 +37,10 @@ import { api } from '@/lib/api';
 import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/messages';
 import { ModelsIcon, ModelsSection } from './models-section';
+import { UsersIcon, UsersSection } from './users-section';
 import { cn } from '@/lib/utils';
 
-type SettingsTab = 'profile' | 'general' | 'models';
+type SettingsTab = 'profile' | 'general' | 'models' | 'users';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -436,11 +444,17 @@ export function SettingsDialog({
   const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>('profile');
 
-  const tabs = [
-    { key: 'profile' as const, label: t('settings.profile'), Icon: UserRound },
-    { key: 'general' as const, label: t('settings.general'), Icon: SettingsIcon },
-    { key: 'models' as const, label: t('settings.models'), Icon: ModelsIcon },
+  type TabDef = { key: SettingsTab; label: string; Icon: ComponentType<{ className?: string }> };
+  const generalTabs: TabDef[] = [
+    { key: 'profile', label: t('settings.profile'), Icon: UserRound },
+    { key: 'general', label: t('settings.general'), Icon: SettingsIcon },
   ];
+  const adminTabs: TabDef[] = user?.isAdmin
+    ? [
+        { key: 'models', label: t('settings.models'), Icon: ModelsIcon },
+        { key: 'users', label: t('settings.users'), Icon: UsersIcon },
+      ]
+    : [];
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -473,7 +487,7 @@ export function SettingsDialog({
               'flex shrink-0 gap-1 overflow-x-auto px-2 pb-2 md:w-48 md:flex-col md:overflow-y-auto md:px-4 md:py-2',
             )}
           >
-            {tabs.map((item) => (
+            {generalTabs.map((item) => (
               <button
                 key={item.key}
                 type="button"
@@ -489,6 +503,31 @@ export function SettingsDialog({
                 <span className="whitespace-nowrap">{item.label}</span>
               </button>
             ))}
+            {adminTabs.length > 0 ? (
+              <>
+                <div className="px-3 pt-3 pb-1 md:px-4">
+                  <span className="text-xs text-muted-foreground">
+                    {t('settings.admin')}
+                  </span>
+                </div>
+                {adminTabs.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => setTab(item.key)}
+                    className={cn(
+                      'flex shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-sm transition-colors md:w-full md:gap-3 md:px-4 md:text-[15px]',
+                      tab === item.key
+                        ? 'bg-[var(--oteam-nav-hover)] text-foreground'
+                        : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+                    )}
+                  >
+                    <item.Icon className="size-4 shrink-0" />
+                    <span className="whitespace-nowrap">{item.label}</span>
+                  </button>
+                ))}
+              </>
+            ) : null}
             <button
               type="button"
               onClick={onLogout}
@@ -505,9 +544,11 @@ export function SettingsDialog({
                 <ProfileSection user={user} onUserUpdated={onUserUpdated} />
               ) : tab === 'general' ? (
                 <GeneralSection />
-              ) : (
+              ) : tab === 'users' ? (
+                user && <UsersSection me={user} />
+              ) : user?.isAdmin ? (
                 <ModelsSection />
-              )}
+              ) : null}
             </div>
           </div>
         </div>

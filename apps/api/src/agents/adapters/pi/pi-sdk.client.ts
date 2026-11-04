@@ -1,13 +1,83 @@
-import { existsSync, readdirSync, realpathSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
+import type { ModelDefinition } from '@oteam/shared';
 import type {
   AgentSession,
   CreateAgentSessionOptions,
   CreateAgentSessionResult,
+  ModelRuntime,
+  PiExtensionFactory,
   SessionManager,
 } from '@earendil-works/pi-coding-agent';
 
 const PI_PACKAGE_NAME = '@earendil-works/pi-coding-agent';
+
+/** Wire protocol stored in oteam provider config → Pi `api` identifier. */
+const API_BY_PROTOCOL: Record<string, string> = {
+  'openai-chat': 'openai-completions',
+  'openai-responses': 'openai-responses',
+  'anthropic-messages': 'anthropic-messages',
+};
+
+export interface PiModelSelection {
+  providerKey: string;
+  modelId: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  protocol: string;
+  models: ModelDefinition[];
+}
+
+/** Parses sizes like "128K", "1M", or "200000". */
+function parseSize(raw: string): number | undefined {
+  const match = /^(\d+(?:\.\d+)?)\s*([km])?$/i.exec(raw.trim());
+  if (!match) return undefined;
+  const value = Number.parseFloat(match[1]);
+  const unit = match[2]?.toLowerCase();
+  const multiplier = unit === 'm' ? 1_048_576 : unit === 'k' ? 1024 : 1;
+  return Math.round(value * multiplier);
+}
+
+function buildModelsJson(selection: PiModelSelection): Record<string, unknown> {
+  const api = API_BY_PROTOCOL[selection.protocol] ?? 'openai-completions';
+  const models = selection.models
+    .map((model) => {
+      const id = model.id || model.name;
+      const entry: Record<string, unknown> = {
+        id,
+        name: model.name || id,
+        reasoning: model.reasoning === true,
+        input: model.inputImage ? ['text', 'image'] : ['text'],
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      };
+      const contextWindow = parseSize(model.contextWindow);
+      if (contextWindow) entry.contextWindow = contextWindow;
+      const maxTokens = parseSize(model.maxOutputTokens);
+      if (maxTokens) entry.maxTokens = maxTokens;
+      // Many OpenAI-compatible gateways reject `reasoning_effort` outright
+      // (or reject it combined with function tools) for non-reasoning models.
+      if (api === 'openai-completions' && model.reasoning !== true) {
+        entry.compat = { supportsReasoningEffort: false };
+      }
+      return entry;
+    })
+    .filter((entry) => typeof entry.id === 'string' && entry.id !== '');
+
+  return {
+    providers: {
+      [selection.providerKey]: {
+        name: selection.name || selection.providerKey,
+        baseUrl: selection.baseUrl,
+        api,
+        apiKey: selection.apiKey,
+        models,
+      },
+    },
+  };
+}
 
 interface PiSdk {
   createAgentSession: (
@@ -15,6 +85,21 @@ interface PiSdk {
   ) => Promise<CreateAgentSessionResult>;
   SessionManager: {
     inMemory(cwd?: string, options?: unknown, entries?: unknown[]): SessionManager;
+  };
+  DefaultResourceLoader?: new (options: {
+    cwd: string;
+    agentDir?: string;
+    extensionFactories?: PiExtensionFactory[];
+    noExtensions?: boolean;
+  }) => unknown;
+  getAgentDir?: () => string;
+  ModelRuntime: {
+    create(options?: {
+      authPath?: string;
+      modelsPath?: string | null;
+      allowModelNetwork?: boolean;
+      refreshOnCreate?: boolean;
+    }): Promise<ModelRuntime>;
   };
 }
 
@@ -37,6 +122,7 @@ const nativeImport = new Function(
  */
 export class PiSdkClient {
   private sdk: PiSdk | null = null;
+  private readonly runtimeCache = new Map<string, Promise<ModelRuntime>>();
 
   async load(): Promise<PiSdk> {
     if (this.sdk) return this.sdk;
@@ -76,14 +162,86 @@ export class PiSdkClient {
 
   async createSession(
     options: CreateAgentSessionOptions,
-  ): Promise<AgentSession> {
+    approval?: { factory: PiExtensionFactory },
+  ): Promise<{ session: AgentSession; approvalGate: boolean }> {
     const sdk = await this.load();
     const sessionManager = sdk.SessionManager.inMemory(options.cwd);
-    const result = await sdk.createAgentSession({ ...options, sessionManager });
+
+    let resourceLoader: unknown;
+    let approvalGate = false;
+    if (approval) {
+      if (typeof sdk.DefaultResourceLoader !== 'function') {
+        throw new Error('Pi SDK does not support resource loaders');
+      }
+      const agentDir = options.agentDir ?? sdk.getAgentDir?.();
+      if (!agentDir) {
+        throw new Error('Pi agent directory is unavailable');
+      }
+      const loader = new sdk.DefaultResourceLoader({
+        cwd: options.cwd ?? process.cwd(),
+        agentDir,
+        extensionFactories: [approval.factory],
+      }) as { reload(options?: unknown): Promise<void> };
+      // The SDK only reloads its own DefaultResourceLoader; a caller-supplied
+      // loader must be reloaded explicitly or the inline extension factory is
+      // never invoked (which silently disabled the approval gate).
+      await loader.reload();
+      resourceLoader = loader;
+      approvalGate = true;
+    }
+
+    const result = await sdk.createAgentSession({
+      ...options,
+      ...(resourceLoader === undefined ? {} : { resourceLoader }),
+      sessionManager,
+    });
     if (!result.session) {
       throw new Error('Pi SDK returned no agent session');
     }
-    return result.session;
+    return { session: result.session, approvalGate };
+  }
+
+  /**
+   * Builds a Pi `ModelRuntime` for a provider-configured model selection and
+   * resolves the concrete model object. Runtimes are cached per provider
+   * config, so repeated turns reuse the same temp models.json.
+   */
+  async createModelRuntime(
+    selection: PiModelSelection,
+  ): Promise<{ runtime: ModelRuntime; model: unknown }> {
+    const modelsJson = buildModelsJson(selection);
+    const hash = createHash('sha256')
+      .update(JSON.stringify(modelsJson))
+      .digest('hex')
+      .slice(0, 16);
+
+    const cached = this.runtimeCache.get(hash);
+    const runtimePromise =
+      cached ?? this.instantiateRuntime(modelsJson, hash);
+    this.runtimeCache.set(hash, runtimePromise);
+
+    const runtime = await runtimePromise;
+    const model = runtime.getModel(selection.providerKey, selection.modelId);
+    if (!model) {
+      throw new Error(
+        `model "${selection.modelId}" not found for provider "${selection.providerKey}"`,
+      );
+    }
+    return { runtime, model };
+  }
+
+  private async instantiateRuntime(
+    modelsJson: Record<string, unknown>,
+    hash: string,
+  ): Promise<ModelRuntime> {
+    const sdk = await this.load();
+    const modelsPath = path.join(tmpdir(), `oteam-models-${hash}.json`);
+    writeFileSync(modelsPath, JSON.stringify(modelsJson), 'utf8');
+    return sdk.ModelRuntime.create({
+      modelsPath,
+      allowModelNetwork: false,
+      refreshOnCreate: false,
+    });
   }
 
   private async importFrom(candidate: string): Promise<PiSdk> {

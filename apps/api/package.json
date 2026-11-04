@@ -10,7 +10,7 @@
     "lint": "tsc --noEmit -p tsconfig.json",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prisma:generate": "prisma generate",
-    "prisma:push": "prisma db push",
+    "prisma:push": "node scripts/with-db.mjs prisma db push",
     "seed": "ts-node -r tsconfig-paths/register src/agents/seed.ts"
   },
   "dependencies": {

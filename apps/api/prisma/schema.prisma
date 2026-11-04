@@ -13,11 +13,26 @@ model User {
   name          String
   avatar        String?
   passwordHash  String
+  /// System administrator; the first registered user becomes one by default.
+  isAdmin       Boolean        @default(false)
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   sessions       Session[]
   conversations  Conversation[]
-  modelProviders ModelProvider[]
+  workspaces     Workspace[]
+}
+
+model Workspace {
+  id            String        @id @default(cuid())
+  userId        String
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  path          String
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+  conversations Conversation[]
+
+  @@unique([userId, name])
 }
 
 model Session {
@@ -46,12 +61,18 @@ model Conversation {
   id        String    @id @default(cuid())
   userId    String
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  agentId   String?
-  agent     Agent?    @relation(fields: [agentId], references: [id], onDelete: SetNull)
-  title     String
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  messages  Message[]
+  agentId     String?
+  agent       Agent?     @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  workspaceId String?
+  workspace   Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  title       String
+  pinned      Boolean    @default(false)
+  archived    Boolean    @default(false)
+  /// Manual sidebar position (lower first); used when sort=manual.
+  manualOrder Float      @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  messages    Message[]
 }
 
 model Message {
@@ -60,14 +81,16 @@ model Message {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   role           String
   content        String
+  /// JSON-encoded AgentTurnTrace for assistant turns (thinking, tools, timings).
+  trace          String?
   createdAt      DateTime     @default(now())
 }
 
+/// System-wide model provider configuration, shared by all users and
+/// maintained by administrators only.
 model ModelProvider {
   id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  key       String
+  key       String   @unique
   name      String   @default("")
   custom    Boolean  @default(false)
   protocol  String   @default("openai-chat")
@@ -79,6 +102,4 @@ model ModelProvider {
   enabled   Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-
-  @@unique([userId, key])
 }

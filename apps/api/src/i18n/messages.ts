@@ -6,15 +6,26 @@ export type MessageKey =
   | 'auth.userNotFound'
   | 'auth.missingToken'
   | 'auth.invalidToken'
+  | 'auth.adminOnly'
+  | 'users.selfAdminChange'
   | 'agent.notFound'
   | 'agent.notFoundOrDisabled'
   | 'conversation.notFound'
+  | 'conversation.forkedTitle'
+  | 'workspace.invalidName'
+  | 'workspace.duplicateName'
+  | 'workspace.notFound'
+  | 'workspace.createFailed'
+  | 'workspace.renameFailed'
+  | 'workspace.deleteFailed'
+  | 'workspace.reorderInvalidIds'
   | 'common.newChat'
   | 'adapter.unknown'
   | 'gateway.failed'
   | 'cli.requiresCommand'
   | 'cli.exitCode'
   | 'pi.failedStart'
+  | 'pi.failedModel'
   | 'agent.desc.codex'
   | 'agent.desc.opencode'
   | 'agent.desc.pi'
@@ -25,6 +36,7 @@ export type MessageKey =
   | 'validation.isBoolean'
   | 'validation.isObject'
   | 'validation.isArray'
+  | 'validation.isIn'
   | 'validation.unknown'
   | 'field.email'
   | 'field.name'
@@ -40,7 +52,9 @@ export type MessageKey =
   | 'field.history'
   | 'field.title'
   | 'field.role'
-  | 'field.content';
+  | 'field.content'
+  | 'field.model'
+  | 'field.permission';
 
 export type TranslateFn = (
   key: MessageKey,
@@ -54,15 +68,26 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'auth.userNotFound': 'user not found',
     'auth.missingToken': 'missing token',
     'auth.invalidToken': 'invalid or expired token',
+    'auth.adminOnly': 'only administrators can perform this action',
+    'users.selfAdminChange': 'you cannot change your own administrator role',
     'agent.notFound': 'agent not found',
     'agent.notFoundOrDisabled': 'agent not found or disabled',
     'conversation.notFound': 'conversation not found',
+    'conversation.forkedTitle': 'Fork of {title}',
+    'workspace.invalidName': 'workspace name is invalid',
+    'workspace.duplicateName': 'a workspace with this name already exists',
+    'workspace.notFound': 'workspace not found',
+    'workspace.createFailed': 'failed to create workspace: {message}',
+    'workspace.renameFailed': 'failed to rename workspace: {message}',
+    'workspace.deleteFailed': 'failed to delete workspace: {message}',
+    'workspace.reorderInvalidIds': 'one or more conversation ids are invalid',
     'common.newChat': 'New chat',
     'adapter.unknown': 'unknown agent adapter: {kind}',
     'gateway.failed': 'agent adapter failed: {message}',
     'cli.requiresCommand': 'cli adapter requires "command" in config',
     'cli.exitCode': 'agent cli exited with code {code}',
     'pi.failedStart': 'failed to start Pi session: {message}',
+    'pi.failedModel': 'failed to resolve selected model: {message}',
     'agent.desc.codex': 'OpenAI Codex CLI coding agent.',
     'agent.desc.opencode': 'OpenCode CLI coding agent.',
     'agent.desc.pi': 'Pi coding agent via the @earendil-works/pi-coding-agent SDK.',
@@ -73,6 +98,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'validation.isBoolean': '{property} must be a boolean',
     'validation.isObject': '{property} must be an object',
     'validation.isArray': '{property} must be an array',
+    'validation.isIn': '{property} has an unsupported value',
     'validation.unknown': '{property} is invalid',
     'field.email': 'email',
     'field.name': 'name',
@@ -89,6 +115,8 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'field.title': 'title',
     'field.role': 'role',
     'field.content': 'content',
+    'field.model': 'model',
+    'field.permission': 'permission mode',
   },
   zh: {
     'auth.emailRegistered': '该邮箱已被注册',
@@ -96,15 +124,26 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'auth.userNotFound': '用户不存在',
     'auth.missingToken': '缺少登录令牌',
     'auth.invalidToken': '登录令牌无效或已过期',
+    'auth.adminOnly': '只有管理员才能执行此操作',
+    'users.selfAdminChange': '不能更改自己的管理员身份',
     'agent.notFound': '智能体不存在',
     'agent.notFoundOrDisabled': '智能体不存在或已禁用',
     'conversation.notFound': '会话不存在',
+    'conversation.forkedTitle': '{title} 的分叉',
+    'workspace.invalidName': '工作区名称无效',
+    'workspace.duplicateName': '同名工作区已存在',
+    'workspace.notFound': '工作区不存在',
+    'workspace.createFailed': '创建工作区失败：{message}',
+    'workspace.renameFailed': '重命名工作区失败：{message}',
+    'workspace.deleteFailed': '删除工作区失败：{message}',
+    'workspace.reorderInvalidIds': '存在无效的会话 ID',
     'common.newChat': '新会话',
     'adapter.unknown': '未知的智能体适配器：{kind}',
     'gateway.failed': '智能体适配器执行失败：{message}',
     'cli.requiresCommand': 'cli 适配器需要在 config 中配置 "command"',
     'cli.exitCode': '智能体 CLI 退出，代码 {code}',
     'pi.failedStart': '启动 Pi 会话失败：{message}',
+    'pi.failedModel': '解析所选模型失败：{message}',
     'agent.desc.codex': 'OpenAI Codex CLI 编码智能体。',
     'agent.desc.opencode': 'OpenCode CLI 编码智能体。',
     'agent.desc.pi': '通过 @earendil-works/pi-coding-agent SDK 接入的 Pi 编码智能体。',
@@ -115,6 +154,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'validation.isBoolean': '{property}必须是布尔值',
     'validation.isObject': '{property}必须是对象',
     'validation.isArray': '{property}必须是数组',
+    'validation.isIn': '{property}的取值不受支持',
     'validation.unknown': '{property}无效',
     'field.email': '邮箱',
     'field.name': '昵称',
@@ -127,6 +167,8 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'field.agentId': '智能体 ID',
     'field.conversationId': '会话 ID',
     'field.message': '消息',
+    'field.model': '模型',
+    'field.permission': '权限模式',
     'field.history': '历史记录',
     'field.title': '标题',
     'field.role': '角色',

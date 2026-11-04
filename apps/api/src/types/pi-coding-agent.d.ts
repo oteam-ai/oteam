@@ -60,16 +60,66 @@ declare module '@earendil-works/pi-coding-agent' {
     static inMemory(cwd?: string, options?: unknown, entries?: unknown[]): SessionManager;
   }
 
+  export interface PiToolCallEvent {
+    type: 'tool_call';
+    toolCallId: string;
+    toolName: string;
+    input: unknown;
+  }
+
+  export interface PiToolCallResult {
+    block?: boolean;
+    reason?: string;
+  }
+
+  export interface PiExtensionAPI {
+    on(
+      event: 'tool_call',
+      handler: (
+        event: PiToolCallEvent,
+      ) => Promise<PiToolCallResult | void> | PiToolCallResult | void,
+    ): void;
+  }
+
+  export type PiExtensionFactory = (pi: PiExtensionAPI) => void;
+
+  export interface PiResourceLoaderOptions {
+    cwd: string;
+    agentDir?: string;
+    extensionFactories?: PiExtensionFactory[];
+    noExtensions?: boolean;
+  }
+
+  export class DefaultResourceLoader {
+    constructor(options: PiResourceLoaderOptions);
+  }
+
+  export function getAgentDir(): string;
+
   export interface CreateAgentSessionOptions {
+    resourceLoader?: unknown;
     cwd?: string;
     agentDir?: string;
     model?: unknown;
+    modelRuntime?: ModelRuntime;
     thinkingLevel?: ThinkingLevel;
     noTools?: 'all' | 'builtin';
     tools?: string[];
     excludeTools?: string[];
     sessionManager?: SessionManager;
     settingsManager?: unknown;
+  }
+
+  export interface CreateModelRuntimeOptions {
+    authPath?: string;
+    modelsPath?: string | null;
+    allowModelNetwork?: boolean;
+    refreshOnCreate?: boolean;
+  }
+
+  export class ModelRuntime {
+    static create(options?: CreateModelRuntimeOptions): Promise<ModelRuntime>;
+    getModel(providerId: string, modelId: string): unknown;
   }
 
   export interface CreateAgentSessionResult {

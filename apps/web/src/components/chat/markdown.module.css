@@ -1,0 +1,304 @@
+/* DSH markdown typography (ported from deepseek-harness
+ * `ui-primitives/src/markdown/MarkdownText.module.css`, deepsuite `@deepseek/md`
+ * baseline): 14/24 body, 21/30 h1 … block rhythm 16px, link-blue links,
+ * neutral code chips, DSH table metrics. */
+
+.markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 24px;
+  font-family: inherit;
+  color: var(--foreground);
+}
+
+.markdown strong {
+  font-weight: 600;
+}
+
+.markdown h1 {
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 30px;
+  margin: 32px 0 16px;
+}
+
+.markdown h2 {
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 28px;
+  margin: 32px 0 16px;
+}
+
+.markdown h3 {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 26px;
+  margin: 32px 0 16px;
+}
+
+.markdown h4 {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
+  margin: 16px 0;
+}
+
+.markdown :where(h5, h6) {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 24px;
+  margin: 16px 0;
+}
+
+.markdown :where(h1, h2, h3, h4, h5, h6) strong {
+  font-weight: inherit;
+}
+
+.markdown :where(h4, h5, h6) + :where(ul, ol) {
+  margin-top: 8px;
+}
+
+.markdown :where(h4, h5, h6):has(+ :where(ul, ol)) {
+  margin-bottom: 8px;
+}
+
+.markdown p {
+  margin: 16px 0;
+}
+
+.markdown a {
+  color: #4176e6;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+@media (hover: hover) {
+  .markdown a:hover {
+    text-decoration: underline dotted #4176e6;
+    text-underline-offset: 3px;
+  }
+}
+
+.markdown a:focus-visible {
+  outline: none;
+  text-decoration: underline dotted #4176e6;
+  text-underline-offset: 3px;
+}
+
+.markdown :where(ul, ol) {
+  margin: 16px 0;
+  padding-left: 18px;
+}
+
+/* Tailwind preflight removes list markers; restore the DSH discs/decimals. */
+.markdown ul {
+  list-style-type: disc;
+}
+
+.markdown ol {
+  list-style-type: decimal;
+}
+
+.markdown :where(ul, ol) ol {
+  list-style-type: decimal;
+}
+
+.markdown li:not(:first-child) {
+  margin-top: 6px;
+}
+
+.markdown li > :where(ul, ol) {
+  margin-top: 4px;
+}
+
+.markdown li::marker {
+  line-height: 24px;
+  color: #81858c;
+}
+
+.markdown :where(ul, ol) ol {
+  list-style-position: inside;
+  padding-left: 0;
+}
+
+.markdown :where(ul, ol) ol li p {
+  display: inline;
+}
+
+.markdown li > p {
+  margin: 8px 0;
+}
+
+.markdown li > *:first-child {
+  margin-top: 0;
+}
+
+.markdown li > *:last-child:not(:global(.md-code-block)) {
+  margin-bottom: 0;
+}
+
+.markdown hr {
+  display: block;
+  border: none;
+  height: 0.5px;
+  margin: 32px 0;
+  background: rgba(0, 0, 0, 0.1);
+}
+
+.markdown blockquote {
+  border-left: 2px solid #adb2b8;
+  margin: 16px 0 0;
+  padding-left: 14px;
+}
+
+.markdown pre {
+  margin: 0;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  overflow: auto;
+}
+
+/* The DSH surface owns the code block fill; highlight.js only contributes
+ * token colours (its own pre/code background and padding are dropped). */
+.markdown :global(pre code.hljs) {
+  background: transparent;
+  padding: 0;
+}
+
+/* DSH inline code chip: 0.875em, neutral fill, hairline border, 8px radius. */
+.markdown :not(pre) > code {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 0.875em;
+  line-height: inherit;
+  background-color: #fafafa;
+  border: 0.5px solid rgba(0, 0, 0, 0.04);
+  border-radius: 8px;
+  padding: 0 5px;
+}
+
+.markdown :where(h1, h2, h3, h4, h5, h6) code {
+  font: inherit;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+}
+
+.markdown :global(.katex-display) {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.markdown input[type='checkbox'] {
+  margin: 0 8px 0 0;
+  accent-color: #61666b;
+}
+
+.markdown img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+  border-radius: 12px;
+}
+
+.markdown > *:first-child,
+.markdown p:first-child {
+  margin-top: 0 !important;
+}
+
+.markdown > *:last-child,
+.markdown p:last-child {
+  margin-bottom: 0 !important;
+}
+
+/* DSH table: max-content width in a horizontal scroller; 13/22 cells, 10/16
+ * padding, hairline row rules, first/last cell padding removed at the edges. */
+.tableScroll {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  margin: 16px 0;
+}
+
+.tableScroll table {
+  border-collapse: collapse;
+  width: max-content;
+  max-width: max-content;
+}
+
+.tableScroll th {
+  text-align: start;
+  padding: 10px 16px;
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.12);
+  border-top: none;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+  max-width: min(30vw, 320px);
+  min-width: 100px;
+}
+
+.tableScroll td {
+  padding: 10px 16px;
+  border-bottom: 0.5px solid rgba(0, 0, 0, 0.1);
+  font-size: 13px;
+  line-height: 22px;
+  max-width: min(30vw, 320px);
+  min-width: 100px;
+}
+
+.tableScroll th:first-child,
+.tableScroll td:first-child {
+  padding-left: 0;
+}
+
+.tableScroll td:last-child {
+  padding-right: 0;
+}
+
+.tableScroll table code {
+  font-size: 11px;
+}
+
+/* Dark theme mirrors the DSH token swaps. */
+:global(.dark) .markdown a {
+  color: #7aaaff;
+}
+
+@media (hover: hover) {
+  :global(.dark) .markdown a:hover {
+    text-decoration-color: #7aaaff;
+  }
+}
+
+:global(.dark) .markdown li::marker {
+  color: #81858c;
+}
+
+:global(.dark) .markdown hr {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+:global(.dark) .markdown blockquote {
+  border-left-color: #81858c;
+}
+
+:global(.dark) .markdown :not(pre) > code {
+  background-color: #292929;
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+:global(.dark) .markdown input[type='checkbox'] {
+  accent-color: #cfd3d6;
+}
+
+:global(.dark) .tableScroll th {
+  border-bottom-color: rgba(255, 255, 255, 0.16);
+}
+
+:global(.dark) .tableScroll td {
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}

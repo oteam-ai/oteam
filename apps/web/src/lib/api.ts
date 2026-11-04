@@ -6,6 +6,7 @@ import type {
   ModelDefinition,
   ModelProviderConfig,
   User,
+  Workspace,
 } from '@oteam/shared';
 import { getToken } from './auth';
 
@@ -64,11 +65,22 @@ export const api = {
       body: JSON.stringify(data),
     }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
+  users: () => request<User[]>('/users'),
+  updateUserAdmin: (id: string, isAdmin: boolean) =>
+    request<User>(`/users/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isAdmin }),
+    }),
   fetchProviderModels: (baseUrl: string, apiKey: string) =>
     request<{ models: string[] }>('/model-providers/models', {
       method: 'POST',
       body: JSON.stringify({ baseUrl, apiKey }),
     }),
+  resolveApproval: (approvalId: string, approved: boolean) =>
+    request<{ ok: boolean }>(
+      `/chat/approvals/${encodeURIComponent(approvalId)}`,
+      { method: 'POST', body: JSON.stringify({ approved }) },
+    ),
   modelProviders: () => request<ModelProviderConfig[]>('/model-providers'),
   updateModelProvider: (
     key: string,
@@ -93,7 +105,51 @@ export const api = {
       method: 'DELETE',
     }),
   agents: () => request<Agent[]>('/agents'),
-  conversations: () => request<Conversation[]>('/conversations'),
+  conversations: (options?: {
+    archived?: 'hidden' | 'all' | 'only';
+    sort?: 'updated' | 'manual';
+    q?: string;
+  }) => {
+    const params = new URLSearchParams();
+    if (options?.archived !== undefined) params.set('archived', options.archived);
+    if (options?.sort !== undefined) params.set('sort', options.sort);
+    if (options?.q !== undefined && options.q !== '') params.set('q', options.q);
+    const query = params.toString();
+    return request<Conversation[]>(`/conversations${query === '' ? '' : `?${query}`}`);
+  },
+  workspaces: () => request<Workspace[]>('/workspaces'),
+  createWorkspace: (name: string) =>
+    request<Workspace>('/workspaces', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  renameWorkspace: (id: string, name: string) =>
+    request<Workspace>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  deleteWorkspace: (id: string) =>
+    request<{ ok: boolean }>(`/workspaces/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  reorderConversations: (ids: string[]) =>
+    request<{ ok: boolean }>('/conversations/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ ids }),
+    }),
   conversation: (id: string) =>
     request<Conversation & { messages: Message[] }>(`/conversations/${id}`),
+  updateConversation: (
+    id: string,
+    data: { title?: string; pinned?: boolean; archived?: boolean },
+  ) =>
+    request<Conversation>(`/conversations/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  forkConversation: (id: string) =>
+    request<Conversation & { messages: Message[] }>(
+      `/conversations/${encodeURIComponent(id)}/fork`,
+      { method: 'POST' },
+    ),
 };

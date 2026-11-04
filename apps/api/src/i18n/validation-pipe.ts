@@ -14,6 +14,7 @@ const CONSTRAINT_KEYS: Record<string, MessageKey> = {
   isBoolean: 'validation.isBoolean',
   isObject: 'validation.isObject',
   isArray: 'validation.isArray',
+  isIn: 'validation.isIn',
 };
 
 const FIELD_KEYS: Record<string, MessageKey> = {
@@ -28,6 +29,8 @@ const FIELD_KEYS: Record<string, MessageKey> = {
   agentId: 'field.agentId',
   conversationId: 'field.conversationId',
   message: 'field.message',
+  model: 'field.model',
+  permission: 'field.permission',
   history: 'field.history',
   title: 'field.title',
   role: 'field.role',

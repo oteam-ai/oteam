@@ -1,0 +1,40 @@
+import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+export const DATABASE_FILENAME = 'oteam.db';
+
+/**
+ * Data home directory. Override with OTEAM_HOME; defaults to ~/.oteam
+ * (on Windows: %USERPROFILE%\.oteam) via os.homedir().
+ */
+export function resolveOteamHome(): string {
+  const home = process.env.OTEAM_HOME ?? join(homedir(), '.oteam');
+  process.env.OTEAM_HOME = home;
+  return home;
+}
+
+/** The resolved data home (`OTEAM_HOME`, default ~/.oteam). */
+export function getOteamHome(): string {
+  return resolveOteamHome();
+}
+
+/** Per-user home directory: `$OTEAM_HOME/<userId>`. */
+export function getUserHome(userId: string): string {
+  return join(getOteamHome(), userId);
+}
+
+/**
+ * Prisma reads DATABASE_URL when the client is constructed, i.e. before the
+ * Nest container wires providers. Default it to $OTEAM_HOME/oteam.db early
+ * in bootstrap; an explicitly provided DATABASE_URL wins (Prisma CLI use).
+ */
+export function ensureDatabaseUrl(): string {
+  const home = resolveOteamHome();
+  mkdirSync(home, { recursive: true });
+  const url =
+    process.env.DATABASE_URL ??
+    `file:${join(home, DATABASE_FILENAME).replace(/\\/g, '/')}`;
+  process.env.DATABASE_URL = url;
+  return url;
+}

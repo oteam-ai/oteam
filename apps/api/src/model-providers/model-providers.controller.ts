@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   HttpCode,
   Param,
@@ -12,17 +13,21 @@ import {
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestUser } from '../auth/current-user.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { I18nService } from '../i18n/i18n.service';
 import { FetchProviderModelsDto, UpdateModelProviderDto } from './dto';
 import { ModelProvidersService } from './model-providers.service';
 
 @Controller('model-providers')
 @UseGuards(AuthGuard)
 export class ModelProvidersController {
-  constructor(private readonly modelProviders: ModelProvidersService) {}
+  constructor(
+    private readonly modelProviders: ModelProvidersService,
+    private readonly i18n: I18nService,
+  ) {}
 
   @Get()
-  list(@CurrentUser() user: RequestUser) {
-    return this.modelProviders.list(user.id);
+  list() {
+    return this.modelProviders.list();
   }
 
   @Post('models')
@@ -36,7 +41,8 @@ export class ModelProvidersController {
     @Param('key') key: string,
     @Body() dto: UpdateModelProviderDto,
   ) {
-    return this.modelProviders.update(user.id, key, dto);
+    this.requireAdmin(user);
+    return this.modelProviders.update(key, dto);
   }
 
   @Delete(':key')
@@ -45,6 +51,13 @@ export class ModelProvidersController {
     @CurrentUser() user: RequestUser,
     @Param('key') key: string,
   ): Promise<void> {
-    await this.modelProviders.remove(user.id, key);
+    this.requireAdmin(user);
+    await this.modelProviders.remove(key);
+  }
+
+  private requireAdmin(user: RequestUser): void {
+    if (!user.isAdmin) {
+      throw new ForbiddenException(this.i18n.t('auth.adminOnly'));
+    }
   }
 }

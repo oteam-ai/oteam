@@ -1,4 +1,5 @@
 import type { LanguageModel } from 'ai';
+import type { PermissionMode } from '@oteam/shared';
 
 type LanguageModelV2 = Extract<LanguageModel, { specificationVersion: 'v2' }>;
 type StreamPart = Awaited<
@@ -10,6 +11,10 @@ type StreamPart = Awaited<
 export interface AgentModelOptions {
   agentId: string;
   conversationId?: string;
+  /** Selected model as `providerKey/modelId`, forwarded to the API. */
+  model?: string;
+  /** Composer permission mode for this turn, forwarded to the API. */
+  permission?: PermissionMode;
   message: string;
   history: { role: string; content: string }[];
   apiUrl: string;
@@ -68,6 +73,8 @@ export function createAgentModel(opts: AgentModelOptions): LanguageModel {
               body: JSON.stringify({
                 agentId: opts.agentId,
                 conversationId: opts.conversationId,
+                model: opts.model,
+                permission: opts.permission,
                 message: opts.message,
                 history: opts.history,
               }),

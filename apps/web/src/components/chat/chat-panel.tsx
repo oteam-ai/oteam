@@ -3,22 +3,97 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import {
-  CirclePlus, MessageSquare, PanelLeft, Send, Settings, Square,
+  ArrowUp, ChevronDown, CirclePlus, MessageSquare, PanelLeft, Paperclip, Plus, Settings, Square, X,
 } from 'lucide-react';
-import { FormEvent, useEffect, useRef, useState } from 'react';
-import type { Agent, Conversation, Message, User } from '@oteam/shared';
+import {
+  FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement,
+} from 'react';
+import type {
+  Agent, Conversation, Message, ModelProviderConfig, User, Workspace,
+} from '@oteam/shared';
 import { OteamLockup } from '@/components/brand/oteam-lockup';
+import { OteamMark } from '@/components/brand/oteam-mark';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
+import { AssistantTurn } from '@/components/chat/agent-trace';
+import {
+  ConversationActionsMenu,
+  RenameConversationDialog,
+  RowActionButton,
+  type MenuAnchor,
+} from '@/components/chat/conversation-menu';
+import {
+  DshArchive, DshCheck, DshChevronDown, DshCopy, DshEllipsis, DshFolder, DshFolderOpen,
+  DshNewChat, DshPinFill, DshPinOutline, DshProjectAdd, DshSearch, DshSliders,
+  DshTriangleRight, DshUnarchive,
+} from '@/components/chat/dsh-icons';
+import {
+  ConversationSearchInput,
+  ConversationSearchResults,
+} from '@/components/chat/conversation-search';
+import {
+  AddWorkspaceDialog, DeleteWorkspaceDialog, RenameWorkspaceDialog, WorkspacePickerMenu,
+  WorkspaceRowMenu, WorkspaceViewMenu,
+} from '@/components/chat/workspace-controls';
+import {
+  ACTIVE_WORKSPACE_STORAGE_KEY,
+  DEFAULT_WORKSPACE_VIEW,
+  archivedQuery,
+  readStoredExpansion,
+  readStoredWorkspaceView,
+  writeStoredExpansion,
+  writeStoredWorkspaceView,
+  type WorkspaceViewOptions,
+} from '@/lib/workspace-view';
 import { Markdown } from '@/components/chat/markdown';
+import { ModelPicker, type ModelOptionGroup } from '@/components/chat/model-picker';
+import { ToolApprovalCard, type ApprovalRequest } from '@/components/chat/tool-approval';
+import {
+  DEFAULT_PERMISSION, FullAccessDialog, PERMISSION_STORAGE_KEY, PermissionPicker,
+  readStoredPermission, type PermissionMode,
+} from '@/components/chat/permission-picker';
 import { SettingsDialog } from '@/components/settings/settings-dialog';
-import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
+import { viewFromHistoryMessage, viewFromParts } from '@/lib/agent-turn';
 import { getToken } from '@/lib/auth';
 import { messageText } from '@/lib/message-text';
+import { formatMessageTime, markdownToPlainText } from '@/lib/message-meta';
+import { providerLogo } from '@/lib/model-presets';
 import { cn } from '@/lib/utils';
 import { useChatSocket } from '@/lib/use-chat-socket';
 import { useI18n } from '@/i18n';
+
+/** Files over this size are rejected by the composer's attach control. */
+const ATTACHMENT_MAX_BYTES = 64 * 1024;
+const ATTACHMENT_MAX_COUNT = 5;
+
+/** Chat content column: default ≈ 45 CJK chars at 14px (75% of the old 872px). */
+const DEFAULT_CONTENT_WIDTH = 654;
+const MIN_CONTENT_WIDTH = 630;
+const MAX_CONTENT_WIDTH = 1200;
+const CONTENT_WIDTH_STORAGE_KEY = 'oteam_chat_content_width';
+
+function clampContentWidth(width: number): number {
+  if (!Number.isFinite(width)) return DEFAULT_CONTENT_WIDTH;
+  return Math.min(MAX_CONTENT_WIDTH, Math.max(MIN_CONTENT_WIDTH, Math.round(width)));
+}
+
+interface ComposerFile {
+  id: string;
+  name: string;
+  size: number;
+  mediaType: string;
+  url: string;
+}
+
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
+    reader.readAsDataURL(file);
+  });
+}
 
 interface ChatPanelProps {
   agents: Agent[];
@@ -41,14 +116,104 @@ export function ChatPanel({
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [history, setHistory] = useState<Message[]>([]);
   const [input, setInput] = useState('');
+  const [providers, setProviders] = useState<ModelProviderConfig[]>([]);
+  const [modelKey, setModelKey] = useState('');
+  const [permission, setPermission] = useState<PermissionMode>(DEFAULT_PERMISSION);
+  const [fullAccessConfirmOpen, setFullAccessConfirmOpen] = useState(false);
+  const [decidedApprovals, setDecidedApprovals] = useState<string[]>([]);
+  const [resolvingApproval, setResolvingApproval] = useState(false);
+  const [files, setFiles] = useState<ComposerFile[]>([]);
+  const [conversationMenu, setConversationMenu] = useState<{
+    conversation: Conversation;
+    anchor: MenuAnchor;
+  } | null>(null);
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(null);
+  const [viewOptions, setViewOptions] = useState<WorkspaceViewOptions>(DEFAULT_WORKSPACE_VIEW);
+  const [viewMenuAnchor, setViewMenuAnchor] = useState<MenuAnchor | null>(null);
+  const [workspaceChipAnchor, setWorkspaceChipAnchor] = useState<MenuAnchor | null>(null);
+  const [workspaceExpansion, setWorkspaceExpansion] = useState<Record<string, boolean>>({});
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Conversation[]>([]);
+  const [searchPending, setSearchPending] = useState(false);
+  const [addWorkspaceOpen, setAddWorkspaceOpen] = useState(false);
+  const [workspaceBusy, setWorkspaceBusy] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
+  const [workspaceMenu, setWorkspaceMenu] = useState<{
+    workspace: Workspace;
+    anchor: MenuAnchor;
+  } | null>(null);
+  const [renameWorkspaceTarget, setRenameWorkspaceTarget] = useState<Workspace | null>(null);
+  const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<Workspace | null>(null);
+  const [workspaceActionBusy, setWorkspaceActionBusy] = useState(false);
+  const [workspaceActionError, setWorkspaceActionError] = useState<string | null>(null);
+  const [draggingConversationId, setDraggingConversationId] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<Conversation | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  // Live message timestamps: assigned lazily during render into a ref (state
+  // here would re-render on every stream chunk and can trip React's nested
+  // update limit on long streams — "Maximum update depth exceeded").
+  const messageTimesRef = useRef<Record<string, string>>({});
+  const [contentWidth, setContentWidth] = useState(DEFAULT_CONTENT_WIDTH);
+  const contentWidthRef = useRef(contentWidth);
+  // Which conversation currently owns the live answer (null while unknown for a
+  // brand-new chat), and conversations that finished answering while unfocused.
+  const [streamingConversationId, setStreamingConversationId] = useState<string | null>(null);
+  const streamingConversationIdRef = useRef<string | null>(null);
+  const streamingWasNewChatRef = useRef(false);
+  const headerRef = useRef<HTMLElement>(null);
+  const footerRef = useRef<HTMLElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+  const autoFollowRef = useRef(true);
+  const questionAnchorsRef = useRef<Array<{ id: string; question: string; answer: string }>>([]);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const [jumpToBottomVisible, setJumpToBottomVisible] = useState(false);
+  const [mainBounds, setMainBounds] = useState({ x: 0, width: 0 });
+  const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
+  const [previewQuestionId, setPreviewQuestionId] = useState<string | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const suppressScrollTrackingRef = useRef(false);
+  const [unreadConversationIds, setUnreadConversationIds] = useState<ReadonlySet<string>>(
+    () => new Set<string>(),
+  );
+  const messagesViewportRef = useRef<HTMLDivElement>(null);
+  const [availableContentWidth, setAvailableContentWidth] = useState(0);
+  contentWidthRef.current = contentWidth;
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const { events } = useChatSocket(conversationId);
 
   const agentIdRef = useRef(agentId);
   const conversationIdRef = useRef(conversationId);
   const localeRef = useRef(locale);
+  const modelRef = useRef(modelKey);
+  const permissionRef = useRef(permission);
+  const workspaceRef = useRef<string | null>(activeWorkspaceId);
+  const viewOptionsRef = useRef(viewOptions);
   agentIdRef.current = agentId;
+  workspaceRef.current = activeWorkspaceId;
+  viewOptionsRef.current = viewOptions;
   conversationIdRef.current = conversationId;
   localeRef.current = locale;
+  modelRef.current = modelKey;
+  permissionRef.current = permission;
+
+  useEffect(() => {
+    if (toast === null) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  // Restore the resized chat column width.
+  useEffect(() => {
+    try {
+      const stored = Number(window.localStorage.getItem(CONTENT_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored > 0) setContentWidth(clampContentWidth(stored));
+    } catch {
+      // Ignore storage failures; the default width stays.
+    }
+  }, []);
 
   const [chat] = useState(
     () =>
@@ -58,6 +223,9 @@ export function ChatPanel({
           body: () => ({
             agentId: agentIdRef.current,
             conversationId: conversationIdRef.current ?? undefined,
+            model: modelRef.current || undefined,
+            permission: permissionRef.current,
+            workspaceId: workspaceRef.current ?? undefined,
             token: getToken() ?? '',
             locale: localeRef.current,
           }),
@@ -72,6 +240,57 @@ export function ChatPanel({
 
   const streaming = status === 'streaming' || status === 'submitted';
 
+  const pendingApproval = useMemo<ApprovalRequest | null>(() => {
+    const found = new Map<string, ApprovalRequest>();
+    const resolved = new Set<string>();
+    for (const message of messages) {
+      const parts =
+        (message as { parts?: Array<{ type?: string; data?: unknown }> }).parts ??
+        [];
+      for (const part of parts) {
+        const data = part.data as
+          | { approvalId?: unknown; toolName?: unknown; args?: unknown }
+          | undefined;
+        if (
+          part.type === 'data-agent-approval' &&
+          data !== undefined &&
+          typeof data.approvalId === 'string'
+        ) {
+          found.set(data.approvalId, {
+            approvalId: data.approvalId,
+            toolName:
+              typeof data.toolName === 'string' ? data.toolName : 'tool',
+            args: data.args,
+          });
+        } else if (
+          part.type === 'data-agent-approval-resolved' &&
+          data !== undefined &&
+          typeof data.approvalId === 'string'
+        ) {
+          resolved.add(data.approvalId);
+        }
+      }
+    }
+    const decided = new Set(decidedApprovals);
+    for (const [id, approval] of found) {
+      if (!resolved.has(id) && !decided.has(id)) return approval;
+    }
+    return null;
+  }, [messages, decidedApprovals]);
+
+  async function decideApproval(approved: boolean): Promise<void> {
+    if (!pendingApproval || resolvingApproval) return;
+    setResolvingApproval(true);
+    try {
+      await api.resolveApproval(pendingApproval.approvalId, approved);
+      setDecidedApprovals((prev) => [...prev, pendingApproval.approvalId]);
+    } catch {
+      // Keep the card visible so the user can retry the decision.
+    } finally {
+      setResolvingApproval(false);
+    }
+  }
+
   useEffect(() => {
     if (!agentId && agents.length > 0) {
       const preferred =
@@ -80,12 +299,191 @@ export function ChatPanel({
     }
   }, [agents, agentId]);
 
+  // Restore the workspace view preferences + workspace list, then load the list
+  // with the same archived filter and ordering.
   useEffect(() => {
+    const storedView = readStoredWorkspaceView();
+    setViewOptions(storedView);
+    writeStoredWorkspaceView(storedView);
+    setWorkspaceExpansion(readStoredExpansion());
+    let storedActive: string | null = null;
+    try {
+      storedActive = window.localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY);
+    } catch {
+      storedActive = null;
+    }
     api
-      .conversations()
-      .then(setConversations)
+      .workspaces()
+      .then((list) => {
+        if (!Array.isArray(list)) return;
+        setWorkspaces(list);
+        const active =
+          list.find((workspace) => workspace.id === storedActive)?.id ??
+          list[0]?.id ??
+          null;
+        setActiveWorkspaceId(active);
+        if (active !== null) {
+          try {
+            window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, active);
+          } catch {
+            // Ignore storage failures; the in-memory selection still applies.
+          }
+        }
+      })
+      .catch(() => undefined);
+    api
+      .conversations({
+        archived: archivedQuery(storedView.archivedFilter),
+        sort: storedView.orderBy === 'manual' ? 'manual' : 'updated',
+      })
+      .then((list) => {
+        if (Array.isArray(list)) setConversations(list);
+      })
       .catch(() => undefined);
   }, []);
+
+  // Archived filter / ordering changes refetch; grouping is client-side only.
+  useEffect(() => {
+    void reloadConversations();
+    // reloadConversations reads the latest ref-backed view options.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewOptions.archivedFilter, viewOptions.orderBy]);
+
+  // Debounced title search across all of the user's conversations.
+  useEffect(() => {
+    if (!searchOpen) return undefined;
+    const query = searchQuery.trim();
+    if (query === '') {
+      setSearchResults([]);
+      setSearchPending(false);
+      return undefined;
+    }
+    setSearchPending(true);
+    const timer = window.setTimeout(() => {
+      api
+        .conversations({ q: query, archived: 'all', sort: 'updated' })
+        .then((list) => setSearchResults(list))
+        .catch(() => setSearchResults([]))
+        .finally(() => setSearchPending(false));
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen, searchQuery]);
+
+  const refreshProviders = useCallback((): void => {
+    api
+      .modelProviders()
+      .then(setProviders)
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    refreshProviders();
+  }, [refreshProviders]);
+
+  useEffect(() => {
+    const handler = (): void => refreshProviders();
+    window.addEventListener(MODELS_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(MODELS_UPDATED_EVENT, handler);
+  }, [refreshProviders]);
+
+  const modelGroups = useMemo<ModelOptionGroup[]>(
+    () =>
+      providers
+        .filter((provider) => provider.enabled)
+        .map((provider) => ({
+          key: provider.key,
+          name: provider.name || provider.key,
+          logo: providerLogo(provider.key, provider.custom),
+          models: provider.models
+            .map((model) => ({
+              id: model.id || model.name,
+              name: model.name || model.id,
+              reasoning: model.reasoning,
+            }))
+            .filter((model) => model.id),
+        }))
+        .filter((group) => group.models.length > 0),
+    [providers],
+  );
+
+  useEffect(() => {
+    if (modelGroups.length === 0) return;
+    const hasOption = (value: string): boolean =>
+      modelGroups.some((group) =>
+        group.models.some((model) => `${group.key}/${model.id}` === value),
+      );
+    if (modelKey && hasOption(modelKey)) return;
+    const saved = window.localStorage.getItem('oteam_model');
+    if (saved && hasOption(saved)) {
+      setModelKey(saved);
+      return;
+    }
+    const first = modelGroups[0];
+    const provider = providers.find((item) => item.enabled && item.key === first.key);
+    const preferred =
+      provider?.model && first.models.some((model) => model.id === provider.model)
+        ? provider.model
+        : first.models[0].id;
+    setModelKey(`${first.key}/${preferred}`);
+  }, [modelGroups, providers, modelKey]);
+
+  function selectModel(value: string): void {
+    setModelKey(value);
+    window.localStorage.setItem('oteam_model', value);
+  }
+
+  // Permission mode is a composer preference (persisted per browser); the
+  // backend turn does not carry an enforcement flag yet.
+  useEffect(() => {
+    setPermission(readStoredPermission());
+  }, []);
+
+  function applyPermission(mode: PermissionMode): void {
+    setPermission(mode);
+    try {
+      window.localStorage.setItem(PERMISSION_STORAGE_KEY, mode);
+    } catch {
+      // Private-mode storage can throw; the session still keeps the value.
+    }
+  }
+
+  function selectPermission(mode: PermissionMode): void {
+    if (mode === 'danger-full-access' && permission !== 'danger-full-access') {
+      setFullAccessConfirmOpen(true);
+      return;
+    }
+    applyPermission(mode);
+  }
+
+  // Auto-grow the draft area: reset to zero first so shrinking is measured too.
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (element === null) return;
+    element.style.height = '0px';
+    element.style.height = `${element.scrollHeight}px`;
+  }, [input]);
+
+  async function addFiles(list: FileList | null): Promise<void> {
+    if (list === null) return;
+    const accepted = Array.from(list)
+      .filter((file) => file.size <= ATTACHMENT_MAX_BYTES)
+      .slice(0, ATTACHMENT_MAX_COUNT - files.length);
+    if (accepted.length === 0) return;
+    const next = await Promise.all(
+      accepted.map(async (file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name,
+        size: file.size,
+        mediaType: file.type || 'application/octet-stream',
+        url: await readFileAsDataUrl(file).catch(() => ''),
+      })),
+    );
+    setFiles((current) => [...current, ...next.filter((file) => file.url !== '')]);
+  }
+
+  function removeFile(id: string): void {
+    setFiles((current) => current.filter((file) => file.id !== id));
+  }
 
   // The browser tab shows the active conversation title.
   useEffect(() => {
@@ -99,23 +497,56 @@ export function ChatPanel({
     document.title = 'oteam';
   }, []);
 
-  async function refreshConversations(): Promise<string | null> {
-    const list = await api.conversations().catch(() => [] as Conversation[]);
-    setConversations(list);
-    if (list.length > 0) {
-      setConversationId(list[0].id);
-      return list[0].id;
-    }
-    return null;
+  async function fetchConversationList(
+    view: WorkspaceViewOptions = viewOptionsRef.current,
+  ): Promise<Conversation[]> {
+    const list = await api
+      .conversations({
+        archived: archivedQuery(view.archivedFilter),
+        sort: view.orderBy === 'manual' ? 'manual' : 'updated',
+      })
+      .catch(() => [] as Conversation[]);
+    return Array.isArray(list) ? list : [];
   }
 
   async function handleFinish(): Promise<void> {
-    await refreshConversations();
+    const finishedId = streamingConversationIdRef.current;
+    const wasNewChat = streamingWasNewChatRef.current;
+    streamingWasNewChatRef.current = false;
+    markConversationStreaming(null);
+    const list = await fetchConversationList();
+    setConversations(list);
+    // The updated conversation is first; for a brand-new chat that is the one
+    // the just-finished answer belongs to.
+    const settledId = finishedId ?? list[0]?.id ?? null;
+    let selectedId = conversationIdRef.current;
+    if (wasNewChat && settledId !== null && selectedId === null) {
+      // Adopt the freshly created conversation unless the user picked another
+      // one while the answer was streaming.
+      setConversationId(settledId);
+      selectedId = settledId;
+    }
+    if (settledId !== null) {
+      if (selectedId === settledId) {
+        clearConversationUnread(settledId);
+      } else {
+        // The user is looking at another conversation (or a fresh hero): do not
+        // let the background answer bleed into that view.
+        setMessages([]);
+        markConversationUnread(settledId);
+      }
+    } else if (selectedId === null && !wasNewChat) {
+      // An older conversation finished in the background while the hero is
+      // showing; drop its streaming parts from the new-chat view.
+      setMessages([]);
+    }
   }
 
   async function selectConversation(id: string): Promise<void> {
     setConversationId(id);
     setMessages([]);
+    setHistory([]);
+    clearConversationUnread(id);
     const conversation = await api.conversation(id).catch(() => null);
     setHistory(conversation?.messages ?? []);
   }
@@ -126,20 +557,749 @@ export function ChatPanel({
     setMessages([]);
   }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>): void {
-    event.preventDefault();
-    if (!agentId || !input.trim()) return;
-    void sendMessage({ text: input });
-    setInput('');
+  async function reloadConversations(): Promise<Conversation[]> {
+    const list = await fetchConversationList();
+    setConversations(list);
+    return list;
   }
 
+  function applyViewOptions(next: WorkspaceViewOptions): void {
+    setViewOptions(next);
+    writeStoredWorkspaceView(next);
+  }
+
+  function selectActiveWorkspace(id: string | null): void {
+    setActiveWorkspaceId(id);
+    try {
+      if (id === null) window.localStorage.removeItem(ACTIVE_WORKSPACE_STORAGE_KEY);
+      else window.localStorage.setItem(ACTIVE_WORKSPACE_STORAGE_KEY, id);
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
+  function toggleWorkspaceExpanded(id: string): void {
+    setWorkspaceExpansion((previous) => {
+      const next = { ...previous, [id]: previous[id] === false };
+      writeStoredExpansion(next);
+      return next;
+    });
+  }
+
+  function openWorkspaceChipMenu(event: React.MouseEvent<HTMLButtonElement>): void {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 204;
+    const height = Math.min(workspaces.length * 34 + 8 + 34 + 9, 360);
+    setWorkspaceChipAnchor({
+      left: Math.max(8, Math.min(rect.left, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
+    });
+  }
+
+  function openViewMenu(event: React.MouseEvent<HTMLButtonElement>): void {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 204;
+    const height = 330;
+    setViewMenuAnchor({
+      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+      top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
+    });
+  }
+
+  async function createWorkspace(name: string): Promise<void> {
+    setWorkspaceBusy(true);
+    setWorkspaceError(null);
+    try {
+      const workspace = await api.createWorkspace(name);
+      const list = await api.workspaces().catch(() => [...workspaces, workspace]);
+      setWorkspaces(list);
+      selectActiveWorkspace(workspace.id);
+      setAddWorkspaceOpen(false);
+      setToast(t('chat.workspaceCreated', { name: workspace.name }));
+    } catch (error) {
+      setWorkspaceError(
+        error instanceof Error && error.message !== ''
+          ? error.message
+          : t('chat.workspaceCreateFailed'),
+      );
+    } finally {
+      setWorkspaceBusy(false);
+    }
+  }
+
+  function openWorkspaceMenu(
+    workspace: Workspace,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ): void {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 168;
+    const height = 2 * 34 + 8;
+    setWorkspaceMenu({
+      workspace,
+      anchor: {
+        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
+      },
+    });
+  }
+
+  function startNewChatInWorkspace(workspace: Workspace): void {
+    selectActiveWorkspace(workspace.id);
+    startNewChat();
+  }
+
+  async function saveWorkspaceRename(name: string): Promise<void> {
+    const target = renameWorkspaceTarget;
+    if (target === null) return;
+    setWorkspaceActionBusy(true);
+    setWorkspaceActionError(null);
+    try {
+      const updated = await api.renameWorkspace(target.id, name);
+      setWorkspaces((previous) =>
+        previous.map((workspace) => (workspace.id === updated.id ? updated : workspace)),
+      );
+      setRenameWorkspaceTarget(null);
+      setToast(t('chat.workspaceRenamed'));
+      await reloadConversations();
+    } catch (error) {
+      setWorkspaceActionError(
+        error instanceof Error && error.message !== ''
+          ? error.message
+          : t('chat.workspaceActionFailed'),
+      );
+    } finally {
+      setWorkspaceActionBusy(false);
+    }
+  }
+
+  async function deleteWorkspace(): Promise<void> {
+    const target = deleteWorkspaceTarget;
+    if (target === null) return;
+    setWorkspaceActionBusy(true);
+    try {
+      await api.deleteWorkspace(target.id);
+      const list = await api
+        .workspaces()
+        .catch(() => workspaces.filter((workspace) => workspace.id !== target.id));
+      setWorkspaces(list);
+      if (activeWorkspaceId === target.id) {
+        selectActiveWorkspace(list[0]?.id ?? null);
+      }
+      setDeleteWorkspaceTarget(null);
+      setToast(t('chat.workspaceDeleted'));
+      await reloadConversations();
+    } catch {
+      setToast(t('chat.workspaceActionFailed'));
+    } finally {
+      setWorkspaceActionBusy(false);
+    }
+  }
+
+  function openSearch(): void {
+    setSearchOpen(true);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchPending(false);
+  }
+
+  function closeSearch(): void {
+    setSearchOpen(false);
+    setSearchQuery('');
+    setSearchResults([]);
+    setSearchPending(false);
+  }
+
+  async function reorderConversations(
+    section: Conversation[],
+    draggedId: string,
+    targetId: string,
+  ): Promise<void> {
+    const from = section.findIndex((conversation) => conversation.id === draggedId);
+    const to = section.findIndex((conversation) => conversation.id === targetId);
+    if (from < 0 || to < 0 || from === to) return;
+    const nextSection = [...section];
+    const [moved] = nextSection.splice(from, 1);
+    if (moved === undefined) return;
+    nextSection.splice(to, 0, moved);
+    const sectionIds = new Set(section.map((conversation) => conversation.id));
+    const next: Conversation[] = [];
+    let inserted = false;
+    for (const conversation of conversations) {
+      if (!sectionIds.has(conversation.id)) {
+        next.push(conversation);
+      } else if (!inserted) {
+        next.push(...nextSection);
+        inserted = true;
+      }
+    }
+    setConversations(next);
+    try {
+      await api.reorderConversations(next.map((conversation) => conversation.id));
+    } catch {
+      setToast(t('chat.conversationActionFailed'));
+    }
+  }
+
+  function openConversationMenu(
+    conversation: Conversation,
+    event: React.MouseEvent<HTMLButtonElement>,
+  ): void {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = 144;
+    const height = 5 * 34 + 8;
+    setConversationMenu({
+      conversation,
+      anchor: {
+        left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
+        top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
+      },
+    });
+  }
+
+  async function togglePin(conversation: Conversation): Promise<void> {
+    try {
+      await api.updateConversation(conversation.id, { pinned: !conversation.pinned });
+      await reloadConversations();
+    } catch {
+      setToast(t('chat.conversationActionFailed'));
+    }
+  }
+
+  async function archiveConversation(conversation: Conversation): Promise<void> {
+    const archiving = conversation.archived !== true;
+    try {
+      await api.updateConversation(conversation.id, { archived: archiving });
+      const list = await reloadConversations();
+      if (!archiving || conversation.id !== conversationId) return;
+      const next = list[0];
+      if (next === undefined) {
+        setConversationId(null);
+        setHistory([]);
+        setMessages([]);
+        return;
+      }
+      setConversationId(next.id);
+      setMessages([]);
+      const detail = await api.conversation(next.id).catch(() => null);
+      setHistory(detail?.messages ?? []);
+    } catch {
+      setToast(t('chat.conversationActionFailed'));
+    }
+  }
+
+  async function forkConversation(conversation: Conversation): Promise<void> {
+    try {
+      const forked = await api.forkConversation(conversation.id);
+      await reloadConversations();
+      setConversationId(forked.id);
+      setMessages([]);
+      setHistory(forked.messages ?? []);
+    } catch {
+      setToast(t('chat.conversationActionFailed'));
+    }
+  }
+
+  function forkCurrentConversation(): void {
+    if (conversationId === null) return;
+    const target = conversations.find((conversation) => conversation.id === conversationId);
+    if (target !== undefined) void forkConversation(target);
+  }
+
+  async function saveRename(title: string): Promise<void> {
+    const target = renameTarget;
+    if (target === null) return;
+    try {
+      await api.updateConversation(target.id, { title });
+      setRenameTarget(null);
+      await reloadConversations();
+    } catch {
+      setToast(t('chat.conversationActionFailed'));
+    }
+  }
+
+  async function copySessionId(conversation: Conversation): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(conversation.id);
+      setToast(t('chat.copiedSessionId'));
+    } catch {
+      setToast(conversation.id);
+    }
+  }
+
+  function onSubmit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    const text = input.trim();
+    if (!agentId || (text === '' && files.length === 0)) return;
+    const attachments = files.map((file) => ({
+      type: 'file' as const,
+      mediaType: file.mediaType,
+      filename: file.name,
+      url: file.url,
+    }));
+    const targetConversationId = conversationIdRef.current;
+    streamingWasNewChatRef.current = targetConversationId === null;
+    markConversationStreaming(targetConversationId);
+    if (targetConversationId === null) {
+      window.setTimeout(adoptStreamingConversation, 700);
+    }
+    autoFollowRef.current = true;
+    void sendMessage({
+      text: text === '' ? t('chat.attachmentsOnly') : text,
+      ...(attachments.length > 0 ? { files: attachments } : {}),
+    });
+    window.requestAnimationFrame(scrollPageToBottom);
+    setInput('');
+    setFiles([]);
+  }
+
+  const conversationGroups = useMemo(() => {
+    if (viewOptions.groupBy === 'flat') return [];
+    const byWorkspace = new Map<string, Conversation[]>();
+    const ungrouped: Conversation[] = [];
+    for (const conversation of conversations) {
+      if (conversation.workspaceId !== null && conversation.workspaceId !== undefined) {
+        const bucket = byWorkspace.get(conversation.workspaceId) ?? [];
+        bucket.push(conversation);
+        byWorkspace.set(conversation.workspaceId, bucket);
+      } else {
+        ungrouped.push(conversation);
+      }
+    }
+    const groups: Array<{
+      key: string;
+      name: string;
+      workspaceId: string | null;
+      conversations: Conversation[];
+    }> = [];
+    for (const workspace of workspaces) {
+      groups.push({
+        key: workspace.id,
+        name: workspace.name,
+        workspaceId: workspace.id,
+        conversations: byWorkspace.get(workspace.id) ?? [],
+      });
+    }
+    for (const [workspaceId, bucket] of byWorkspace) {
+      if (!workspaces.some((workspace) => workspace.id === workspaceId)) {
+        groups.push({ key: workspaceId, name: workspaceId, workspaceId, conversations: bucket });
+      }
+    }
+    if (ungrouped.length > 0 || viewOptions.groupBy === 'workspace-tree') {
+      groups.push({
+        key: '__ungrouped__',
+        name: t('chat.ungrouped'),
+        workspaceId: null,
+        conversations: ungrouped,
+      });
+    }
+    return groups;
+  }, [conversations, workspaces, viewOptions.groupBy, t]);
+
+  // Blue folder only while the open conversation lives in that workspace.
+  const currentWorkspaceId = useMemo(() => {
+    const active = conversations.find(
+      (conversation) => conversation.id === conversationId,
+    );
+    return active?.workspaceId ?? null;
+  }, [conversations, conversationId]);
+
+  function renderConversationRow(
+    conversation: Conversation,
+    section: Conversation[],
+  ): ReactElement {
+    const active = conversation.id === conversationId;
+    const manual = viewOptions.orderBy === 'manual';
+    const dragging = draggingConversationId === conversation.id;
+    const answering = conversation.id === streamingConversationId;
+    const unread = unreadConversationIds.has(conversation.id);
+    return (
+      <div
+        key={conversation.id}
+        data-conversation-id={conversation.id}
+        data-conversation-streaming={answering ? 'true' : undefined}
+        data-conversation-unread={unread ? 'true' : undefined}
+        draggable={manual}
+        onDragStart={
+          manual
+            ? (event) => {
+              event.dataTransfer.setData('text/plain', conversation.id);
+              event.dataTransfer.effectAllowed = 'move';
+              setDraggingConversationId(conversation.id);
+            }
+            : undefined
+        }
+        onDragOver={
+          manual
+            ? (event) => {
+              if (
+                draggingConversationId !== null &&
+                section.some((item) => item.id === draggingConversationId)
+              ) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+              }
+            }
+            : undefined
+        }
+        onDrop={
+          manual
+            ? (event) => {
+              event.preventDefault();
+              const draggedId = draggingConversationId;
+              setDraggingConversationId(null);
+              if (draggedId !== null && draggedId !== conversation.id) {
+                void reorderConversations(section, draggedId, conversation.id);
+              }
+            }
+            : undefined
+        }
+        onDragEnd={manual ? () => setDraggingConversationId(null) : undefined}
+        className={cn(
+          'group flex h-8 w-full items-center gap-1 rounded-[8px] pl-3 pr-2 text-[13px] transition-colors',
+          active
+            ? 'bg-[var(--oteam-nav-hover)] text-[var(--oteam-nav-hover-foreground)]'
+            : 'hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]',
+          conversation.archived === true && 'opacity-70',
+          manual && 'cursor-grab',
+          dragging && 'opacity-40',
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => void selectConversation(conversation.id)}
+          aria-current={active ? 'true' : undefined}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+        >
+          {answering ? (
+            <span
+              role="status"
+              aria-label={t('chat.answering')}
+              title={t('chat.answering')}
+              className="flex size-4 shrink-0 items-center justify-center"
+            >
+              <OteamMark animated className="size-4" />
+            </span>
+          ) : unread ? (
+            <span
+              role="status"
+              aria-label={t('chat.unreadAnswer')}
+              title={t('chat.unreadAnswer')}
+              className="size-2 shrink-0 rounded-full bg-[#089446] dark:bg-[#4ADE80]"
+            />
+          ) : null}
+          <ConversationTitle title={conversation.title} />
+        </button>
+        <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground group-hover:hidden">
+          {relativeTime(conversation.updatedAt, locale)}
+        </span>
+        <div className="hidden shrink-0 items-center gap-[15px] group-hover:flex group-focus-within:flex">
+          <RowActionButton
+            label={t('chat.moreActions')}
+            onClick={(event) => openConversationMenu(conversation, event)}
+          >
+            <DshEllipsis size={16} />
+          </RowActionButton>
+          <RowActionButton
+            label={
+              conversation.archived === true
+                ? t('chat.unarchiveConversation')
+                : t('chat.archiveConversation')
+            }
+            onClick={() => void archiveConversation(conversation)}
+          >
+            {conversation.archived === true ? <DshUnarchive size={14} /> : <DshArchive size={14} />}
+          </RowActionButton>
+          <RowActionButton
+            label={conversation.pinned ? t('chat.unpinConversation') : t('chat.pinConversation')}
+            pressed={conversation.pinned}
+            onClick={() => void togglePin(conversation)}
+          >
+            {conversation.pinned ? <DshPinFill size={14} /> : <DshPinOutline size={14} />}
+          </RowActionButton>
+        </div>
+      </div>
+    );
+  }
+
+  function persistContentWidth(width: number): void {
+    try {
+      window.localStorage.setItem(CONTENT_WIDTH_STORAGE_KEY, String(width));
+    } catch {
+      // Ignore storage failures; the in-memory width still applies.
+    }
+  }
+
+  function beginContentResize(
+    event: React.PointerEvent<HTMLDivElement>,
+    side: 'left' | 'right',
+  ): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = contentWidthRef.current;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (move: PointerEvent): void => {
+      const delta = move.clientX - startX;
+      // The column is centred: dragging one edge by d grows the width by 2d.
+      setContentWidth(clampContentWidth(startWidth + (side === 'right' ? delta * 2 : -delta * 2)));
+    };
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      persistContentWidth(contentWidthRef.current);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function resizeContentByKeyboard(event: React.KeyboardEvent<HTMLDivElement>): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const delta = event.key === 'ArrowRight' ? 24 : -24;
+    const next = clampContentWidth(contentWidthRef.current + delta);
+    setContentWidth(next);
+    persistContentWidth(next);
+  }
+
+  function markConversationStreaming(id: string | null): void {
+    streamingConversationIdRef.current = id;
+    setStreamingConversationId(id);
+  }
+
+  function markConversationUnread(id: string): void {
+    setUnreadConversationIds((previous) => {
+      if (previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.add(id);
+      return next;
+    });
+  }
+
+  function clearConversationUnread(id: string): void {
+    setUnreadConversationIds((previous) => {
+      if (!previous.has(id)) return previous;
+      const next = new Set(previous);
+      next.delete(id);
+      return next;
+    });
+  }
+
+  /** A brand-new chat gets its conversation row once the backend persisted it. */
+  function adoptStreamingConversation(): void {
+    if (streamingConversationIdRef.current !== null) return;
+    void fetchConversationList()
+      .then((list) => {
+        if (streamingConversationIdRef.current !== null) return;
+        const newest = list[0]?.id ?? null;
+        if (newest === null) return;
+        setConversations(list);
+        markConversationStreaming(newest);
+        if (conversationIdRef.current === null) setConversationId(newest);
+      })
+      .catch(() => undefined);
+  }
+
+  function messageTime(messageId: string): string {
+    const existing = messageTimesRef.current[messageId];
+    if (existing !== undefined) return existing;
+    const iso = new Date().toISOString();
+    messageTimesRef.current[messageId] = iso;
+    return iso;
+  }
+
+  const renderedContentWidth =
+    availableContentWidth > 0 ? Math.min(contentWidth, availableContentWidth) : contentWidth;
+  const emptyState =
+    conversationId === null && messages.length === 0 && history.length === 0;
+
+  // Question anchors power the right-edge preview rail: one marker per user
+  // message, with the following assistant answer as the hover preview.
+  const questionAnchors = useMemo(() => {
+    const items: Array<{ id: string; role: string; text: string }> = [];
+    for (const message of history) {
+      items.push({ id: message.id, role: message.role, text: message.content });
+    }
+    for (const message of messages) {
+      items.push({ id: message.id, role: message.role, text: messageText(message) });
+    }
+    const anchors: Array<{ id: string; question: string; answer: string }> = [];
+    for (let index = 0; index < items.length; index += 1) {
+      const item = items[index];
+      if (item === undefined || item.role !== 'user') continue;
+      const next = items[index + 1];
+      anchors.push({
+        id: item.id,
+        question: markdownToPlainText(item.text).slice(0, 240),
+        answer:
+          next !== undefined && next.role === 'assistant'
+            ? markdownToPlainText(next.text).slice(0, 300)
+            : '',
+      });
+    }
+    return anchors;
+  }, [history, messages]);
+
+  const compactMarkerCount = questionAnchors.length;
+  const markerHeight = compactMarkerCount > 64 ? 4 : compactMarkerCount > 24 ? 6 : 12;
+  const markerGap = compactMarkerCount > 24 ? 2 : 7;
+
+  function scrollToQuestion(messageId: string): void {
+    const target = document.querySelector<HTMLElement>(
+      `[data-message-anchor="${CSS.escape(messageId)}"]`,
+    );
+    if (target === null) return;
+    const headerHeight = headerRef.current?.offsetHeight ?? 0;
+    const top = target.getBoundingClientRect().top + window.scrollY - headerHeight - 16;
+    // Keep the clicked marker active through the programmatic smooth scroll;
+    // the next manual interaction re-enables position tracking.
+    suppressScrollTrackingRef.current = true;
+    autoFollowRef.current = false;
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    setActiveQuestionId(messageId);
+    setHighlightedMessageId(messageId);
+    window.setTimeout(() => {
+      setHighlightedMessageId((current) => (current === messageId ? null : current));
+    }, 1600);
+  }
+
+  function trackQuestionScroll(): void {
+    if (suppressScrollTrackingRef.current) return;
+    const headerHeight = headerRef.current?.offsetHeight ?? 0;
+    const readTop = headerHeight + 80;
+    let current: string | null = null;
+    for (const anchor of questionAnchorsRef.current) {
+      const element = document.querySelector<HTMLElement>(
+        `[data-message-anchor="${CSS.escape(anchor.id)}"]`,
+      );
+      if (element === null) continue;
+      if (element.getBoundingClientRect().top <= readTop) current = anchor.id;
+    }
+    setActiveQuestionId((previous) => (previous === current ? previous : current));
+  }
+
+  function scrollPageToBottom(): void {
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'auto' });
+  }
+
+  function jumpToBottom(): void {
+    autoFollowRef.current = true;
+    suppressScrollTrackingRef.current = false;
+    setJumpToBottomVisible(false);
+    window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+  }
+
+  questionAnchorsRef.current = questionAnchors;
+
+  // Follow the stream / new messages while the user is at the bottom of the page.
+  useEffect(() => {
+    if (emptyState || !autoFollowRef.current) return undefined;
+    const frame = window.requestAnimationFrame(() => {
+      scrollPageToBottom();
+      // Programmatic scrolls may not fire a `scroll` event (e.g. hidden tab);
+      // hide explicitly so the jump button never goes stale.
+      setJumpToBottomVisible(false);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messages, streaming, emptyState, footerHeight]);
+
+  // The browser window owns the scrollbar: keep the marker rail and reading
+  // position in sync, and pause auto-follow when the user scrolls up.
+  useEffect(() => {
+    if (emptyState) return undefined;
+    const updateJumpButton = (): void => {
+      const remaining =
+        document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+      setJumpToBottomVisible(remaining > 160);
+    };
+    const onScroll = (): void => {
+      trackQuestionScroll();
+      updateJumpButton();
+    };
+    const onManual = (): void => {
+      suppressScrollTrackingRef.current = false;
+      // Re-evaluate after the browser applies this wheel/touch scroll.
+      window.requestAnimationFrame(() => {
+        const remaining =
+          document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+        autoFollowRef.current = remaining < 160;
+        setJumpToBottomVisible(remaining > 160);
+      });
+    };
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('wheel', onManual, { passive: true });
+    window.addEventListener('touchmove', onManual, { passive: true });
+    window.addEventListener('pointerdown', onManual, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('wheel', onManual);
+      window.removeEventListener('touchmove', onManual);
+      window.removeEventListener('pointerdown', onManual);
+    };
+  }, [emptyState]);
+
+  // Opening / switching a conversation starts at the newest message.
+  useEffect(() => {
+    if (emptyState) return undefined;
+    autoFollowRef.current = true;
+    setJumpToBottomVisible(false);
+    const frame = window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(scrollPageToBottom);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [conversationId, history.length, emptyState]);
+
+  // Measure the fixed composer so the last message can clear it.
+  useEffect(() => {
+    const element = footerRef.current;
+    if (element === null || emptyState) return undefined;
+    const observer = new ResizeObserver((entries) => {
+      // Border-box height: the jump button and message padding must clear the
+      // footer's padding too, not just its content box.
+      const height =
+        (entries[0]?.target as HTMLElement | undefined)?.offsetHeight ?? 0;
+      setFooterHeight(Math.round(height));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [emptyState]);
+
+  // Track the main column so fixed resize handles sit on its content edges.
+  useEffect(() => {
+    const element = mainRef.current;
+    if (element === null) return undefined;
+    const observer = new ResizeObserver(() => {
+      const box = element.getBoundingClientRect();
+      setMainBounds({ x: Math.round(box.x), width: Math.round(box.width) });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // Track the viewport width so the resize handles sit on the rendered column
+  // edges even when a narrow window clamps the column below its configured width.
+  useEffect(() => {
+    const element = messagesViewportRef.current;
+    if (element === null) return undefined;
+    const observer = new ResizeObserver((entries) => {
+      const width = entries[0]?.contentRect.width ?? 0;
+      setAvailableContentWidth(Math.max(0, width - 32));
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [emptyState]);
+  const activeWorkspace = workspaces.find(
+    (workspace) => workspace.id === activeWorkspaceId,
+  );
   const selectedAgent = agents.find((agent) => agent.id === agentId);
 
   return (
-    <div className="flex h-screen">
+    <div className="min-h-dvh w-full">
       <aside
         className={cn(
-          'flex shrink-0 flex-col overflow-hidden border-r bg-muted/30 transition-[width] duration-200 ease-out',
+          'fixed inset-y-0 left-0 z-30 flex min-h-0 shrink-0 flex-col overflow-hidden border-r bg-muted/30 transition-[width] duration-200 ease-out',
           collapsed ? 'w-14' : 'w-64',
         )}
       >
@@ -192,7 +1352,7 @@ export function ChatPanel({
         </div>
 
         {collapsed ? (
-          <div className="flex flex-1 flex-col items-center gap-1 overflow-y-auto py-1">
+          <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1">
             {conversations.map((conversation) => (
               <button
                 key={conversation.id}
@@ -206,36 +1366,157 @@ export function ChatPanel({
                     'bg-[var(--oteam-nav-hover)] text-[var(--oteam-nav-hover-foreground)]',
                 )}
               >
-                <MessageSquare className="size-4" />
+                {conversation.id === streamingConversationId ? (
+                  <OteamMark animated className="size-4" />
+                ) : (
+                  <span className="relative">
+                    <MessageSquare className="size-4" />
+                    {unreadConversationIds.has(conversation.id) ? (
+                      <span className="absolute -right-1 -top-1 size-1.5 rounded-full bg-[#089446] dark:bg-[#4ADE80]" />
+                    ) : null}
+                  </span>
+                )}
               </button>
             ))}
           </div>
         ) : (
-          <div className="flex-1 overflow-y-auto px-2 pb-2 pt-4">
-            <div className="px-2 pb-2">
-              <p className="text-sm font-normal text-muted-foreground">
-                {t('chat.conversations')}
-              </p>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 pt-4">
+            <div className="mb-1 flex h-9 items-center gap-1 px-1">
+              {searchOpen ? (
+                <ConversationSearchInput
+                  value={searchQuery}
+                  pending={searchPending}
+                  onChange={setSearchQuery}
+                  onClose={closeSearch}
+                />
+              ) : (
+                <>
+                  <p className="min-w-0 flex-1 truncate text-sm font-normal text-muted-foreground">
+                    {t('chat.conversations')}
+                  </p>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <WorkspaceHeaderButton
+                      label={t('chat.searchSessions')}
+                      onClick={openSearch}
+                    >
+                      <DshSearch size={16} />
+                    </WorkspaceHeaderButton>
+                    <WorkspaceHeaderButton
+                      label={t('chat.viewOptions')}
+                      onClick={openViewMenu}
+                    >
+                      <DshSliders size={16} />
+                    </WorkspaceHeaderButton>
+                    <WorkspaceHeaderButton
+                      label={t('chat.addWorkspace')}
+                      onClick={() => {
+                        setWorkspaceError(null);
+                        setAddWorkspaceOpen(true);
+                      }}
+                    >
+                      <DshProjectAdd size={16} />
+                    </WorkspaceHeaderButton>
+                  </div>
+                </>
+              )}
             </div>
-            <div className="space-y-1">
-              {conversations.map((conversation) => (
-                <button
-                  key={conversation.id}
-                  type="button"
-                  onClick={() => void selectConversation(conversation.id)}
-                  className={cn(
-                    'group flex h-8 w-full cursor-pointer items-center gap-2 rounded-xl px-3 text-left text-xs transition-colors hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]',
-                    conversation.id === conversationId &&
-                      'bg-[var(--oteam-nav-hover)] text-[var(--oteam-nav-hover-foreground)]',
-                  )}
-                >
-                  <ConversationTitle title={conversation.title} />
-                  <span className="shrink-0 text-[11px] font-normal tabular-nums text-muted-foreground transition-opacity group-hover:opacity-80">
-                    {relativeTime(conversation.updatedAt, locale)}
-                  </span>
-                </button>
-              ))}
-            </div>
+
+            {searchOpen && searchQuery.trim() !== '' ? (
+              <ConversationSearchResults
+                query={searchQuery}
+                pending={searchPending}
+                results={searchResults}
+                activeId={conversationId}
+                onSelect={(conversation) => {
+                  closeSearch();
+                  void selectConversation(conversation.id);
+                }}
+              />
+            ) : viewOptions.groupBy === 'flat' ? (
+              <div className="space-y-1">
+                {conversations.map((conversation) =>
+                  renderConversationRow(conversation, conversations),
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {conversationGroups.map((group) => {
+                  const expansionKey = group.workspaceId ?? '__ungrouped__';
+                  const expanded = workspaceExpansion[expansionKey] !== false;
+                  const workspace =
+                    group.workspaceId === null
+                      ? undefined
+                      : workspaces.find((item) => item.id === group.workspaceId);
+                  return (
+                    <div key={group.key} className="space-y-1">
+                      <div
+                        data-workspace-id={group.workspaceId ?? '__ungrouped__'}
+                        className={cn(
+                          'group/workspace flex h-8 w-full items-center gap-1 rounded-[8px] px-2 transition-colors hover:bg-[var(--oteam-nav-hover)]',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={expanded}
+                          onClick={() => {
+                            if (group.workspaceId !== null) selectActiveWorkspace(group.workspaceId);
+                            toggleWorkspaceExpanded(expansionKey);
+                          }}
+                          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 text-left text-[13px] leading-5 text-[#0F1115] dark:text-[#F9FAFB]"
+                        >
+                          <span
+                            data-folder-state={
+                              group.workspaceId !== null && group.workspaceId === currentWorkspaceId
+                                ? 'active'
+                                : expanded
+                                  ? 'open'
+                                  : 'closed'
+                            }
+                            className={cn(
+                              'inline-flex size-4 shrink-0 items-center justify-center group-hover/workspace:hidden group-focus-within/workspace:hidden',
+                              group.workspaceId !== null && group.workspaceId === currentWorkspaceId
+                                ? 'text-[#4176E6] dark:text-[#7AAAFF]'
+                                : 'text-[#81858C] dark:text-[#ADB2B8]',
+                            )}
+                          >
+                            {expanded ? <DshFolderOpen size={16} /> : <DshFolder size={16} />}
+                          </span>
+                          <DshTriangleRight
+                            size={12}
+                            className={cn(
+                              'hidden shrink-0 text-[#81858C] transition-transform group-hover/workspace:inline-flex group-focus-within/workspace:inline-flex dark:text-[#ADB2B8]',
+                              expanded && 'rotate-90',
+                            )}
+                          />
+                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                        </button>
+                        {workspace !== undefined ? (
+                          <div className="hidden shrink-0 items-center gap-1 group-hover/workspace:flex group-focus-within/workspace:flex">
+                            <WorkspaceHeaderButton
+                              label={t('chat.moreActions')}
+                              onClick={(event) => openWorkspaceMenu(workspace, event)}
+                            >
+                              <DshEllipsis size={16} />
+                            </WorkspaceHeaderButton>
+                            <WorkspaceHeaderButton
+                              label={t('chat.newSessionInWorkspace')}
+                              onClick={() => startNewChatInWorkspace(workspace)}
+                            >
+                              <DshNewChat size={16} />
+                            </WorkspaceHeaderButton>
+                          </div>
+                        ) : null}
+                      </div>
+                      {expanded
+                        ? group.conversations.map((conversation) =>
+                          renderConversationRow(conversation, group.conversations),
+                        )
+                        : null}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         )}
 
@@ -268,68 +1549,337 @@ export function ChatPanel({
         </div>
       </aside>
 
-      <main className="flex flex-1 flex-col">
-        <header className="flex items-center gap-2 border-b px-4 py-3">
-          <span className="font-medium">{selectedAgent?.name ?? t('chat.selectAgent')}</span>
-          <span className="text-sm text-muted-foreground">
-            {selectedAgent?.description}
-          </span>
-        </header>
+      <main
+        ref={mainRef}
+        className="flex min-h-dvh min-w-0 flex-col transition-[margin] duration-200 ease-out"
+        style={{ marginLeft: collapsed ? 56 : 256 }}
+      >
+        {emptyState ? null : (
+          <header
+            ref={headerRef}
+            className="sticky top-0 z-20 flex shrink-0 items-center gap-2 border-b bg-background px-4 py-3"
+          >
+            <span className="font-medium">{selectedAgent?.name ?? t('chat.selectAgent')}</span>
+            <span className="text-sm text-muted-foreground">
+              {selectedAgent?.description}
+            </span>
+          </header>
+        )}
 
-        <div className="flex-1 overflow-y-auto p-4">
-          {/* 872px ≈ 60 个汉字（text-sm 14px）+ 气泡内边距 */}
-          <div className="mx-auto max-w-[872px] space-y-4">
+        {emptyState ? null : (
+        <div
+          ref={messagesViewportRef}
+          className="relative min-w-0 flex-1"
+          style={{ '--chat-content-width': `${contentWidth}px` } as React.CSSProperties}
+        >
+        <div className="px-4 pt-4" style={{ paddingBottom: Math.max(footerHeight, 96) + 56 }}>
+          <div
+            data-chat-content-width={contentWidth}
+            className="mx-auto w-full min-w-0 space-y-4"
+            style={{ maxWidth: contentWidth }}
+          >
             {history.map((message) => (
-              <Bubble
-                key={message.id}
-                role={message.role}
-                content={message.content}
-              />
+              message.role === 'assistant' ? (
+                <AssistantTurn
+                  key={message.id}
+                  view={viewFromHistoryMessage(message)}
+                  timestamp={message.createdAt}
+                  onFork={conversationId === null ? undefined : forkCurrentConversation}
+                />
+              ) : (
+                <Bubble
+                  key={message.id}
+                  role={message.role}
+                  content={message.content}
+                  timestamp={message.createdAt}
+                  maxWidth={Math.round(contentWidth * 0.702)}
+                  anchorId={message.id}
+                  highlighted={highlightedMessageId === message.id}
+                />
+              )
             ))}
-            {messages.map((message) => (
-              <Bubble
-                key={message.id}
-                role={message.role}
-                content={messageText(message)}
-              />
+            {messages.map((message, index) => (
+              message.role === 'assistant' ? (
+                <AssistantTurn
+                  key={message.id}
+                  view={viewFromParts(
+                    message.parts ?? [],
+                    streaming && index === messages.length - 1,
+                  )}
+                  timestamp={messageTime(message.id)}
+                  onFork={conversationId === null ? undefined : forkCurrentConversation}
+                />
+              ) : (
+                <Bubble
+                  key={message.id}
+                  role={message.role}
+                  content={messageText(message)}
+                  timestamp={messageTime(message.id)}
+                  maxWidth={Math.round(contentWidth * 0.702)}
+                  anchorId={message.id}
+                  highlighted={highlightedMessageId === message.id}
+                />
+              )
             ))}
             {error ? (
               <p className="text-sm text-destructive">{error.message}</p>
             ) : null}
           </div>
         </div>
-
-        <footer className="border-t p-4">
-          <div className="mx-auto max-w-[872px]">
-            <Card>
-              <CardContent className="p-2">
-                <form onSubmit={onSubmit} className="flex items-end gap-2">
-                  <Textarea
-                    value={input}
-                    onChange={(event) => setInput(event.target.value)}
-                    placeholder={t('chat.inputPlaceholder', {
-                      name: selectedAgent?.name ?? 'agent',
-                    })}
-                    className="min-h-[44px] resize-none"
-                    rows={2}
+        <ContentResizeHandle
+          side="left"
+          width={renderedContentWidth}
+          mainX={mainBounds.x}
+          mainWidth={mainBounds.width}
+          label={t('chat.resizeContent')}
+          onPointerDown={(event) => beginContentResize(event, 'left')}
+          onKeyDown={resizeContentByKeyboard}
+        />
+        <ContentResizeHandle
+          side="right"
+          width={renderedContentWidth}
+          mainX={mainBounds.x}
+          mainWidth={mainBounds.width}
+          label={t('chat.resizeContent')}
+          onPointerDown={(event) => beginContentResize(event, 'right')}
+          onKeyDown={resizeContentByKeyboard}
+        />
+        {questionAnchors.length > 0 ? (
+          <nav
+            aria-label={t('chat.questionMarkers')}
+            className="fixed right-[15px] top-1/2 z-20 flex -translate-y-1/2 flex-col items-center"
+            style={{ gap: markerGap }}
+          >
+            {questionAnchors.map((anchor, index) => {
+              const active = anchor.id === activeQuestionId;
+              return (
+                <button
+                  key={anchor.id}
+                  type="button"
+                  onClick={() => scrollToQuestion(anchor.id)}
+                  aria-label={`${t('chat.previewQuestion')} ${index + 1}: ${anchor.question.slice(0, 60)}`}
+                  aria-current={active ? 'true' : undefined}
+                  onMouseEnter={() => setPreviewQuestionId(anchor.id)}
+                  onMouseLeave={() => setPreviewQuestionId((previous) => (previous === anchor.id ? null : previous))}
+                  onFocus={() => setPreviewQuestionId(anchor.id)}
+                  onBlur={() => setPreviewQuestionId((previous) => (previous === anchor.id ? null : previous))}
+                  className="group/marker relative flex w-4 cursor-pointer items-center justify-end"
+                  style={{ height: markerHeight }}
+                >
+                  <span
+                    className={cn(
+                      'h-[2px] rounded-full transition-all',
+                      active
+                        ? 'w-4 bg-[#0F1115] dark:bg-[#F9FAFB]'
+                        : 'w-2.5 bg-[#ADB2B8] group-hover/marker:w-4 group-hover/marker:bg-[#61666B] dark:bg-[#81858C] dark:group-hover/marker:bg-[#CFD3D6]',
+                    )}
                   />
+                  {previewQuestionId === anchor.id ? (
+                  <span className={cn(
+                    'pointer-events-none absolute right-full mr-3 w-[280px] rounded-2xl bg-card p-3 text-left shadow-[0_0_0_0.5px_rgba(0,0,0,0.08),0_8px_24px_rgba(0,0,0,0.10)] dark:bg-[#2C2C2E] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.10),0_8px_24px_rgba(0,0,0,0.35)]',
+                    questionAnchors.length === 1 || (index > 0 && index < questionAnchors.length - 1)
+                      ? 'top-1/2 -translate-y-1/2'
+                      : index === 0
+                        ? 'top-0'
+                        : 'bottom-0',
+                  )}>
+                    <span className="block truncate text-sm font-medium text-[#0F1115] dark:text-[#F9FAFB]">
+                      {anchor.question === '' ? t('chat.attachmentsOnly') : anchor.question}
+                    </span>
+                    <span
+                      className="mt-1 text-[13px] leading-5 text-[#81858C] dark:text-[#ADB2B8]"
+                      style={{
+                        display: '-webkit-box',
+                        WebkitBoxOrient: 'vertical',
+                        WebkitLineClamp: 2,
+                        overflow: 'hidden',
+                      } as React.CSSProperties}
+                    >
+                      {anchor.answer === '' ? t('chat.previewNoAnswer') : anchor.answer}
+                    </span>
+                  </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </nav>
+        ) : null}
+        </div>
+        )}
+
+        {!emptyState && jumpToBottomVisible ? (
+          <button
+            type="button"
+            aria-label={t('chat.jumpToBottom')}
+            title={t('chat.jumpToBottom')}
+            onClick={jumpToBottom}
+            className="fixed z-20 flex size-9 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[#D6D9DE] bg-card text-[#0F1115] transition-colors hover:bg-muted dark:border-[#43454A] dark:text-[#F9FAFB]"
+            style={{
+              left: mainBounds.width > 0 ? mainBounds.x + mainBounds.width / 2 : '50%',
+              bottom: Math.max(footerHeight, 96) + 12,
+            }}
+          >
+            <ChevronDown className="size-5" strokeWidth={2} />
+          </button>
+        ) : null}
+
+        <footer
+          ref={footerRef}
+          className={
+            emptyState
+              ? 'flex flex-1 flex-col items-center justify-center px-4 py-6'
+              : 'fixed bottom-0 z-30 bg-background px-4 pb-4 pt-2'
+          }
+          style={
+            emptyState
+              ? undefined
+              : mainBounds.width > 0
+                ? { left: mainBounds.x, width: mainBounds.width }
+                : { left: collapsed ? 56 : 256, right: 0 }
+          }
+        >
+          <div className="mx-auto w-full min-w-0" style={{ maxWidth: contentWidth }}>
+            {emptyState ? (
+              <>
+                <div className="mb-8 flex flex-col items-center gap-3">
+                  <div className="flex items-center gap-3 [--oteam-lockup:40px]">
+                    <OteamMark className="oteam-lockup__mark shrink-0" />
+                    <h1 className="text-[28px] font-medium leading-10 text-foreground">
+                      {t('chat.heroTitle')}
+                    </h1>
+                  </div>
+                </div>
+                <div className="mb-2 flex items-center gap-2 px-1">
+                  <button
+                    type="button"
+                    aria-label={t('chat.chooseWorkspace')}
+                    title={t('chat.chooseWorkspace')}
+                    onClick={openWorkspaceChipMenu}
+                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[12px] bg-[#F2F3F5] px-3 text-[13px] text-[#0F1115] transition-colors hover:bg-[#ECEEF0] dark:bg-[#2C2C2E] dark:text-[#F9FAFB] dark:hover:bg-[#353638]"
+                  >
+                    <DshFolder size={14} className="text-[#81858C] dark:text-[#ADB2B8]" />
+                    <span className="max-w-[180px] truncate">
+                      {activeWorkspace?.name ?? t('chat.chooseWorkspace')}
+                    </span>
+                    <DshChevronDown size={12} className="text-[#81858C] dark:text-[#ADB2B8]" />
+                  </button>
+                </div>
+              </>
+            ) : null}
+            {!emptyState && pendingApproval ? (
+              <div className="mb-2">
+                <ToolApprovalCard
+                  approval={pendingApproval}
+                  permission={permission}
+                  busy={resolvingApproval}
+                  onDecision={(approved) => void decideApproval(approved)}
+                />
+              </div>
+            ) : null}
+            <form
+              onSubmit={onSubmit}
+              className="rounded-[28px] bg-card text-card-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.1),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)] dark:bg-[#2C2C2E] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)]"
+            >
+              <div className="px-[14px] pt-2">
+                <textarea
+                  ref={textareaRef}
+                  value={input}
+                  onChange={(event) => setInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      event.currentTarget.form?.requestSubmit();
+                    }
+                  }}
+                  placeholder={emptyState ? t('chat.inputPlaceholder') : t('chat.inputPlaceholderAfterFirst')}
+                  data-placeholder={emptyState ? t('chat.inputPlaceholder') : t('chat.inputPlaceholderAfterFirst')}
+                  rows={1}
+                  className="block max-h-[336px] min-h-9 w-full resize-none overflow-y-auto border-0 bg-transparent p-0 pt-1 text-sm leading-6 text-foreground outline-none placeholder:text-[#ADB2B8] focus:outline-none focus-visible:ring-0 dark:placeholder:text-[#81858C]"
+                />
+                {files.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 pb-1 pt-1.5">
+                    {files.map((file) => (
+                      <span
+                        key={file.id}
+                        className="inline-flex max-w-[240px] items-center gap-1 rounded-lg bg-[#F5F6F7] py-1 pl-2 pr-1 text-xs leading-4 text-[#61666B] dark:bg-[#353638] dark:text-[#CFD3D6]"
+                      >
+                        <Paperclip className="size-3 shrink-0" strokeWidth={1.5} />
+                        <span className="truncate">{file.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeFile(file.id)}
+                          aria-label={t('chat.removeAttachment')}
+                          title={t('chat.removeAttachment')}
+                          className="grid size-4 shrink-0 cursor-pointer place-items-center rounded text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-2 pb-1.5 pt-0.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    aria-label={t('chat.attach')}
+                    title={t('chat.attach')}
+                    className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-full bg-[#F5F6F7] text-[#0F1115] transition-colors hover:bg-[#F1F3F5] dark:bg-[#353638] dark:text-[#F9FAFB] dark:hover:bg-[#43454A]"
+                  >
+                    <Plus className="size-4" strokeWidth={1.6} />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(event) => {
+                      void addFiles(event.target.files);
+                      event.target.value = '';
+                    }}
+                  />
+                  <PermissionPicker value={permission} onChange={selectPermission} />
+                </div>
+
+                <div className="ml-auto flex min-w-0 items-center gap-6">
+                  <ModelPicker groups={modelGroups} value={modelKey} onChange={selectModel} />
                   {streaming ? (
-                    <Button type="button" variant="outline" size="icon" onClick={stop}>
-                      <Square />
-                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        markConversationStreaming(null);
+                        stop();
+                      }}
+                      aria-label={t('chat.generate.stop')}
+                      title={t('chat.generate.stop')}
+                      className="grid size-[34px] shrink-0 -translate-y-0.5 cursor-pointer place-items-center rounded-full bg-[#4176E6] text-white transition-colors hover:bg-[#7AAAFF] dark:bg-[#7AAAFF] dark:hover:bg-[#4176E6]"
+                    >
+                      <Square className="size-3.5 fill-current" strokeWidth={0} />
+                    </button>
                   ) : (
-                    <Button type="submit" size="icon" disabled={!input.trim() || !agentId}>
-                      <Send />
-                    </Button>
+                    <button
+                      type="submit"
+                      aria-label={t('chat.send')}
+                      title={t('chat.send')}
+                      disabled={(!input.trim() && files.length === 0) || !agentId}
+                      className="grid size-[34px] shrink-0 -translate-y-0.5 cursor-pointer place-items-center rounded-full bg-[#4176E6] text-white transition-colors hover:bg-[#7AAAFF] disabled:cursor-default disabled:opacity-40 dark:bg-[#7AAAFF] dark:hover:bg-[#4176E6]"
+                    >
+                      <ArrowUp className="size-[18px]" strokeWidth={2} />
+                    </button>
                   )}
-                </form>
-              </CardContent>
-            </Card>
-            <p className="mt-1 text-right text-xs text-muted-foreground">
-              {streaming
-                ? t('chat.generating')
-                : t('chat.recentEvents', { count: events.length })}
-            </p>
+                </div>
+              </div>
+            </form>
+            {emptyState ? null : (
+              <p className="mt-1 text-right text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
+                {streaming
+                  ? t('chat.generating')
+                  : t('chat.recentEvents', { count: events.length })}
+              </p>
+            )}
           </div>
         </footer>
       </main>
@@ -341,6 +1891,100 @@ export function ChatPanel({
         onUserUpdated={onUserUpdated}
         onLogout={onLogout}
       />
+
+      <FullAccessDialog
+        open={fullAccessConfirmOpen}
+        onOpenChange={setFullAccessConfirmOpen}
+        onConfirm={() => applyPermission('danger-full-access')}
+      />
+
+      {conversationMenu ? (
+        <ConversationActionsMenu
+          conversation={conversationMenu.conversation}
+          anchor={conversationMenu.anchor}
+          onClose={() => setConversationMenu(null)}
+          onTogglePin={(conversation) => void togglePin(conversation)}
+          onRename={(conversation) => setRenameTarget(conversation)}
+          onFork={(conversation) => void forkConversation(conversation)}
+          onArchive={(conversation) => void archiveConversation(conversation)}
+          onCopyId={(conversation) => void copySessionId(conversation)}
+        />
+      ) : null}
+
+      <RenameConversationDialog
+        conversation={renameTarget}
+        onClose={() => setRenameTarget(null)}
+        onSave={(title) => void saveRename(title)}
+      />
+
+      {viewMenuAnchor ? (
+        <WorkspaceViewMenu
+          anchor={viewMenuAnchor}
+          value={viewOptions}
+          onChange={applyViewOptions}
+          onClose={() => setViewMenuAnchor(null)}
+        />
+      ) : null}
+
+      <AddWorkspaceDialog
+        open={addWorkspaceOpen}
+        busy={workspaceBusy}
+        error={workspaceError}
+        onClose={() => setAddWorkspaceOpen(false)}
+        onCreate={(name) => void createWorkspace(name)}
+      />
+
+      {workspaceChipAnchor ? (
+        <WorkspacePickerMenu
+          workspaces={workspaces}
+          activeWorkspaceId={activeWorkspaceId}
+          anchor={workspaceChipAnchor}
+          onSelect={(workspace) => selectActiveWorkspace(workspace.id)}
+          onAdd={() => {
+            setWorkspaceError(null);
+            setAddWorkspaceOpen(true);
+          }}
+          onClose={() => setWorkspaceChipAnchor(null)}
+        />
+      ) : null}
+
+      {workspaceMenu ? (
+        <WorkspaceRowMenu
+          workspace={workspaceMenu.workspace}
+          anchor={workspaceMenu.anchor}
+          onClose={() => setWorkspaceMenu(null)}
+          onRename={(workspace) => {
+            setWorkspaceActionError(null);
+            setRenameWorkspaceTarget(workspace);
+          }}
+          onDelete={(workspace) => setDeleteWorkspaceTarget(workspace)}
+        />
+      ) : null}
+
+      <RenameWorkspaceDialog
+        workspace={renameWorkspaceTarget}
+        busy={workspaceActionBusy}
+        error={workspaceActionError}
+        onClose={() => {
+          if (!workspaceActionBusy) setRenameWorkspaceTarget(null);
+        }}
+        onSave={(name) => void saveWorkspaceRename(name)}
+      />
+
+      <DeleteWorkspaceDialog
+        workspace={deleteWorkspaceTarget}
+        busy={workspaceActionBusy}
+        onClose={() => {
+          if (!workspaceActionBusy) setDeleteWorkspaceTarget(null);
+        }}
+        onConfirm={() => void deleteWorkspace()}
+      />
+
+      {toast ? (
+        <div className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-full bg-[#0F1115] px-4 py-2 text-xs text-white shadow-lg dark:bg-[#F9FAFB] dark:text-[#0F1115]">
+          {toast}
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -411,24 +2055,128 @@ function relativeTime(iso: string, locale: 'zh' | 'en', now = Date.now()): strin
   return locale === 'zh' ? `${Math.floor(months / 12)}年` : `${Math.floor(months / 12)}y`;
 }
 
-function Bubble({
-  role,
-  content,
+function ContentResizeHandle({
+  side,
+  width,
+  mainX,
+  mainWidth,
+  label,
+  onPointerDown,
+  onKeyDown,
 }: {
-  role: string;
-  content: string;
+  side: 'left' | 'right';
+  width: number;
+  mainX: number;
+  mainWidth: number;
+  label: string;
+  onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => void;
+  onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void;
 }) {
-  const isUser = role === 'user';
+  const center = mainX + mainWidth / 2;
+  const edge = side === 'left' ? center - width / 2 : center + width / 2;
   return (
-    <div className={cn('flex', isUser ? 'justify-end' : 'justify-start')}>
-      <div
-        className={cn(
-          'max-w-full rounded-lg px-4 py-2 text-sm',
-          isUser ? 'whitespace-pre-wrap bg-primary text-primary-foreground' : 'bg-muted',
-        )}
-      >
-        {isUser ? content : <Markdown content={content} />}
-      </div>
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={label}
+      tabIndex={0}
+      style={{ left: edge, top: 0, bottom: 0 }}
+      onPointerDown={onPointerDown}
+      onKeyDown={onKeyDown}
+      className={cn(
+        'group/handle fixed z-20 flex w-2 -translate-x-1/2 touch-none items-center justify-center outline-none',
+        'cursor-col-resize focus-visible:outline-none',
+      )}
+    >
+      <span className="h-12 w-[3px] rounded-full bg-black/15 opacity-0 transition-opacity group-hover/handle:opacity-100 group-focus/handle:opacity-100 dark:bg-white/25" />
     </div>
   );
 }
+
+function WorkspaceHeaderButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className="flex size-7 cursor-pointer items-center justify-center rounded-lg text-[#81858C] transition-colors hover:bg-[var(--oteam-nav-hover)] hover:text-[#0F1115] dark:text-[#ADB2B8] dark:hover:text-[#F9FAFB]"
+    >
+      {children}
+    </button>
+  );
+}
+
+const Bubble = memo(function Bubble({
+  role,
+  content,
+  timestamp,
+  maxWidth,
+  anchorId,
+  highlighted,
+}: {
+  role: string;
+  content: string;
+  timestamp?: string;
+  maxWidth?: number;
+  anchorId?: string;
+  highlighted?: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const [copied, setCopied] = useState(false);
+  // DSH message content: user text sits in a soft blue 20px bubble capped at
+  // min(70.2% of the content column, 82%) with time + copy underneath;
+  // assistant prose is plain markdown.
+  if (role !== 'user') {
+    return (
+      <div className="min-w-0 max-w-full">
+        <Markdown content={content} />
+      </div>
+    );
+  }
+  const time = formatMessageTime(timestamp, locale);
+
+  function copy(): void {
+    void navigator.clipboard.writeText(content).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  }
+
+  return (
+    <div
+      className="flex scroll-mt-4 flex-col items-end"
+      data-message-anchor={anchorId}
+    >
+      <div
+        className={cn(
+          'whitespace-pre-wrap break-words rounded-[20px] bg-[#EDF3FE] px-4 py-[10px] text-sm leading-[22px] text-[#0F1115] transition-shadow duration-300 dark:bg-[#2C2C2E] dark:text-[#F9FAFB]',
+          highlighted && 'ring-2 ring-[#4176E6]/50',
+        )}
+        style={{ maxWidth: maxWidth === undefined ? '82%' : `min(82%, ${maxWidth}px)` }}
+      >
+        {content}
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
+        {time !== '' ? <span>{time}</span> : null}
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={copied ? t('chat.copiedMessage') : t('chat.copyMessage')}
+          title={copied ? t('chat.copiedMessage') : t('chat.copyMessage')}
+          className="flex cursor-pointer items-center text-[#81858C] transition-colors hover:text-[#0F1115] dark:text-[#ADB2B8] dark:hover:text-[#F9FAFB]"
+        >
+          {copied ? <DshCheck size={14} /> : <DshCopy size={14} />}
+        </button>
+      </div>
+    </div>
+  );
+});

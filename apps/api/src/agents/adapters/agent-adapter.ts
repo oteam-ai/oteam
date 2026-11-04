@@ -1,4 +1,15 @@
-import type { ChatStreamEvent } from '@oteam/shared';
+import type { ChatStreamEvent, ModelDefinition, PermissionMode } from '@oteam/shared';
+
+/** A provider-configured model selected by the user for one chat turn. */
+export interface AgentModelSelection {
+  providerKey: string;
+  modelId: string;
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  protocol: string;
+  models: ModelDefinition[];
+}
 
 export interface AgentRunContext {
   agentId: string;
@@ -7,6 +18,9 @@ export interface AgentRunContext {
   message: string;
   history: { role: string; content: string }[];
   config: Record<string, unknown>;
+  model?: AgentModelSelection;
+  /** Permission chosen in the composer for this turn. */
+  permission?: PermissionMode;
 }
 
 /**

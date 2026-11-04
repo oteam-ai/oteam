@@ -1,11 +1,32 @@
-import { Body, Controller, Post, Res, UseGuards } from '@nestjs/common';
-import type { ChatRequest, MessageRole } from '@oteam/shared';
+import {
+  Body,
+  Controller,
+  NotFoundException,
+  Param,
+  Post,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
+import { PERMISSION_MODES } from '@oteam/shared';
+import type {
+  ChatRequest,
+  MessageRole,
+  PermissionMode,
+} from '@oteam/shared';
 import { Type } from 'class-transformer';
-import { IsArray, IsOptional, IsString, ValidateNested } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsOptional,
+  IsString,
+  ValidateNested,
+} from 'class-validator';
 import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestUser } from '../auth/current-user.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
+import { approvalRegistry } from './approval-registry';
 import { ChatService } from './chat.service';
 
 class MessagePartDto {
@@ -24,6 +45,19 @@ class ChatStreamDto {
   @IsString()
   conversationId?: string;
 
+  /** Workspace to attach when this turn creates a new conversation. */
+  @IsOptional()
+  @IsString()
+  workspaceId?: string;
+
+  @IsOptional()
+  @IsString()
+  model?: string;
+
+  @IsOptional()
+  @IsIn([...PERMISSION_MODES])
+  permission?: PermissionMode;
+
   @IsString()
   message!: string;
 
@@ -34,10 +68,27 @@ class ChatStreamDto {
   history?: MessagePartDto[];
 }
 
+class ApprovalDecisionDto {
+  @IsBoolean()
+  approved!: boolean;
+}
+
 @Controller()
 @UseGuards(AuthGuard)
 export class ChatController {
   constructor(private readonly chatService: ChatService) {}
+
+  @Post('chat/approvals/:id')
+  decideApproval(
+    @Param('id') id: string,
+    @Body() dto: ApprovalDecisionDto,
+  ): { ok: true } {
+    const resolved = approvalRegistry.resolve(id, dto.approved);
+    if (!resolved) {
+      throw new NotFoundException('approval request not found');
+    }
+    return { ok: true };
+  }
 
   @Post('chat/stream')
   async stream(
@@ -53,6 +104,9 @@ export class ChatController {
     const request: ChatRequest = {
       agentId: dto.agentId,
       conversationId: dto.conversationId,
+      workspaceId: dto.workspaceId,
+      model: dto.model,
+      permission: dto.permission,
       message: dto.message,
       history: (dto.history ?? []).map((h) => ({
         role: h.role as MessageRole,

@@ -7,6 +7,8 @@ import { ConversationsModule } from './conversations/conversations.module';
 import { I18nModule } from './i18n/i18n.module';
 import { ModelProvidersModule } from './model-providers/model-providers.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { UsersModule } from './users/users.module';
+import { WorkspacesModule } from './workspaces/workspaces.module';
 
 @Module({
   imports: [
@@ -18,6 +20,8 @@ import { PrismaModule } from './prisma/prisma.module';
     ConversationsModule,
     ChatModule,
     ModelProvidersModule,
+    WorkspacesModule,
+    UsersModule,
   ],
 })
 export class AppModule {}

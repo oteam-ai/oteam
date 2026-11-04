@@ -14,9 +14,7 @@ import type { LoginDto, RegisterDto, UpdateProfileDto } from './dto';
 export interface PublicUser extends RequestUser {
   avatar: string | null;
   createdAt: string;
-}
-
-export interface AuthResult {
+}export interface AuthResult {
   user: PublicUser;
   token: string;
 }
@@ -38,8 +36,10 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
+    const isFirstUser =
+      (await this.prisma.user.count()) === 0;
     const user = await this.prisma.user.create({
-      data: { email: dto.email, name: dto.name, passwordHash },
+      data: { email: dto.email, name: dto.name, passwordHash, isAdmin: isFirstUser },
     });
     const token = await this.createSession(user.id);
     return { user: this.toPublic(user), token };
@@ -133,6 +133,7 @@ export class AuthService {
     email: string;
     name: string;
     avatar: string | null;
+    isAdmin: boolean;
     createdAt: Date;
   }): PublicUser {
     return {
@@ -140,6 +141,7 @@ export class AuthService {
       email: user.email,
       name: user.name,
       avatar: user.avatar,
+      isAdmin: user.isAdmin,
       createdAt: user.createdAt.toISOString(),
     };
   }

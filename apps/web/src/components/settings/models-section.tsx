@@ -33,6 +33,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { OteamMark } from '@/components/brand/oteam-mark';
 import { api } from '@/lib/api';
+import { notifyModelsUpdated } from '@/lib/model-events';
 import { useI18n } from '@/i18n';
 import {
   CUSTOM_PROVIDER,
@@ -990,6 +991,7 @@ export function ModelsSection() {
       return next;
     });
     setEditor(null);
+    notifyModelsUpdated();
   }
 
   async function handleDelete(row: ModelProviderConfig): Promise<void> {
@@ -997,6 +999,7 @@ export function ModelsSection() {
     try {
       await api.deleteModelProvider(row.key);
       setRows((prev) => prev.filter((item) => item.key !== row.key));
+      notifyModelsUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : t('settings.updateFailed'));
     }

@@ -35,16 +35,14 @@ export interface PublicModelProvider {
 export class ModelProvidersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(userId: string): Promise<PublicModelProvider[]> {
+  async list(): Promise<PublicModelProvider[]> {
     const rows = await this.prisma.modelProvider.findMany({
-      where: { userId },
       orderBy: { key: 'asc' },
     });
     return rows.map((row) => this.toPublic(row));
   }
 
   async update(
-    userId: string,
     key: string,
     dto: UpdateModelProviderDto,
   ): Promise<PublicModelProvider> {
@@ -72,9 +70,9 @@ export class ModelProvidersService {
     if (dto.enabled !== undefined) data.enabled = dto.enabled;
 
     const row = await this.prisma.modelProvider.upsert({
-      where: { userId_key: { userId, key } },
+      where: { key },
       update: data,
-      create: { userId, key, ...data },
+      create: { key, ...data },
     });
     return this.toPublic(row);
   }
@@ -154,8 +152,8 @@ export class ModelProvidersService {
     return [...new Set(ids)].sort((a, b) => a.localeCompare(b));
   }
 
-  async remove(userId: string, key: string): Promise<void> {
-    await this.prisma.modelProvider.deleteMany({ where: { userId, key } });
+  async remove(key: string): Promise<void> {
+    await this.prisma.modelProvider.deleteMany({ where: { key } });
   }
 
   private parseModels(raw: string): ModelDefinition[] {

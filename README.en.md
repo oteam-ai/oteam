@@ -45,7 +45,7 @@ pnpm install
 # 2. Initialize the database (generate the Prisma client and create tables)
 cp apps/api/.env.example apps/api/.env
 pnpm --filter @oteam/api exec prisma generate
-pnpm --filter @oteam/api exec prisma db push
+pnpm --filter @oteam/api prisma:push
 
 # 3. Configure the frontend environment
 cp apps/web/.env.example apps/web/.env.local
@@ -79,7 +79,7 @@ CLI agents require the corresponding command to be installed on the backend mach
 - **Agent integration**: `AgentGateway` (`apps/api/src/agents/gateway/agent-gateway.ts`) is the connection layer between the Web UI and the individual agents, governing unified adaptation across different SDKs; each agent maps to one `AgentAdapter` implementation. Currently `cli` and `pi` (Pi SDK) are provided, with HTTP/MCP reserved.
 - **Authentication**: local email/password (bcrypt) + opaque server-side session tokens (sha256 hashes stored), accepted via a Bearer header or the `oteam_session` cookie, so it can be swapped for SSO later.
 - **Real-time**: SSE for token streaming, WebSocket for task status/broadcasts.
-- **Database**: a single SQLite file (`apps/api/prisma/dev.db`), suitable for single-machine deployment and local development.
+- **Database**: a single SQLite file at `$OTEAM_HOME/oteam.db` (defaults to `~/.oteam`, or `%USERPROFILE%\.oteam` on Windows; override with the `OTEAM_HOME` environment variable), suitable for single-machine deployment and local development.
 - **Localization**: the UI is bilingual (Chinese/English) via a lightweight frontend i18n provider; API messages are localized per request using the `Accept-Language` header.
 
 ## Known Limitations / Next Steps
