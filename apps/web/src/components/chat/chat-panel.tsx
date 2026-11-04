@@ -57,6 +57,7 @@ import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
 import { viewFromHistoryMessage, viewFromParts } from '@/lib/agent-turn';
 import { getToken } from '@/lib/auth';
 import { messageText } from '@/lib/message-text';
+import { copyText } from '@/lib/clipboard';
 import { formatMessageTime, markdownToPlainText } from '@/lib/message-meta';
 import { providerLogo } from '@/lib/model-presets';
 import { cn } from '@/lib/utils';
@@ -819,7 +820,8 @@ export function ChatPanel({
 
   async function copySessionId(conversation: Conversation): Promise<void> {
     try {
-      await navigator.clipboard.writeText(conversation.id);
+      const copied = await copyText(conversation.id);
+      if (!copied) throw new Error('copy failed');
       setToast(t('chat.copiedSessionId'));
     } catch {
       setToast(conversation.id);
@@ -2145,7 +2147,8 @@ const Bubble = memo(function Bubble({
   const time = formatMessageTime(timestamp, locale);
 
   function copy(): void {
-    void navigator.clipboard.writeText(content).then(() => {
+    void copyText(content).then((copied) => {
+      if (!copied) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });

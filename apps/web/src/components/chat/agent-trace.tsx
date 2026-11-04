@@ -6,6 +6,7 @@ import {
 import { useEffect, useState } from 'react';
 import type { AgentToolView, AgentTurnSummary, AssistantTurnView } from '@/lib/agent-turn';
 import { formatDuration } from '@/lib/format-duration';
+import { copyText } from '@/lib/clipboard';
 import { formatMessageTime, formatTokenUsage } from '@/lib/message-meta';
 import { DshBranch, DshCheck, DshCopy, DshDatabase } from '@/components/chat/dsh-icons';
 import { cn } from '@/lib/utils';
@@ -83,7 +84,8 @@ function AssistantActions({
   const tokens = usage === undefined ? '' : formatTokenUsage(usage);
 
   function copy(): void {
-    void navigator.clipboard.writeText(text).then(() => {
+    void copyText(text).then((copied) => {
+      if (!copied) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });

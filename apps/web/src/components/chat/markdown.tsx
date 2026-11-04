@@ -11,6 +11,7 @@ import 'highlight.js/styles/github.css';
 import './code-highlight-dark.css';
 import { DshCheck, DshCopy } from '@/components/chat/dsh-icons';
 import { cn } from '@/lib/utils';
+import { copyText } from '@/lib/clipboard';
 import css from './markdown.module.css';
 
 function toText(node: ReactNode): string {
@@ -37,7 +38,8 @@ function CodeBlock({
   const [copied, setCopied] = useState(false);
 
   function copy(): void {
-    void navigator.clipboard.writeText(toText(children)).then(() => {
+    void copyText(toText(children)).then((copied) => {
+      if (!copied) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     });
