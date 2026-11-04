@@ -188,7 +188,12 @@ export class ChatService {
         userId,
         agentId: dto.agentId,
         workspaceId,
-        title: dto.message.slice(0, 60) || this.i18n.t('common.newChat'),
+        title:
+          dto.message
+            .replace(/<file\b[^>]*\/>/g, '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 60) || this.i18n.t('common.newChat'),
       },
       include,
     });

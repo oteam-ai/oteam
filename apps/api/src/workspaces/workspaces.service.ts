@@ -26,6 +26,38 @@ export interface UploadedWorkspaceFile {
   buffer: Buffer;
 }
 
+/** Minimal extension → MIME map used when serving workspace files inline. */
+const FILE_MIME_TYPES: Record<string, string> = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  avif: 'image/avif',
+  bmp: 'image/bmp',
+  svg: 'image/svg+xml',
+  ico: 'image/x-icon',
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+  yaml: 'text/yaml; charset=utf-8',
+  yml: 'text/yaml; charset=utf-8',
+  zip: 'application/zip',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+export function fileMimeType(name: string): string {
+  const extension = extname(name).slice(1).toLowerCase();
+  return FILE_MIME_TYPES[extension] ?? 'application/octet-stream';
+}
+
 /**
  * Workspace CRUD. A workspace is a named directory under the user's home:
  * `$OTEAM_HOME/<userId>/<name>`. The row is the source of truth; the directory
@@ -245,18 +277,47 @@ export class WorkspacesService {
     }
   }
 
-  /** Strips path separators and control characters from an uploaded name. */
-  private safeFileName(rawName: string): string {
-    // Busboy may decode a UTF-8 multipart filename as latin1; recover the
-    // original name when the re-decoded value is valid UTF-8.
-    const decoded = Buffer.from(rawName, 'latin1').toString('utf8');
-    const normalized = decoded.includes('\uFFFD') ? rawName : decoded;
-    const base = basename(normalized)
+  /** Strips path separators and control characters from a filename. */
+  private sanitizeFileName(rawName: string): string {
+    const base = basename(rawName)
       .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
       .trim()
       .slice(0, 120);
     const name = base === '' || base === '.' || base === '..' ? 'file' : base;
     return name.startsWith('.') ? `file${name}` : name;
+  }
+
+  /** Multipart filenames from busboy may be latin1-encoded UTF-8 bytes. */
+  private safeFileName(rawName: string): string {
+    const decoded = Buffer.from(rawName, 'latin1').toString('utf8');
+    const normalized = decoded.includes('\uFFFD') ? rawName : decoded;
+    return this.sanitizeFileName(normalized);
+  }
+
+  /** Resolve a workspace file for HTTP delivery, with strict name validation. */
+  async getFile(
+    userId: string,
+    id: string,
+    rawName: string,
+  ): Promise<{ path: string; name: string; mediaType: string; size: number }> {
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { id, userId },
+    });
+    if (!workspace) {
+      throw new NotFoundException(this.i18n.t('workspace.notFound'));
+    }
+    const name = this.sanitizeFileName(rawName);
+    if (name !== basename(rawName) || name !== rawName) {
+      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
+    const path = join(workspace.path, name);
+    try {
+      const info = await stat(path);
+      if (!info.isFile()) throw new Error('not a file');
+      return { path, name, mediaType: fileMimeType(name), size: info.size };
+    } catch {
+      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
   }
 
   /** Writes with O_EXCL and appends `-1`, `-2`, ... on name collisions. */

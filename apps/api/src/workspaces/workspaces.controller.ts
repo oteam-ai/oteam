@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import {
   Body,
   Controller,
@@ -6,10 +7,13 @@ import {
   Param,
   Patch,
   Post,
+  Res,
+  StreamableFile,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestUser } from '../auth/current-user.decorator';
@@ -39,6 +43,24 @@ export class WorkspacesController {
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateWorkspaceDto) {
     return this.workspacesService.create(user.id, dto.name);
+  }
+
+  @Get(':id/files/:name')
+  async getFile(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Param('name') name: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const file = await this.workspacesService.getFile(user.id, id, name);
+    res.setHeader('Content-Type', file.mediaType);
+    res.setHeader('Content-Length', String(file.size));
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    );
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    return new StreamableFile(createReadStream(file.path));
   }
 
   @Patch(':id')

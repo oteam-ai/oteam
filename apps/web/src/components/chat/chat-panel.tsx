@@ -10,7 +10,7 @@ import {
   FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement,
 } from 'react';
 import type {
-  Agent, Conversation, Message, ModelProviderConfig, User, Workspace, WorkspaceFile,
+  Agent, Conversation, Message, ModelProviderConfig, User, Workspace,
 } from '@oteam/shared';
 import { OteamLockup } from '@/components/brand/oteam-lockup';
 import { OteamMark } from '@/components/brand/oteam-mark';
@@ -59,6 +59,13 @@ import { viewFromHistoryMessage, viewFromParts } from '@/lib/agent-turn';
 import { getToken } from '@/lib/auth';
 import { messageText } from '@/lib/message-text';
 import { copyText } from '@/lib/clipboard';
+import {
+  attachmentHttpUrl,
+  buildAttachmentTags,
+  formatAttachmentSize,
+  isImageAttachment,
+  parseMessageAttachments,
+} from '@/lib/attachments';
 import { formatMessageTime, markdownToPlainText } from '@/lib/message-meta';
 import { providerLogo } from '@/lib/model-presets';
 import { cn } from '@/lib/utils';
@@ -80,6 +87,12 @@ function clampContentWidth(width: number): number {
   return Math.min(MAX_CONTENT_WIDTH, Math.max(MIN_CONTENT_WIDTH, Math.round(width)));
 }
 
+/** Sidebar/search titles created before attachment tags were stripped. */
+function cleanConversationTitle(title: string): string {
+  const text = parseMessageAttachments(title).text;
+  return text === '' ? title : text;
+}
+
 interface ComposerFile {
   id: string;
   name: string;
@@ -89,13 +102,9 @@ interface ComposerFile {
   previewUrl?: string;
   /** Absolute path after the file has been saved into the workspace. */
   path?: string;
+  /** Workspace the file was saved into. */
+  workspaceId?: string;
   uploading: boolean;
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 interface ChatPanelProps {
@@ -193,7 +202,6 @@ export function ChatPanel({
   const modelRef = useRef(modelKey);
   const permissionRef = useRef(permission);
   const workspaceRef = useRef<string | null>(activeWorkspaceId);
-  const attachmentsRef = useRef<WorkspaceFile[]>([]);
   const filesRef = useRef<ComposerFile[]>([]);
   const viewOptionsRef = useRef(viewOptions);
   agentIdRef.current = agentId;
@@ -243,7 +251,6 @@ export function ChatPanel({
             workspaceId: workspaceRef.current ?? undefined,
             token: getToken() ?? '',
             locale: localeRef.current,
-            attachedFiles: attachmentsRef.current,
           }),
         }),
         onFinish: () => void handleFinish(),
@@ -353,7 +360,14 @@ export function ChatPanel({
         sort: storedView.orderBy === 'manual' ? 'manual' : 'updated',
       })
       .then((list) => {
-        if (Array.isArray(list)) setConversations(list);
+        if (Array.isArray(list)) {
+          setConversations(
+            list.map((conversation) => ({
+              ...conversation,
+              title: cleanConversationTitle(conversation.title),
+            })),
+          );
+        }
       })
       .catch(() => undefined);
   }, []);
@@ -378,7 +392,14 @@ export function ChatPanel({
     const timer = window.setTimeout(() => {
       api
         .conversations({ q: query, archived: 'all', sort: 'updated' })
-        .then((list) => setSearchResults(list))
+        .then((list) =>
+          setSearchResults(
+            list.map((conversation) => ({
+              ...conversation,
+              title: cleanConversationTitle(conversation.title),
+            })),
+          ),
+        )
         .catch(() => setSearchResults([]))
         .finally(() => setSearchPending(false));
     }, 250);
@@ -507,6 +528,7 @@ export function ChatPanel({
       size: file.size,
       mediaType: file.type || 'application/octet-stream',
       previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      workspaceId,
       uploading: true,
     }));
     setFiles((current) => [...current, ...pending]);
@@ -526,6 +548,7 @@ export function ChatPanel({
                     size: saved.size,
                     mediaType: saved.mediaType,
                     path: saved.path,
+                    workspaceId,
                     uploading: false,
                   }
                 : item,
@@ -553,7 +576,7 @@ export function ChatPanel({
     const active = conversations.find(
       (conversation) => conversation.id === conversationId,
     );
-    document.title = active?.title ?? 'oteam';
+    document.title = active === undefined ? 'oteam' : cleanConversationTitle(active.title);
   }, [conversationId, conversations]);
 
   useEffect(() => () => {
@@ -569,7 +592,12 @@ export function ChatPanel({
         sort: view.orderBy === 'manual' ? 'manual' : 'updated',
       })
       .catch(() => [] as Conversation[]);
-    return Array.isArray(list) ? list : [];
+    return Array.isArray(list)
+      ? list.map((conversation) => ({
+          ...conversation,
+          title: cleanConversationTitle(conversation.title),
+        }))
+      : [];
   }
 
   async function handleFinish(): Promise<void> {
@@ -899,18 +927,29 @@ export function ChatPanel({
       return;
     }
     const savedFiles = files
-      .filter((file): file is ComposerFile & { path: string } => file.path !== undefined)
+      .filter((file): file is ComposerFile & { path: string; workspaceId: string } =>
+        file.path !== undefined && file.workspaceId !== undefined,
+      )
       .map((file) => ({
         name: file.name,
         path: file.path,
         size: file.size,
         mediaType: file.mediaType,
+        workspaceId: file.workspaceId,
       }));
     if (files.length > 0 && savedFiles.length === 0) {
       setToast(t('chat.uploadWait'));
       return;
     }
-    attachmentsRef.current = savedFiles;
+    // Attachment tags travel in the message so both the live bubble and the
+    // persisted history can render the previews above the question.
+    const attachmentTags = buildAttachmentTags(savedFiles);
+    const messageTextToSend = [
+      text === '' ? t('chat.attachmentsOnly') : text,
+      attachmentTags,
+    ]
+      .filter((part) => part !== '')
+      .join('\n\n');
     const targetConversationId = conversationIdRef.current;
     streamingWasNewChatRef.current = targetConversationId === null;
     markConversationStreaming(targetConversationId);
@@ -918,9 +957,7 @@ export function ChatPanel({
       window.setTimeout(adoptStreamingConversation, 700);
     }
     autoFollowRef.current = true;
-    void sendMessage({
-      text: text === '' ? t('chat.attachmentsOnly') : text,
-    });
+    void sendMessage({ text: messageTextToSend });
     window.requestAnimationFrame(scrollPageToBottom);
     setInput('');
     for (const file of files) {
@@ -1207,9 +1244,10 @@ export function ChatPanel({
       const item = items[index];
       if (item === undefined || item.role !== 'user') continue;
       const next = items[index + 1];
+      const question = item.role === 'user' ? parseMessageAttachments(item.text).text : item.text;
       anchors.push({
         id: item.id,
-        question: markdownToPlainText(item.text).slice(0, 240),
+        question: markdownToPlainText(question).slice(0, 240),
         answer:
           next !== undefined && next.role === 'assistant'
             ? markdownToPlainText(next.text).slice(0, 300)
@@ -1370,6 +1408,8 @@ export function ChatPanel({
   const activeWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspaceId,
   );
+  const attachmentWorkspaceId =
+    conversationId === null ? activeWorkspaceId : (currentWorkspaceId ?? activeWorkspaceId);
   const selectedAgent = agents.find((agent) => agent.id === agentId);
 
   return (
@@ -1672,6 +1712,7 @@ export function ChatPanel({
                   maxWidth={Math.round(contentWidth * 0.702)}
                   anchorId={message.id}
                   highlighted={highlightedMessageId === message.id}
+                  workspaceId={attachmentWorkspaceId}
                 />
               )
             ))}
@@ -1695,6 +1736,7 @@ export function ChatPanel({
                   maxWidth={Math.round(contentWidth * 0.702)}
                   anchorId={message.id}
                   highlighted={highlightedMessageId === message.id}
+                  workspaceId={attachmentWorkspaceId}
                 />
               )
             ))}
@@ -1888,7 +1930,7 @@ export function ChatPanel({
                                 {t('chat.uploading')}
                               </>
                             ) : (
-                              formatFileSize(file.size)
+                              formatAttachmentSize(file.size)
                             )}
                           </span>
                         </span>
@@ -2093,6 +2135,7 @@ export function ChatPanel({
 
 /** Truncated title that loops left on hover once it overflows. */
 function ConversationTitle({ title }: { title: string }) {
+  const displayTitle = cleanConversationTitle(title);
   const measureRef = useRef<HTMLSpanElement>(null);
   const [overflow, setOverflow] = useState(false);
   const [duration, setDuration] = useState(8);
@@ -2113,7 +2156,7 @@ function ConversationTitle({ title }: { title: string }) {
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [title]);
+  }, [displayTitle]);
 
   return (
     <span className="relative min-w-0 flex-1 overflow-hidden">
@@ -2121,7 +2164,7 @@ function ConversationTitle({ title }: { title: string }) {
         ref={measureRef}
         className={cn('block truncate font-normal', overflow && 'group-hover:hidden')}
       >
-        {title}
+        {displayTitle}
       </span>
       {overflow ? (
         <span className="oteam-marquee-window hidden overflow-hidden group-hover:block">
@@ -2129,9 +2172,9 @@ function ConversationTitle({ title }: { title: string }) {
             className="oteam-marquee flex w-max"
             style={{ animationDuration: `${duration}s` }}
           >
-            <span className="whitespace-nowrap pr-6">{title}</span>
+            <span className="whitespace-nowrap pr-6">{displayTitle}</span>
             <span aria-hidden="true" className="whitespace-nowrap pr-6">
-              {title}
+              {displayTitle}
             </span>
           </span>
         </span>
@@ -2224,6 +2267,7 @@ const Bubble = memo(function Bubble({
   maxWidth,
   anchorId,
   highlighted,
+  workspaceId,
 }: {
   role: string;
   content: string;
@@ -2231,6 +2275,7 @@ const Bubble = memo(function Bubble({
   maxWidth?: number;
   anchorId?: string;
   highlighted?: boolean;
+  workspaceId?: string | null;
 }) {
   const { t, locale } = useI18n();
   const [copied, setCopied] = useState(false);
@@ -2244,10 +2289,16 @@ const Bubble = memo(function Bubble({
       </div>
     );
   }
+  const parsed = parseMessageAttachments(content);
+  const displayText = parsed.text;
+  const attachments = parsed.attachments.map((attachment) => ({
+    ...attachment,
+    url: attachmentHttpUrl(attachment, workspaceId ?? null),
+  }));
   const time = formatMessageTime(timestamp, locale);
 
   function copy(): void {
-    void copyText(content).then((copied) => {
+    void copyText(displayText).then((copied) => {
       if (!copied) return;
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -2259,15 +2310,65 @@ const Bubble = memo(function Bubble({
       className="flex scroll-mt-4 flex-col items-end"
       data-message-anchor={anchorId}
     >
-      <div
-        className={cn(
-          'whitespace-pre-wrap break-words rounded-[20px] bg-[#EDF3FE] px-4 py-[10px] text-sm leading-[22px] text-[#0F1115] transition-shadow duration-300 dark:bg-[#2C2C2E] dark:text-[#F9FAFB]',
-          highlighted && 'ring-2 ring-[#4176E6]/50',
-        )}
-        style={{ maxWidth: maxWidth === undefined ? '82%' : `min(82%, ${maxWidth}px)` }}
-      >
-        {content}
-      </div>
+      {attachments.length > 0 ? (
+        <div className="mb-1.5 flex max-w-full flex-wrap justify-end gap-2">
+          {attachments.map((attachment, index) => {
+            const image = isImageAttachment(attachment);
+            const card = (
+              <>
+                {image && attachment.url !== null ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={attachment.url}
+                    alt={attachment.name}
+                    loading="lazy"
+                    className="size-24 rounded-xl object-cover"
+                  />
+                ) : (
+                  <span className="flex max-w-[240px] items-center gap-2 rounded-xl border border-black/[0.06] bg-card px-2.5 py-2 text-left dark:border-white/10 dark:bg-[#2C2C2E]">
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#F2F3F5] text-[#61666B] dark:bg-[#353638] dark:text-[#CFD3D6]">
+                      <FileText className="size-4" strokeWidth={1.5} />
+                    </span>
+                    <span className="flex min-w-0 flex-col">
+                      <span className="max-w-[170px] truncate text-[12px] leading-4 text-[#0F1115] dark:text-[#F9FAFB]">
+                        {attachment.name}
+                      </span>
+                      <span className="mt-0.5 text-[11px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">
+                        {formatAttachmentSize(attachment.size)}
+                      </span>
+                    </span>
+                  </span>
+                )}
+              </>
+            );
+            return attachment.url === null ? (
+              <span key={`${attachment.name}-${index}`}>{card}</span>
+            ) : (
+              <a
+                key={`${attachment.name}-${index}`}
+                href={attachment.url}
+                target="_blank"
+                rel="noreferrer"
+                title={attachment.name}
+                className="cursor-pointer transition-opacity hover:opacity-90"
+              >
+                {card}
+              </a>
+            );
+          })}
+        </div>
+      ) : null}
+      {displayText !== '' ? (
+        <div
+          className={cn(
+            'whitespace-pre-wrap break-words rounded-[20px] bg-[#EDF3FE] px-4 py-[10px] text-sm leading-[22px] text-[#0F1115] transition-shadow duration-300 dark:bg-[#2C2C2E] dark:text-[#F9FAFB]',
+            highlighted && 'ring-2 ring-[#4176E6]/50',
+          )}
+          style={{ maxWidth: maxWidth === undefined ? '82%' : `min(82%, ${maxWidth}px)` }}
+        >
+          {displayText}
+        </div>
+      ) : null}
       <div className="mt-1 flex items-center gap-2 text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
         {time !== '' ? <span>{time}</span> : null}
         <button
