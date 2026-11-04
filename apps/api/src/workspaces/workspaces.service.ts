@@ -6,15 +6,25 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Workspace as WorkspaceRow } from '@prisma/client';
-import type { Workspace } from '@oteam/shared';
-import { mkdir, rename, stat } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
+import type { Workspace, WorkspaceFile } from '@oteam/shared';
+import { mkdir, rename, stat, writeFile } from 'node:fs/promises';
+import { basename, extname, isAbsolute, join } from 'node:path';
 import { getUserHome } from '../config/paths';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 /** Maximum workspace directory name length, in characters. */
 export const WORKSPACE_NAME_MAX_LENGTH = 64;
+
+/** Maximum size of a composer attachment saved into a workspace. */
+export const WORKSPACE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
+export interface UploadedWorkspaceFile {
+  originalname: string;
+  mimetype: string;
+  size: number;
+  buffer: Buffer;
+}
 
 /**
  * Workspace CRUD. A workspace is a named directory under the user's home:
@@ -189,6 +199,85 @@ export class WorkspacesService {
       }
       fail(err);
     }
+  }
+
+  /**
+   * Saves an uploaded composer attachment into the workspace directory. The
+   * browser no longer keeps the file payload in the chat request; the agent
+   * receives its absolute path in the prompt and can read it with its tools.
+   */
+  async saveFile(
+    userId: string,
+    id: string,
+    file: UploadedWorkspaceFile | undefined,
+  ): Promise<WorkspaceFile> {
+    if (file === undefined || file.buffer.length === 0) {
+      throw new BadRequestException(this.i18n.t('workspace.fileRequired'));
+    }
+    if (file.size > WORKSPACE_FILE_MAX_BYTES) {
+      throw new BadRequestException(this.i18n.t('workspace.fileTooLarge'));
+    }
+
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { id, userId },
+    });
+    if (!workspace) {
+      throw new NotFoundException(this.i18n.t('workspace.notFound'));
+    }
+
+    const directory = workspace.path;
+    const safeName = this.safeFileName(file.originalname);
+    try {
+      await mkdir(directory, { recursive: true });
+      const savedName = await this.writeUniqueFile(directory, safeName, file.buffer);
+      return {
+        name: savedName,
+        path: join(directory, savedName),
+        size: file.size,
+        mediaType: file.mimetype || 'application/octet-stream',
+      };
+    } catch (err) {
+      throw new InternalServerErrorException(
+        this.i18n.t('workspace.uploadFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    }
+  }
+
+  /** Strips path separators and control characters from an uploaded name. */
+  private safeFileName(rawName: string): string {
+    // Busboy may decode a UTF-8 multipart filename as latin1; recover the
+    // original name when the re-decoded value is valid UTF-8.
+    const decoded = Buffer.from(rawName, 'latin1').toString('utf8');
+    const normalized = decoded.includes('\uFFFD') ? rawName : decoded;
+    const base = basename(normalized)
+      .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '_')
+      .trim()
+      .slice(0, 120);
+    const name = base === '' || base === '.' || base === '..' ? 'file' : base;
+    return name.startsWith('.') ? `file${name}` : name;
+  }
+
+  /** Writes with O_EXCL and appends `-1`, `-2`, ... on name collisions. */
+  private async writeUniqueFile(
+    directory: string,
+    name: string,
+    buffer: Buffer,
+  ): Promise<string> {
+    const extension = extname(name);
+    const stem = extension === '' ? name : name.slice(0, -extension.length);
+    for (let attempt = 0; attempt < 1000; attempt += 1) {
+      const candidate = attempt === 0 ? name : `${stem}-${attempt}${extension}`;
+      try {
+        await writeFile(join(directory, candidate), buffer, { flag: 'wx' });
+        return candidate;
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
+        throw err;
+      }
+    }
+    throw new Error('could not allocate a unique file name');
   }
 
   /**

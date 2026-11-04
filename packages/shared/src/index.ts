@@ -40,6 +40,15 @@ export interface Workspace {
   updatedAt: string;
 }
 
+/** A file uploaded into a workspace directory. */
+export interface WorkspaceFile {
+  name: string;
+  /** Absolute path on the API host. */
+  path: string;
+  size: number;
+  mediaType: string;
+}
+
 export interface Conversation {
   id: string;
   userId: string;

@@ -3,13 +3,14 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import {
-  ArrowUp, ChevronDown, CirclePlus, MessageSquare, PanelLeft, Paperclip, Plus, Settings, Square, X,
+  ArrowUp, ChevronDown, CirclePlus, FileText, Loader2, MessageSquare, PanelLeft, Plus,
+  Settings, Square, X,
 } from 'lucide-react';
 import {
   FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement,
 } from 'react';
 import type {
-  Agent, Conversation, Message, ModelProviderConfig, User, Workspace,
+  Agent, Conversation, Message, ModelProviderConfig, User, Workspace, WorkspaceFile,
 } from '@oteam/shared';
 import { OteamLockup } from '@/components/brand/oteam-lockup';
 import { OteamMark } from '@/components/brand/oteam-mark';
@@ -65,7 +66,7 @@ import { useChatSocket } from '@/lib/use-chat-socket';
 import { useI18n } from '@/i18n';
 
 /** Files over this size are rejected by the composer's attach control. */
-const ATTACHMENT_MAX_BYTES = 64 * 1024;
+const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MAX_COUNT = 5;
 
 /** Chat content column: default ≈ 45 CJK chars at 14px (75% of the old 872px). */
@@ -84,16 +85,17 @@ interface ComposerFile {
   name: string;
   size: number;
   mediaType: string;
-  url: string;
+  /** Browser object URL used for the image preview above the textarea. */
+  previewUrl?: string;
+  /** Absolute path after the file has been saved into the workspace. */
+  path?: string;
+  uploading: boolean;
 }
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result ?? ''));
-    reader.onerror = () => reject(reader.error ?? new Error('read failed'));
-    reader.readAsDataURL(file);
-  });
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 interface ChatPanelProps {
@@ -191,6 +193,8 @@ export function ChatPanel({
   const modelRef = useRef(modelKey);
   const permissionRef = useRef(permission);
   const workspaceRef = useRef<string | null>(activeWorkspaceId);
+  const attachmentsRef = useRef<WorkspaceFile[]>([]);
+  const filesRef = useRef<ComposerFile[]>([]);
   const viewOptionsRef = useRef(viewOptions);
   agentIdRef.current = agentId;
   workspaceRef.current = activeWorkspaceId;
@@ -199,6 +203,16 @@ export function ChatPanel({
   localeRef.current = locale;
   modelRef.current = modelKey;
   permissionRef.current = permission;
+  filesRef.current = files;
+
+  // Release image preview object URLs when the composer unmounts.
+  useEffect(() => {
+    return () => {
+      for (const file of filesRef.current) {
+        if (file.previewUrl !== undefined) URL.revokeObjectURL(file.previewUrl);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -229,6 +243,7 @@ export function ChatPanel({
             workspaceId: workspaceRef.current ?? undefined,
             token: getToken() ?? '',
             locale: localeRef.current,
+            attachedFiles: attachmentsRef.current,
           }),
         }),
         onFinish: () => void handleFinish(),
@@ -466,24 +481,71 @@ export function ChatPanel({
 
   async function addFiles(list: FileList | null): Promise<void> {
     if (list === null) return;
-    const accepted = Array.from(list)
-      .filter((file) => file.size <= ATTACHMENT_MAX_BYTES)
-      .slice(0, ATTACHMENT_MAX_COUNT - files.length);
-    if (accepted.length === 0) return;
-    const next = await Promise.all(
-      accepted.map(async (file) => ({
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        name: file.name,
-        size: file.size,
-        mediaType: file.type || 'application/octet-stream',
-        url: await readFileAsDataUrl(file).catch(() => ''),
-      })),
+    const activeConversation = conversations.find(
+      (conversation) => conversation.id === conversationIdRef.current,
     );
-    setFiles((current) => [...current, ...next.filter((file) => file.url !== '')]);
+    const workspaceId = activeConversation?.workspaceId ?? activeWorkspaceId;
+    if (workspaceId === null) {
+      setToast(t('chat.chooseWorkspaceFirst'));
+      return;
+    }
+
+    const candidates = Array.from(list).slice(
+      0,
+      Math.max(0, ATTACHMENT_MAX_COUNT - files.length),
+    );
+    const oversized = candidates.find((file) => file.size > ATTACHMENT_MAX_BYTES);
+    if (oversized !== undefined) {
+      setToast(t('chat.uploadFailed'));
+      return;
+    }
+    if (candidates.length === 0) return;
+
+    const pending = candidates.map((file) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      name: file.name,
+      size: file.size,
+      mediaType: file.type || 'application/octet-stream',
+      previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : undefined,
+      uploading: true,
+    }));
+    setFiles((current) => [...current, ...pending]);
+
+    await Promise.all(
+      candidates.map(async (file, index) => {
+        const entry = pending[index];
+        if (entry === undefined) return;
+        try {
+          const saved = await api.uploadWorkspaceFile(workspaceId, file);
+          setFiles((current) =>
+            current.map((item) =>
+              item.id === entry.id
+                ? {
+                    ...item,
+                    name: saved.name,
+                    size: saved.size,
+                    mediaType: saved.mediaType,
+                    path: saved.path,
+                    uploading: false,
+                  }
+                : item,
+            ),
+          );
+        } catch {
+          if (entry.previewUrl !== undefined) URL.revokeObjectURL(entry.previewUrl);
+          setFiles((current) => current.filter((item) => item.id !== entry.id));
+          setToast(t('chat.uploadFailed'));
+        }
+      }),
+    );
   }
 
   function removeFile(id: string): void {
-    setFiles((current) => current.filter((file) => file.id !== id));
+    setFiles((current) => {
+      const target = current.find((file) => file.id === id);
+      if (target?.previewUrl !== undefined) URL.revokeObjectURL(target.previewUrl);
+      return current.filter((file) => file.id !== id);
+    });
   }
 
   // The browser tab shows the active conversation title.
@@ -832,12 +894,23 @@ export function ChatPanel({
     event.preventDefault();
     const text = input.trim();
     if (!agentId || (text === '' && files.length === 0)) return;
-    const attachments = files.map((file) => ({
-      type: 'file' as const,
-      mediaType: file.mediaType,
-      filename: file.name,
-      url: file.url,
-    }));
+    if (files.some((file) => file.uploading)) {
+      setToast(t('chat.uploadWait'));
+      return;
+    }
+    const savedFiles = files
+      .filter((file): file is ComposerFile & { path: string } => file.path !== undefined)
+      .map((file) => ({
+        name: file.name,
+        path: file.path,
+        size: file.size,
+        mediaType: file.mediaType,
+      }));
+    if (files.length > 0 && savedFiles.length === 0) {
+      setToast(t('chat.uploadWait'));
+      return;
+    }
+    attachmentsRef.current = savedFiles;
     const targetConversationId = conversationIdRef.current;
     streamingWasNewChatRef.current = targetConversationId === null;
     markConversationStreaming(targetConversationId);
@@ -847,10 +920,12 @@ export function ChatPanel({
     autoFollowRef.current = true;
     void sendMessage({
       text: text === '' ? t('chat.attachmentsOnly') : text,
-      ...(attachments.length > 0 ? { files: attachments } : {}),
     });
     window.requestAnimationFrame(scrollPageToBottom);
     setInput('');
+    for (const file of files) {
+      if (file.previewUrl !== undefined) URL.revokeObjectURL(file.previewUrl);
+    }
     setFiles([]);
   }
 
@@ -1783,6 +1858,53 @@ export function ChatPanel({
               className="rounded-[28px] bg-card text-card-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.1),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)] dark:bg-[#2C2C2E] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)]"
             >
               <div className="px-[14px] pt-2">
+                {files.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap gap-2 pb-0.5" data-attachment-preview>
+                    {files.map((file) => (
+                      <div
+                        key={file.id}
+                        className="group relative flex min-w-0 max-w-[260px] items-center gap-2 rounded-xl border border-black/[0.06] bg-[#F7F8F9] p-1.5 pr-2 dark:border-white/10 dark:bg-[#353638]"
+                      >
+                        {file.previewUrl !== undefined ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={file.previewUrl}
+                            alt={file.name}
+                            className="size-11 shrink-0 rounded-lg object-cover"
+                          />
+                        ) : (
+                          <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[#61666B] dark:bg-[#2C2C2E] dark:text-[#CFD3D6]">
+                            <FileText className="size-5" strokeWidth={1.5} />
+                          </span>
+                        )}
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="block truncate text-[12px] font-medium leading-4 text-[#0F1115] dark:text-[#F9FAFB]">
+                            {file.name}
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">
+                            {file.uploading ? (
+                              <>
+                                <Loader2 className="size-3 animate-spin" />
+                                {t('chat.uploading')}
+                              </>
+                            ) : (
+                              formatFileSize(file.size)
+                            )}
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeFile(file.id)}
+                          aria-label={t('chat.removeAttachment')}
+                          title={t('chat.removeAttachment')}
+                          className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 <textarea
                   ref={textareaRef}
                   value={input}
@@ -1798,28 +1920,6 @@ export function ChatPanel({
                   rows={1}
                   className="block max-h-[336px] min-h-9 w-full resize-none overflow-y-auto border-0 bg-transparent p-0 pt-1 text-sm leading-6 text-foreground outline-none placeholder:text-[#ADB2B8] focus:outline-none focus-visible:ring-0 dark:placeholder:text-[#81858C]"
                 />
-                {files.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5 pb-1 pt-1.5">
-                    {files.map((file) => (
-                      <span
-                        key={file.id}
-                        className="inline-flex max-w-[240px] items-center gap-1 rounded-lg bg-[#F5F6F7] py-1 pl-2 pr-1 text-xs leading-4 text-[#61666B] dark:bg-[#353638] dark:text-[#CFD3D6]"
-                      >
-                        <Paperclip className="size-3 shrink-0" strokeWidth={1.5} />
-                        <span className="truncate">{file.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => removeFile(file.id)}
-                          aria-label={t('chat.removeAttachment')}
-                          title={t('chat.removeAttachment')}
-                          className="grid size-4 shrink-0 cursor-pointer place-items-center rounded text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
-                        >
-                          <X className="size-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                ) : null}
               </div>
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-2 pb-1.5 pt-0.5">

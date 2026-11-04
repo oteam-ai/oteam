@@ -13,6 +13,28 @@ export const maxDuration = 300;
 
 const API_URL = process.env.API_URL ?? 'http://localhost:5081';
 
+/** Files uploaded into a workspace are passed to the agent by absolute path. */
+function attachedFileBlocks(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const blocks: string[] = [];
+  for (const item of value) {
+    if (item === null || typeof item !== 'object') continue;
+    const file = item as { name?: unknown; path?: unknown; size?: unknown; mediaType?: unknown };
+    if (typeof file.path !== 'string' || file.path === '') continue;
+    const name = typeof file.name === 'string' && file.name !== '' ? file.name : 'file';
+    const escape = (text: string): string => text.replaceAll('"', '&quot;');
+    const size = typeof file.size === 'number' ? ` size="${file.size}"` : '';
+    const mediaType =
+      typeof file.mediaType === 'string' && file.mediaType !== ''
+        ? ` mediaType="${escape(file.mediaType)}"`
+        : '';
+    blocks.push(
+      `<file name="${escape(name)}" path="${escape(file.path)}"${size}${mediaType} />`,
+    );
+  }
+  return blocks;
+}
+
 /** Accept only a known permission mode; anything else leaves the agent default. */
 function parsePermission(raw: unknown): PermissionMode | undefined {
   return typeof raw === 'string' && (PERMISSION_MODES as readonly string[]).includes(raw)
@@ -56,9 +78,11 @@ export async function POST(req: Request) {
     .filter((item) => item.content.length > 0);
 
   const last = messages[messages.length - 1];
+  const attachedFiles = attachedFileBlocks(body.attachedFiles);
   const userText = [
     messageText(last as Parameters<typeof messageText>[0]),
     ...attachmentBlocks(last),
+    ...attachedFiles,
   ].filter((part) => part.length > 0).join('\n\n') || 'hello';
 
   // The assistant turn is streamed as a UI message stream so thinking, the

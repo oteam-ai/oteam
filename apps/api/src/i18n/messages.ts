@@ -18,6 +18,9 @@ export type MessageKey =
   | 'workspace.createFailed'
   | 'workspace.renameFailed'
   | 'workspace.deleteFailed'
+  | 'workspace.fileRequired'
+  | 'workspace.fileTooLarge'
+  | 'workspace.uploadFailed'
   | 'workspace.reorderInvalidIds'
   | 'common.newChat'
   | 'adapter.unknown'
@@ -80,6 +83,9 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'workspace.createFailed': 'failed to create workspace: {message}',
     'workspace.renameFailed': 'failed to rename workspace: {message}',
     'workspace.deleteFailed': 'failed to delete workspace: {message}',
+    'workspace.fileRequired': 'an uploaded file is required',
+    'workspace.fileTooLarge': 'the uploaded file is too large',
+    'workspace.uploadFailed': 'failed to upload file: {message}',
     'workspace.reorderInvalidIds': 'one or more conversation ids are invalid',
     'common.newChat': 'New chat',
     'adapter.unknown': 'unknown agent adapter: {kind}',
@@ -136,6 +142,9 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'workspace.createFailed': '创建工作区失败：{message}',
     'workspace.renameFailed': '重命名工作区失败：{message}',
     'workspace.deleteFailed': '删除工作区失败：{message}',
+    'workspace.fileRequired': '请选择要上传的文件',
+    'workspace.fileTooLarge': '文件过大',
+    'workspace.uploadFailed': '上传文件失败：{message}',
     'workspace.reorderInvalidIds': '存在无效的会话 ID',
     'common.newChat': '新会话',
     'adapter.unknown': '未知的智能体适配器：{kind}',

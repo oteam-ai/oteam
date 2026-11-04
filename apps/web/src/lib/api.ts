@@ -7,6 +7,7 @@ import type {
   ModelProviderConfig,
   User,
   Workspace,
+  WorkspaceFile,
 } from '@oteam/shared';
 import { getToken } from './auth';
 import { browserApiBase } from './api-base';
@@ -133,6 +134,29 @@ export const api = {
     request<{ ok: boolean }>(`/workspaces/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
+  uploadWorkspaceFile: (workspaceId: string, file: File): Promise<WorkspaceFile> => {
+    const token = getToken();
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return fetch(
+      `${BASE}/api/workspaces/${encodeURIComponent(workspaceId)}/files`,
+      {
+        method: 'POST',
+        body: form,
+        credentials: 'include',
+        headers: {
+          'Accept-Language': acceptLanguage(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+      },
+    ).then(async (res) => {
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { message?: string };
+        throw new Error(body.message ?? `upload failed (${res.status})`);
+      }
+      return (await res.json()) as WorkspaceFile;
+    });
+  },
   reorderConversations: (ids: string[]) =>
     request<{ ok: boolean }>('/conversations/reorder', {
       method: 'POST',
