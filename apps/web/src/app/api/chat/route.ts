@@ -9,7 +9,7 @@ import { messages as i18nMessages } from '@/i18n/messages';
 import { attachmentBlocks } from '@/lib/attachment-prompt';
 
 export const runtime = 'nodejs';
-export const maxDuration = 300;
+export const maxDuration = 600;
 
 const API_URL = process.env.API_URL ?? 'http://localhost:5081';
 

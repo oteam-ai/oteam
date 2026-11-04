@@ -1,4 +1,21 @@
 import type { ChatStreamEvent, PermissionMode } from '@oteam/shared';
+import { Agent } from 'undici';
+
+/**
+ * Node's fetch defaults to a 5-minute body timeout. Long agent turns can easily
+ * spend longer than that inside a single tool call without emitting SSE chunks,
+ * which surfaced in the chat as "terminated". Double it to 10 minutes and expose
+ * the value for local tuning.
+ */
+const CHAT_STREAM_TIMEOUT_MS = Number(
+  process.env.CHAT_STREAM_TIMEOUT_MS ?? 600_000,
+);
+
+const streamDispatcher = new Agent({
+  bodyTimeout: CHAT_STREAM_TIMEOUT_MS,
+  headersTimeout: CHAT_STREAM_TIMEOUT_MS,
+  keepAliveTimeout: 60_000,
+});
 
 /** Request shape for one streamed agent turn (the NestJS SSE endpoint). */
 export interface AgentTurnRequest {
@@ -55,7 +72,9 @@ export async function* streamAgentTurn(
         history: opts.history,
       }),
       signal,
-    });
+      // Node/undici extension: allow up to 10 minutes between SSE chunks.
+      dispatcher: streamDispatcher,
+    } as RequestInit & { dispatcher: Agent });
   } catch (err) {
     yield {
       type: 'error',

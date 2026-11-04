@@ -15,7 +15,7 @@ class ApprovalRegistry {
   private readonly pending = new Map<string, PendingApproval>();
 
   /** Register a decision before the request event is streamed to the client. */
-  request(id: string, timeoutMs = 300_000): Promise<boolean> {
+  request(id: string, timeoutMs = 600_000): Promise<boolean> {
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
