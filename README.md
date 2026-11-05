@@ -42,10 +42,9 @@ oteam/
 # 1. 安装依赖
 pnpm install
 
-# 2. 初始化数据库（生成 Prisma client 并建表）
+# 2. 初始化数据库（建表并自动生成 Prisma client）
 cp apps/api/.env.example apps/api/.env
-pnpm --filter @oteam/api exec prisma generate
-pnpm --filter @oteam/api prisma:push
+pnpm db:push
 
 # 3. 配置前端环境
 cp apps/web/.env.example apps/web/.env.local
@@ -55,6 +54,12 @@ pnpm dev
 ```
 
 首次启动后端时，`AgentsService` 会自动写入 3 个默认 agent：`codex`、`opencode`、`pi`。
+
+> `pnpm db:push` 等价于 `pnpm --filter @oteam/api prisma:push`，会通过
+> `apps/api/scripts/with-db.mjs` 将 `DATABASE_URL` 注入为 `$OTEAM_HOME/oteam.db`。
+> 数据库路径由代码推导，`.env` 中不含 `DATABASE_URL`，因此请勿直接运行
+> `prisma db push`（例如 `pnpm --filter @oteam/api exec prisma db push`），否则会报
+> `P1012: Environment variable not found: DATABASE_URL`。
 
 ### 局域网访问
 
