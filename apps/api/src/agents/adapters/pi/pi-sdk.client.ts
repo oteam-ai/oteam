@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { ModelDefinition } from '@oteam/shared';
@@ -289,7 +289,25 @@ export class PiSdkClient {
     if (!binPath) return null;
     try {
       const real = realpathSync(binPath);
-      return path.resolve(path.dirname(real), '..', '..');
+      const binDir = path.dirname(real);
+      const agentDir = path.dirname(binDir);
+      const currentVersionFile = path.join(agentDir, 'install', 'current-version');
+      if (existsSync(currentVersionFile)) {
+        // Managed install ("releases-v1" layout): the package lives under
+        // <agentDir>/install/releases/<version>/node_modules/<package>.
+        const version = readFileSync(currentVersionFile, 'utf8').trim();
+        if (version) {
+          return path.join(
+            agentDir,
+            'install',
+            'releases',
+            version,
+            'node_modules',
+            PI_PACKAGE_NAME,
+          );
+        }
+      }
+      return path.resolve(binDir, '..', '..');
     } catch {
       return null;
     }
