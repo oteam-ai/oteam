@@ -47,6 +47,11 @@ export class CreateConversationDto {
   @IsString()
   @MaxLength(200)
   title?: string;
+
+  /** Workspace the new conversation belongs to. */
+  @IsOptional()
+  @IsString()
+  workspaceId?: string;
 }
 
 export class UpdateConversationDto {

@@ -43,7 +43,12 @@ export class ConversationsController {
 
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateConversationDto) {
-    return this.conversationsService.create(user.id, dto.agentId, dto.title);
+    return this.conversationsService.create(
+      user.id,
+      dto.agentId,
+      dto.title,
+      dto.workspaceId,
+    );
   }
 
   @Post('reorder')

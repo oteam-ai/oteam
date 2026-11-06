@@ -93,6 +93,16 @@ function cleanConversationTitle(title: string): string {
   return text === '' ? title : text;
 }
 
+/** Whether a row still carries the pre-answer placeholder title. */
+function isPlaceholderConversationTitle(title: string, placeholder: string): boolean {
+  const normalized = cleanConversationTitle(title).trim().toLowerCase();
+  return (
+    normalized === placeholder.trim().toLowerCase() ||
+    normalized === '新会话' ||
+    normalized === 'new chat'
+  );
+}
+
 interface ComposerFile {
   id: string;
   name: string;
@@ -174,6 +184,9 @@ export function ChatPanel({
   const [streamingConversationId, setStreamingConversationId] = useState<string | null>(null);
   const streamingConversationIdRef = useRef<string | null>(null);
   const streamingWasNewChatRef = useRef(false);
+  const draftConversationIdRef = useRef<string | null>(null);
+  const draftConversationPromiseRef = useRef<Promise<string | null> | null>(null);
+  const submittingRef = useRef(false);
   const headerRef = useRef<HTMLElement>(null);
   const footerRef = useRef<HTMLElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -633,6 +646,87 @@ export function ChatPanel({
     }
   }
 
+  async function ensureDraftConversation(
+    workspaceIdOverride?: string | null,
+  ): Promise<string | null> {
+    const workspaceId =
+      workspaceIdOverride !== undefined
+        ? workspaceIdOverride
+        : activeWorkspaceId ?? workspaces[0]?.id ?? null;
+
+    const existingId = draftConversationIdRef.current;
+    if (existingId !== null) {
+      const existing = conversations.find((conversation) => conversation.id === existingId);
+      if (existing !== undefined) {
+        if ((existing.workspaceId ?? null) !== workspaceId) {
+          const updated = await api
+            .updateConversation(existingId, { workspaceId })
+            .catch(() => null);
+          if (updated !== null) {
+            const cleaned = {
+              ...updated,
+              title: cleanConversationTitle(updated.title),
+            };
+            setConversations((current) =>
+              current.map((conversation) =>
+                conversation.id === cleaned.id ? cleaned : conversation,
+              ),
+            );
+          }
+        }
+        return existingId;
+      }
+      draftConversationIdRef.current = null;
+    }
+
+    // After a reload there is no in-memory draft id; reuse an empty placeholder
+    // row in the same workspace instead of leaving another empty conversation.
+    const placeholderTitle = t('chat.newChat');
+    const candidates = conversations.filter(
+      (conversation) =>
+        conversation.archived !== true &&
+        (conversation.workspaceId ?? null) === workspaceId &&
+        isPlaceholderConversationTitle(conversation.title, placeholderTitle),
+    );
+    for (const candidate of candidates.slice(0, 3)) {
+      const detail = await api.conversation(candidate.id).catch(() => null);
+      if (detail !== null && (detail.messages?.length ?? 0) === 0) {
+        draftConversationIdRef.current = candidate.id;
+        return candidate.id;
+      }
+    }
+
+    if (draftConversationPromiseRef.current !== null) {
+      return draftConversationPromiseRef.current;
+    }
+
+    const promise = (async (): Promise<string | null> => {
+      try {
+        const created = await api.createConversation({
+          agentId: agentIdRef.current === '' ? undefined : agentIdRef.current,
+          title: t('chat.newChat'),
+          ...(workspaceId === null ? {} : { workspaceId }),
+        });
+        const cleaned = {
+          ...created,
+          title: cleanConversationTitle(created.title),
+        };
+        draftConversationIdRef.current = cleaned.id;
+        setConversations((current) => [
+          cleaned,
+          ...current.filter((conversation) => conversation.id !== cleaned.id),
+        ]);
+        return cleaned.id;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      draftConversationPromiseRef.current = null;
+    });
+    draftConversationPromiseRef.current = promise;
+    return promise;
+  }
+
   async function selectConversation(id: string): Promise<void> {
     setConversationId(id);
     setMessages([]);
@@ -646,6 +740,7 @@ export function ChatPanel({
     setConversationId(null);
     setHistory([]);
     setMessages([]);
+    void ensureDraftConversation(activeWorkspaceId);
   }
 
   async function reloadConversations(): Promise<Conversation[]> {
@@ -736,7 +831,10 @@ export function ChatPanel({
 
   function startNewChatInWorkspace(workspace: Workspace): void {
     selectActiveWorkspace(workspace.id);
-    startNewChat();
+    setConversationId(null);
+    setHistory([]);
+    setMessages([]);
+    void ensureDraftConversation(workspace.id);
   }
 
   async function saveWorkspaceRename(name: string): Promise<void> {
@@ -918,14 +1016,16 @@ export function ChatPanel({
     }
   }
 
-  function onSubmit(event: FormEvent<HTMLFormElement>): void {
+  async function onSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (submittingRef.current) return;
     const text = input.trim();
     if (!agentId || (text === '' && files.length === 0)) return;
     if (files.some((file) => file.uploading)) {
       setToast(t('chat.uploadWait'));
       return;
     }
+    submittingRef.current = true;
     const savedFiles = files
       .filter((file): file is ComposerFile & { path: string; workspaceId: string } =>
         file.path !== undefined && file.workspaceId !== undefined,
@@ -950,14 +1050,31 @@ export function ChatPanel({
     ]
       .filter((part) => part !== '')
       .join('\n\n');
-    const targetConversationId = conversationIdRef.current;
+    let targetConversationId = conversationIdRef.current;
+    if (targetConversationId === null) {
+      // A new chat already has a placeholder row in the workspace; use it so
+      // the first turn attaches to the rendered conversation.
+      const draftId = await ensureDraftConversation(activeWorkspaceId);
+      if (draftId !== null) {
+        targetConversationId = draftId;
+        conversationIdRef.current = draftId;
+        setConversationId(draftId);
+      }
+    }
+    if (draftConversationIdRef.current === targetConversationId) {
+      draftConversationIdRef.current = null;
+    }
     streamingWasNewChatRef.current = targetConversationId === null;
     markConversationStreaming(targetConversationId);
     if (targetConversationId === null) {
       window.setTimeout(adoptStreamingConversation, 700);
     }
     autoFollowRef.current = true;
-    void sendMessage({ text: messageTextToSend });
+    try {
+      void sendMessage({ text: messageTextToSend });
+    } finally {
+      submittingRef.current = false;
+    }
     window.requestAnimationFrame(scrollPageToBottom);
     setInput('');
     for (const file of files) {

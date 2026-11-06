@@ -35,6 +35,9 @@ export class ChatService {
     }
 
     const conversation = await this.ensureConversation(userId, dto);
+    const priorAssistantCount = await this.prisma.message.count({
+      where: { conversationId: conversation.id, role: 'assistant' },
+    });
     await this.prisma.message.create({
       data: {
         conversationId: conversation.id,
@@ -140,6 +143,17 @@ export class ChatService {
         where: { id: conversation.id },
         data: { updatedAt: new Date() },
       });
+      // The first answer is complete: derive a concise title from the actual
+      // conversation content. Await it so the client's post-stream refresh sees
+      // the new title; the placeholder is kept if the title model fails.
+      if (priorAssistantCount === 0 && buffer.trim() !== '') {
+        await this.generateConversationTitle(
+          conversation.id,
+          dto.message,
+          buffer,
+          dto.model,
+        );
+      }
       yield { type: 'done', messageId: message.id, trace };
       this.gateway.emit(conversation.id, {
         type: 'status',
@@ -156,6 +170,218 @@ export class ChatService {
         conversationId: conversation.id,
         agentId: agent.id,
       });
+    }
+  }
+
+  /** Placeholder titles assigned before the first answer exists. */
+  private isPlaceholderTitle(title: string): boolean {
+    const normalized = title.trim().toLowerCase();
+    return (
+      normalized === this.i18n.t('common.newChat').trim().toLowerCase() ||
+      normalized === '新会话' ||
+      normalized === 'new chat'
+    );
+  }
+
+  /** Resolve the provider/model used for the title request. */
+  private async resolveTitleSelection(
+    selection?: string,
+  ): Promise<AgentModelSelection | undefined> {
+    const selected = await this.resolveModel(selection);
+    if (selected !== undefined) return selected;
+
+    const provider = await this.prisma.modelProvider.findFirst({
+      where: { enabled: true, baseUrl: { not: '' }, apiKey: { not: '' } },
+      orderBy: { key: 'asc' },
+    });
+    if (!provider) return undefined;
+
+    let models: ModelDefinition[] = [];
+    try {
+      models = JSON.parse(provider.models) as ModelDefinition[];
+    } catch {
+      models = [];
+    }
+    const modelId = provider.model || models[0]?.id || models[0]?.name || '';
+    if (modelId === '') return undefined;
+    return {
+      providerKey: provider.key,
+      modelId,
+      name: provider.name || provider.key,
+      baseUrl: provider.baseUrl,
+      apiKey: provider.apiKey,
+      protocol: provider.protocol,
+      models,
+    };
+  }
+
+  /** Ask the configured provider for one short conversation title. */
+  private async requestTitle(
+    selection: AgentModelSelection,
+    prompt: string,
+  ): Promise<string> {
+    const base = selection.baseUrl.replace(/\/+$/, '');
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const json = async (response: Response): Promise<unknown> =>
+        response.json().catch(() => undefined);
+
+      if (selection.protocol === 'anthropic-messages') {
+        const response = await fetch(`${base}/messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'anthropic-version': '2023-06-01',
+            'x-api-key': selection.apiKey,
+          },
+          body: JSON.stringify({
+            model: selection.modelId,
+            max_tokens: 512,
+            system: 'You write extremely concise conversation titles.',
+            messages: [{ role: 'user', content: prompt }],
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`title request failed (${response.status})`);
+        const payload = (await json(response)) as {
+          content?: Array<{ type?: string; text?: string }>;
+        };
+        return (payload.content ?? [])
+          .filter((part) => part.type === 'text' && typeof part.text === 'string')
+          .map((part) => part.text ?? '')
+          .join(' ');
+      }
+
+      if (selection.protocol === 'openai-responses') {
+        const response = await fetch(`${base}/responses`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${selection.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: selection.modelId,
+            instructions: 'You write extremely concise conversation titles.',
+            input: [{ role: 'user', content: [{ type: 'input_text', text: prompt }] }],
+            max_output_tokens: 512,
+          }),
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error(`title request failed (${response.status})`);
+        const payload = (await json(response)) as {
+          output_text?: unknown;
+          output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
+        };
+        if (typeof payload.output_text === 'string') return payload.output_text;
+        return (payload.output ?? [])
+          .flatMap((item) => item.content ?? [])
+          .filter((part) => part.type === 'output_text' && typeof part.text === 'string')
+          .map((part) => part.text ?? '')
+          .join(' ');
+      }
+
+      const response = await fetch(`${base}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${selection.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: selection.modelId,
+          messages: [
+            {
+              role: 'system',
+              content: 'You write extremely concise conversation titles.',
+            },
+            { role: 'user', content: prompt },
+          ],
+          max_tokens: 512,
+          temperature: 0.2,
+          stream: false,
+        }),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw new Error(`title request failed (${response.status})`);
+      const payload = (await json(response)) as {
+        choices?: Array<{ message?: { content?: unknown } }>;
+      };
+      const content = payload.choices?.[0]?.message?.content;
+      if (typeof content === 'string') return content;
+      if (Array.isArray(content)) {
+        return content
+          .map((part) =>
+            typeof part === 'string'
+              ? part
+              : typeof part === 'object' && part !== null && 'text' in part
+                ? String((part as { text?: unknown }).text ?? '')
+                : '',
+          )
+          .join(' ');
+      }
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Summarize the first turn into a title and replace the placeholder. */
+  private async generateConversationTitle(
+    conversationId: string,
+    userMessage: string,
+    assistantMessage: string,
+    selection?: string,
+  ): Promise<void> {
+    try {
+      const conversation = await this.prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { title: true },
+      });
+      if (!conversation || !this.isPlaceholderTitle(conversation.title)) return;
+
+      const selected = await this.resolveTitleSelection(selection);
+      if (!selected) return;
+
+      const question = userMessage
+        .replace(/<file\b[^>]*\/>/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 3000);
+      const answer = assistantMessage.replace(/\s+/g, ' ').trim().slice(0, 3000);
+      const prompt =
+        'Create a short conversation title from the question and answer below. ' +
+        'Use the same language as the question. Keep it to at most 20 Chinese characters ' +
+        'or 8 English words. Return ONLY the title, without quotes, markdown, or ending punctuation.\n\n' +
+        `Question: ${question}\n\nAnswer: ${answer}`;
+
+      const raw = await this.requestTitle(selected, prompt);
+      let title = raw
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/^[\s"'“”‘’#*\-]+|[\s"'“”‘’#*。.!！?？:：;；]+$/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 40);
+      if (title === '') {
+        // Reasoning-only responses can leave the content empty; fall back to a
+        // trimmed question instead of leaving the placeholder forever.
+        title = question
+          .replace(/[。.!！?？].*$/, '')
+          .replace(/\s+/g, ' ')
+          .trim()
+          .slice(0, 20);
+      }
+      if (title === '') return;
+
+      await this.prisma.conversation.updateMany({
+        where: { id: conversationId, title: conversation.title },
+        data: { title },
+      });
+    } catch (error) {
+      // Title generation is best-effort; never fail the answer stream for it.
+      console.warn(
+        '[chat] failed to generate conversation title:',
+        error instanceof Error ? error.message : String(error),
+      );
     }
   }
 

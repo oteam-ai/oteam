@@ -107,6 +107,15 @@ export const api = {
       method: 'DELETE',
     }),
   agents: () => request<Agent[]>('/agents'),
+  createConversation: (data: {
+    agentId?: string;
+    title?: string;
+    workspaceId?: string;
+  }) =>
+    request<Conversation>('/conversations', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
   conversations: (options?: {
     archived?: 'hidden' | 'all' | 'only';
     sort?: 'updated' | 'manual';
@@ -166,7 +175,7 @@ export const api = {
     request<Conversation & { messages: Message[] }>(`/conversations/${id}`),
   updateConversation: (
     id: string,
-    data: { title?: string; pinned?: boolean; archived?: boolean },
+    data: { title?: string; pinned?: boolean; archived?: boolean; workspaceId?: string | null },
   ) =>
     request<Conversation>(`/conversations/${encodeURIComponent(id)}`, {
       method: 'PATCH',

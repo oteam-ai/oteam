@@ -84,13 +84,32 @@ export class ConversationsService {
     return conversation;
   }
 
-  async create(userId: string, agentId?: string, title?: string) {
+  async create(
+    userId: string,
+    agentId?: string,
+    title?: string,
+    workspaceId?: string,
+  ) {
+    // Only a workspace owned by the caller may be attached.
+    let ownedWorkspaceId: string | null = null;
+    if (workspaceId !== undefined) {
+      const workspace = await this.prisma.workspace.findFirst({
+        where: { id: workspaceId, userId },
+        select: { id: true },
+      });
+      if (!workspace) {
+        throw new BadRequestException(this.i18n.t('workspace.notFound'));
+      }
+      ownedWorkspaceId = workspace.id;
+    }
     return this.prisma.conversation.create({
       data: {
         userId,
         agentId: agentId ?? null,
+        workspaceId: ownedWorkspaceId,
         title: title ?? this.i18n.t('common.newChat'),
       },
+      include: { workspace: { select: { id: true, name: true, path: true } } },
     });
   }
 
