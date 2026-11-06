@@ -150,7 +150,7 @@ function analyzeShellWrites(command: string, cwd: string): ShellWriteAnalysis {
     };
 
     // Redirections belong to this segment and therefore this cwd.
-    const redirect = /(?:^|[\s;&|])(?:\d?>{1,2}|&>{1,2})\s*("([^"]*)"|'([^']*)'|([^\s;&|()]+))/g;
+    const redirect = /(?:^|[^<>&])(?:\d?>{1,2}|&>{1,2})\s*("([^"]*)"|'([^']*)'|([^\s;&|()]+))/g;
     let redirectMatch = redirect.exec(segment);
     while (redirectMatch !== null) {
       const target = stripQuotes(redirectMatch[2] ?? redirectMatch[3] ?? redirectMatch[4] ?? '');
