@@ -94,6 +94,15 @@ function cleanConversationTitle(title: string): string {
   return text === '' ? title : text;
 }
 
+/** Conversation id carried on a live UI message's metadata. */
+function liveMessageConversationId(message: unknown): string | undefined {
+  if (message === null || typeof message !== 'object') return undefined;
+  const metadata = (message as { metadata?: unknown }).metadata;
+  if (metadata === null || typeof metadata !== 'object') return undefined;
+  const conversationId = (metadata as { conversationId?: unknown }).conversationId;
+  return typeof conversationId === 'string' && conversationId !== '' ? conversationId : undefined;
+}
+
 /** Whether a row still carries the pre-answer placeholder title. */
 function isPlaceholderConversationTitle(title: string, placeholder: string): boolean {
   const normalized = cleanConversationTitle(title).trim().toLowerCase();
@@ -272,7 +281,7 @@ export function ChatPanel({
             locale: localeRef.current,
           }),
         }),
-        onFinish: () => void handleFinish(),
+        onFinish: (options) => void handleFinish(options.message),
       }),
   );
 
@@ -281,12 +290,15 @@ export function ChatPanel({
   });
 
   const streaming = status === 'streaming' || status === 'submitted';
-  const liveMessagesVisible =
-    liveMessagesOwnerId === null || liveMessagesOwnerId === conversationId;
-  const visibleMessages = useMemo(
-    () => (liveMessagesVisible ? messages : []),
-    [liveMessagesVisible, messages],
-  );
+  const visibleMessages = useMemo(() => {
+    return messages.filter((message) => {
+      const owner = liveMessageConversationId(message);
+      if (owner !== undefined) return owner === conversationId;
+      // Older/live messages without metadata fall back to the owner ref.
+      return liveMessagesOwnerId === null || liveMessagesOwnerId === conversationId;
+    });
+  }, [messages, conversationId, liveMessagesOwnerId]);
+  const liveMessagesVisible = visibleMessages.length > 0 || liveMessagesOwnerId === null;
 
   const pendingApproval = useMemo<ApprovalRequest | null>(() => {
     const found = new Map<string, ApprovalRequest>();
@@ -625,8 +637,26 @@ export function ChatPanel({
       : [];
   }
 
-  async function handleFinish(): Promise<void> {
-    const finishedId = streamingConversationIdRef.current;
+  async function handleFinish(finishedMessage?: unknown): Promise<void> {
+    const messageConversationId = liveMessageConversationId(finishedMessage);
+    const activeStreamId = streamingConversationIdRef.current;
+    // A different response finished while another conversation is still
+    // streaming: refresh its title/unread state without touching the live
+    // messages of the conversation being viewed.
+    if (
+      messageConversationId !== undefined &&
+      messageConversationId !== activeStreamId
+    ) {
+      const list = await fetchConversationList();
+      setConversations(list);
+      if (messageConversationId === conversationIdRef.current) {
+        clearConversationUnread(messageConversationId);
+      } else {
+        markConversationUnread(messageConversationId);
+      }
+      return;
+    }
+    const finishedId = messageConversationId ?? streamingConversationIdRef.current;
     const wasNewChat = streamingWasNewChatRef.current;
     streamingWasNewChatRef.current = false;
     markConversationStreaming(null);
@@ -1095,7 +1125,13 @@ export function ChatPanel({
     }
     autoFollowRef.current = true;
     try {
-      void sendMessage({ text: messageTextToSend });
+      void sendMessage({
+        text: messageTextToSend,
+        metadata:
+          targetConversationId === null
+            ? undefined
+            : { conversationId: targetConversationId },
+      });
     } finally {
       submittingRef.current = false;
     }

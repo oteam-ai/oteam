@@ -73,7 +73,13 @@ export async function POST(req: Request) {
         writer.write(chunk as UIMessageChunk);
       };
 
-      write({ type: 'start', messageId: crypto.randomUUID() });
+      write({
+        type: 'start',
+        messageId: crypto.randomUUID(),
+        ...(conversationId === undefined
+          ? {}
+          : { messageMetadata: { conversationId } }),
+      });
       try {
         for await (const event of streamAgentTurn(
           {
@@ -90,6 +96,15 @@ export async function POST(req: Request) {
           },
           req.signal,
         )) {
+          if (event.type === 'meta') {
+            // New conversations only receive their id here; keep the assistant
+            // message tagged so the client can isolate concurrent streams.
+            write({
+              type: 'message-metadata',
+              messageMetadata: { conversationId: event.conversationId },
+            });
+            continue;
+          }
           if (event.type === 'approval-request') {
             write({
               type: 'data-agent-approval',
