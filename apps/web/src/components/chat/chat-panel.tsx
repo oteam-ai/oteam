@@ -1320,6 +1320,36 @@ export function ChatPanel({
     return () => window.cancelAnimationFrame(frame);
   }, [messages, streaming, emptyState, footerHeight]);
 
+  // Reveal the custom scrollbars only while actually scrolling. `scroll`
+  // events do not bubble, but they are visible in the capture phase, so one
+  // listener covers the page (html) and every inner scroll container.
+  useEffect(() => {
+    const HIDE_DELAY = 700;
+    const timers = new WeakMap<Element, number>();
+    const onScroll = (event: Event): void => {
+      const element =
+        event.target === document
+          ? document.documentElement
+          : event.target;
+      if (!(element instanceof Element)) return;
+      element.classList.add('oteam-scrolling');
+      const existing = timers.get(element);
+      if (existing !== undefined) window.clearTimeout(existing);
+      timers.set(
+        element,
+        window.setTimeout(() => {
+          element.classList.remove('oteam-scrolling');
+        }, HIDE_DELAY),
+      );
+    };
+    document.addEventListener('scroll', onScroll, {
+      capture: true,
+      passive: true,
+    });
+    return () =>
+      document.removeEventListener('scroll', onScroll, { capture: true });
+  }, []);
+
   // The browser window owns the scrollbar: keep the marker rail and reading
   // position in sync, and pause auto-follow when the user scrolls up.
   useEffect(() => {

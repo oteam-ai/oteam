@@ -105,6 +105,44 @@
   --oteam-nav-hover-foreground: var(--accent-foreground);
 }
 
+/* ── custom scrollbars: thin, revealed only while scrolling ─────────────── */
+
+:root {
+  --oteam-scrollbar-thumb: rgba(15, 17, 21, 0.28);
+}
+.dark {
+  --oteam-scrollbar-thumb: rgba(249, 250, 251, 0.32);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: transparent;
+}
+/* The thumb paints only while the element (or the page) is scrolling, or when
+   the pointer hovers the scrollbar itself so it stays grabbable. */
+.oteam-scrolling {
+  scrollbar-color: var(--oteam-scrollbar-thumb) transparent;
+}
+.oteam-scrolling::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--oteam-scrollbar-thumb);
+}
+
 @font-face {
   font-family: 'Xu Jinglei';
   font-style: normal;
