@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Res,
   StreamableFile,
   UploadedFile,
@@ -61,6 +62,42 @@ export class WorkspacesController {
     );
     res.setHeader('Cache-Control', 'private, max-age=60');
     return new StreamableFile(createReadStream(file.path));
+  }
+
+  @Get(':id/file')
+  async serveFile(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Query('path') path: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const file = await this.workspacesService.resolveFilePath(user.id, id, path ?? '');
+    res.setHeader('Content-Type', file.mediaType);
+    res.setHeader('Content-Length', String(file.size));
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    );
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    return new StreamableFile(createReadStream(file.path));
+  }
+
+  @Get(':id/preview')
+  async previewFile(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Query('path') path: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const file = await this.workspacesService.previewOffice(user.id, id, path ?? '');
+    res.setHeader('Content-Type', file.mediaType);
+    res.setHeader('Content-Length', String(file.buffer.length));
+    res.setHeader(
+      'Content-Disposition',
+      `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+    );
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    return new StreamableFile(file.buffer);
   }
 
   @Patch(':id')

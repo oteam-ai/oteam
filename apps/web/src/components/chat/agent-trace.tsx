@@ -7,6 +7,8 @@ import { useEffect, useState } from 'react';
 import type { AgentToolView, AgentTurnSummary, AssistantTurnView } from '@/lib/agent-turn';
 import { formatDuration } from '@/lib/format-duration';
 import { copyText } from '@/lib/clipboard';
+import { ChangedFiles } from '@/components/chat/changed-files';
+import type { PreviewTarget } from '@/components/chat/file-preview';
 import { formatMessageTime, formatTokenUsage } from '@/lib/message-meta';
 import { DshBranch, DshCheck, DshCopy, DshDatabase } from '@/components/chat/dsh-icons';
 import { cn } from '@/lib/utils';
@@ -18,10 +20,14 @@ export function AssistantTurn({
   view,
   timestamp,
   onFork,
+  workspaceId,
+  onPreviewFile,
 }: {
   view: AssistantTurnView;
   timestamp?: string;
   onFork?: (() => void) | undefined;
+  workspaceId?: string | null;
+  onPreviewFile?: (target: PreviewTarget) => void;
 }) {
   const { t, locale } = useI18n();
   const hasAnswer = view.text !== '';
@@ -48,6 +54,13 @@ export function AssistantTurn({
             <span className="inline-block size-1.5 animate-pulse rounded-full bg-[#4176E6] dark:bg-[#7AAAFF]" />
             {t('chat.waiting')}
           </div>
+        ) : null}
+        {!view.streaming && (view.summary?.files?.length ?? 0) > 0 && onPreviewFile !== undefined ? (
+          <ChangedFiles
+            files={view.summary?.files ?? []}
+            workspaceId={workspaceId ?? null}
+            onPreview={onPreviewFile}
+          />
         ) : null}
         {!view.streaming ? <TimingFooter summary={view.summary} /> : null}
         {!view.streaming ? (

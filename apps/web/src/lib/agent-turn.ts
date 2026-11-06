@@ -1,4 +1,4 @@
-import type { AgentToolTrace, AgentTurnTrace, ChatStreamEvent, TokenUsage } from '@oteam/shared';
+import type { AgentToolTrace, AgentTurnTrace, ChangedFile, ChatStreamEvent, TokenUsage } from '@oteam/shared';
 
 export type ToolStatus = 'running' | 'done' | 'error';
 
@@ -25,6 +25,8 @@ export interface AgentTurnSummary {
   toolDurationMs: number;
   /** Provider-reported token usage for the turn. */
   usage?: TokenUsage;
+  /** Workspace files added/modified during the turn. */
+  files?: ChangedFile[];
 }
 
 /** UI message stream chunks this translator produces (subset of AI SDK chunks). */
@@ -63,6 +65,7 @@ export function viewsFromTrace(trace: AgentTurnTrace | undefined): {
       toolCount: toolViews.length,
       toolDurationMs: toolViews.reduce((sum, tool) => sum + (tool.durationMs ?? 0), 0),
       usage: trace.usage,
+      files: trace.files,
     },
   };
 }
@@ -245,6 +248,7 @@ export class AgentTurnTranslator {
         toolCount: server.tools.length,
         toolDurationMs: server.tools.reduce((sum, tool) => sum + (tool.durationMs ?? 0), 0),
         usage: server.usage ?? this.usage,
+        files: server.files,
       };
     }
     return {

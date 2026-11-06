@@ -7,8 +7,12 @@ import {
 import { Prisma } from '@prisma/client';
 import type { Workspace as WorkspaceRow } from '@prisma/client';
 import type { Workspace, WorkspaceFile } from '@oteam/shared';
-import { mkdir, rename, stat, writeFile } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join } from 'node:path';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
+import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { getUserHome } from '../config/paths';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -51,7 +55,43 @@ const FILE_MIME_TYPES: Record<string, string> = {
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   ppt: 'application/vnd.ms-powerpoint',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  rtf: 'application/rtf',
+  js: 'text/plain; charset=utf-8',
+  jsx: 'text/plain; charset=utf-8',
+  ts: 'text/plain; charset=utf-8',
+  tsx: 'text/plain; charset=utf-8',
+  css: 'text/plain; charset=utf-8',
+  html: 'text/html; charset=utf-8',
+  htm: 'text/html; charset=utf-8',
+  xml: 'text/plain; charset=utf-8',
+  py: 'text/plain; charset=utf-8',
+  go: 'text/plain; charset=utf-8',
+  rs: 'text/plain; charset=utf-8',
+  java: 'text/plain; charset=utf-8',
+  c: 'text/plain; charset=utf-8',
+  h: 'text/plain; charset=utf-8',
+  cpp: 'text/plain; charset=utf-8',
+  hpp: 'text/plain; charset=utf-8',
+  sh: 'text/plain; charset=utf-8',
+  toml: 'text/plain; charset=utf-8',
+  sql: 'text/plain; charset=utf-8',
+  log: 'text/plain; charset=utf-8',
 };
+
+/** Office formats LibreOffice can render to PDF for the preview panel. */
+const OFFICE_EXTENSIONS = new Set([
+  'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf',
+]);
+
+export function isOfficeFile(name: string): boolean {
+  return OFFICE_EXTENSIONS.has(extname(name).slice(1).toLowerCase());
+}
+
+const execFileAsync = promisify(execFile);
+const LIBREOFFICE_BIN = process.env.LIBREOFFICE_BIN ?? 'libreoffice';
 
 export function fileMimeType(name: string): string {
   const extension = extname(name).slice(1).toLowerCase();
@@ -317,6 +357,89 @@ export class WorkspacesService {
       return { path, name, mediaType: fileMimeType(name), size: info.size };
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
+  }
+
+  /** Resolve a nested workspace-relative path for HTTP delivery/preview. */
+  async resolveFilePath(
+    userId: string,
+    id: string,
+    rawPath: string,
+  ): Promise<{ path: string; name: string; relativePath: string; mediaType: string; size: number }> {
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { id, userId },
+    });
+    if (!workspace) {
+      throw new NotFoundException(this.i18n.t('workspace.notFound'));
+    }
+    if (rawPath === '' || rawPath.includes('\u0000')) {
+      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
+    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const absolute = resolve(workspace.path, normalized);
+    const rel = relativePath(workspace.path, absolute);
+    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
+      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
+    try {
+      const info = await stat(absolute);
+      if (!info.isFile()) throw new Error('not a file');
+      return {
+        path: absolute,
+        name: basename(absolute),
+        relativePath: rel.split(sep).join('/'),
+        mediaType: fileMimeType(absolute),
+        size: info.size,
+      };
+    } catch {
+      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
+  }
+
+  /** Serve an office document as a generated PDF for the right-side preview. */
+  async previewOffice(
+    userId: string,
+    id: string,
+    rawPath: string,
+  ): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
+    const file = await this.resolveFilePath(userId, id, rawPath);
+    if (!isOfficeFile(file.name)) {
+      throw new BadRequestException(this.i18n.t('workspace.fileRequired'));
+    }
+    const tempDirectory = await mkdtemp(join(tmpdir(), 'oteam-preview-'));
+    try {
+      const profile = pathToFileURL(join(tempDirectory, 'profile')).href;
+      await execFileAsync(
+        LIBREOFFICE_BIN,
+        [
+          '--headless',
+          '--norestore',
+          '--convert-to',
+          'pdf',
+          `-env:UserInstallation=${profile}`,
+          '--outdir',
+          tempDirectory,
+          file.path,
+        ],
+        { timeout: 30_000 },
+      );
+      const generated = (await readdir(tempDirectory)).find((name) =>
+        name.toLowerCase().endsWith('.pdf'),
+      );
+      if (generated === undefined) throw new Error('no PDF produced');
+      return {
+        buffer: await readFile(join(tempDirectory, generated)),
+        name: `${basename(file.name, extname(file.name))}.pdf`,
+        mediaType: 'application/pdf',
+      };
+    } catch (err) {
+      throw new InternalServerErrorException(
+        this.i18n.t('workspace.uploadFailed', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      );
+    } finally {
+      await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 

@@ -46,6 +46,7 @@ import {
   type WorkspaceViewOptions,
 } from '@/lib/workspace-view';
 import { Markdown } from '@/components/chat/markdown';
+import { FilePreviewPanel, type PreviewTarget } from '@/components/chat/file-preview';
 import { ModelPicker, type ModelOptionGroup } from '@/components/chat/model-picker';
 import { ToolApprovalCard, type ApprovalRequest } from '@/components/chat/tool-approval';
 import {
@@ -198,6 +199,7 @@ export function ChatPanel({
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [previewQuestionId, setPreviewQuestionId] = useState<string | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
   const suppressScrollTrackingRef = useRef(false);
   const [unreadConversationIds, setUnreadConversationIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
@@ -1849,6 +1851,8 @@ export function ChatPanel({
                   view={viewFromHistoryMessage(message)}
                   timestamp={message.createdAt}
                   onFork={conversationId === null ? undefined : forkCurrentConversation}
+                  workspaceId={attachmentWorkspaceId}
+                  onPreviewFile={setPreviewFile}
                 />
               ) : (
                 <Bubble
@@ -1873,6 +1877,8 @@ export function ChatPanel({
                   )}
                   timestamp={messageTime(message.id)}
                   onFork={conversationId === null ? undefined : forkCurrentConversation}
+                  workspaceId={attachmentWorkspaceId}
+                  onPreviewFile={setPreviewFile}
                 />
               ) : (
                 <Bubble
@@ -2174,6 +2180,8 @@ export function ChatPanel({
           </div>
         </footer>
       </main>
+
+      <FilePreviewPanel target={previewFile} onClose={() => setPreviewFile(null)} />
 
       <SettingsDialog
         open={settingsOpen}

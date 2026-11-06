@@ -159,6 +159,17 @@ export interface TokenUsage {
   totalTokens: number;
 }
 
+/** A workspace file added or modified during one assistant turn. */
+export interface ChangedFile {
+  /** Workspace-relative path with forward slashes. */
+  path: string;
+  /** File name without directories. */
+  name: string;
+  changeType: 'added' | 'modified';
+  size: number;
+  mtimeMs: number;
+}
+
 /** Everything a chat turn exposed besides the assistant's final text. */
 export interface AgentTurnTrace {
   /** Epoch milliseconds when the turn started. */
@@ -174,6 +185,8 @@ export interface AgentTurnTrace {
   reasoning?: string;
   /** Token usage reported by the provider for this turn. */
   usage?: TokenUsage;
+  /** Workspace files created or modified while the turn ran. */
+  files?: ChangedFile[];
   tools: AgentToolTrace[];
 }
 

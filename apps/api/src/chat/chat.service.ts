@@ -9,6 +9,7 @@ import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { ChatGateway } from './chat.gateway';
 import { applyTraceEvent, createTurnTrace } from './trace';
+import { diffWorkspaceSnapshots, snapshotWorkspace } from './workspace-snapshot';
 
 @Injectable()
 export class ChatService {
@@ -38,6 +39,10 @@ export class ChatService {
     const priorAssistantCount = await this.prisma.message.count({
       where: { conversationId: conversation.id, role: 'assistant' },
     });
+    const workspacePath = conversation.workspace?.path;
+    const filesBefore = workspacePath === undefined
+      ? null
+      : await snapshotWorkspace(workspacePath).catch(() => null);
     await this.prisma.message.create({
       data: {
         conversationId: conversation.id,
@@ -131,6 +136,13 @@ export class ChatService {
         );
       }
 
+      if (workspacePath !== undefined && filesBefore !== null) {
+        const filesAfter = await snapshotWorkspace(workspacePath).catch(() => null);
+        if (filesAfter !== null) {
+          const changes = diffWorkspaceSnapshots(filesBefore, filesAfter);
+          if (changes.length > 0) trace.files = changes;
+        }
+      }
       const message = await this.prisma.message.create({
         data: {
           conversationId: conversation.id,
