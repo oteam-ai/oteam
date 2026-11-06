@@ -183,6 +183,10 @@ export function ChatPanel({
   // Which conversation currently owns the live answer (null while unknown for a
   // brand-new chat), and conversations that finished answering while unfocused.
   const [streamingConversationId, setStreamingConversationId] = useState<string | null>(null);
+  // Conversation that owns the live useChat message array. It stays set while
+  // the answer streams in the background so another open conversation never
+  // renders those parts.
+  const [liveMessagesOwnerId, setLiveMessagesOwnerId] = useState<string | null>(null);
   const streamingConversationIdRef = useRef<string | null>(null);
   const streamingWasNewChatRef = useRef(false);
   const draftConversationIdRef = useRef<string | null>(null);
@@ -277,11 +281,17 @@ export function ChatPanel({
   });
 
   const streaming = status === 'streaming' || status === 'submitted';
+  const liveMessagesVisible =
+    liveMessagesOwnerId === null || liveMessagesOwnerId === conversationId;
+  const visibleMessages = useMemo(
+    () => (liveMessagesVisible ? messages : []),
+    [liveMessagesVisible, messages],
+  );
 
   const pendingApproval = useMemo<ApprovalRequest | null>(() => {
     const found = new Map<string, ApprovalRequest>();
     const resolved = new Set<string>();
-    for (const message of messages) {
+    for (const message of visibleMessages) {
       const parts =
         (message as { parts?: Array<{ type?: string; data?: unknown }> }).parts ??
         [];
@@ -314,7 +324,7 @@ export function ChatPanel({
       if (!resolved.has(id) && !decided.has(id)) return approval;
     }
     return null;
-  }, [messages, decidedApprovals]);
+  }, [visibleMessages, decidedApprovals]);
 
   async function decideApproval(approved: boolean): Promise<void> {
     if (!pendingApproval || resolvingApproval) return;
@@ -635,16 +645,19 @@ export function ChatPanel({
     if (settledId !== null) {
       if (selectedId === settledId) {
         clearConversationUnread(settledId);
+        setLiveMessagesOwnerId(settledId);
       } else {
         // The user is looking at another conversation (or a fresh hero): do not
         // let the background answer bleed into that view.
         setMessages([]);
+        setLiveMessagesOwnerId(null);
         markConversationUnread(settledId);
       }
     } else if (selectedId === null && !wasNewChat) {
       // An older conversation finished in the background while the hero is
       // showing; drop its streaming parts from the new-chat view.
       setMessages([]);
+      setLiveMessagesOwnerId(null);
     }
   }
 
@@ -730,18 +743,28 @@ export function ChatPanel({
   }
 
   async function selectConversation(id: string): Promise<void> {
+    const streamingId = streamingConversationIdRef.current;
     setConversationId(id);
     setMessages([]);
     setHistory([]);
+    // Keep ownership with a background answer if the user opens another
+    // conversation; otherwise the live array now belongs to `id`.
+    setLiveMessagesOwnerId(streamingId !== null && streamingId !== id ? streamingId : id);
     clearConversationUnread(id);
     const conversation = await api.conversation(id).catch(() => null);
     setHistory(conversation?.messages ?? []);
   }
 
-  function startNewChat(): void {
+  function resetNewChatState(): void {
     setConversationId(null);
     setHistory([]);
     setMessages([]);
+    // A background answer from another conversation must stay hidden.
+    setLiveMessagesOwnerId(streamingConversationIdRef.current);
+  }
+
+  function startNewChat(): void {
+    resetNewChatState();
     void ensureDraftConversation(activeWorkspaceId);
   }
 
@@ -833,9 +856,7 @@ export function ChatPanel({
 
   function startNewChatInWorkspace(workspace: Workspace): void {
     selectActiveWorkspace(workspace.id);
-    setConversationId(null);
-    setHistory([]);
-    setMessages([]);
+    resetNewChatState();
     void ensureDraftConversation(workspace.id);
   }
 
@@ -1067,6 +1088,7 @@ export function ChatPanel({
       draftConversationIdRef.current = null;
     }
     streamingWasNewChatRef.current = targetConversationId === null;
+    setLiveMessagesOwnerId(targetConversationId);
     markConversationStreaming(targetConversationId);
     if (targetConversationId === null) {
       window.setTimeout(adoptStreamingConversation, 700);
@@ -1346,7 +1368,7 @@ export function ChatPanel({
   const renderedContentWidth =
     availableContentWidth > 0 ? Math.min(contentWidth, availableContentWidth) : contentWidth;
   const emptyState =
-    conversationId === null && messages.length === 0 && history.length === 0;
+    conversationId === null && visibleMessages.length === 0 && history.length === 0;
 
   // Question anchors power the right-edge preview rail: one marker per user
   // message, with the following assistant answer as the hover preview.
@@ -1355,7 +1377,7 @@ export function ChatPanel({
     for (const message of history) {
       items.push({ id: message.id, role: message.role, text: message.content });
     }
-    for (const message of messages) {
+    for (const message of visibleMessages) {
       items.push({ id: message.id, role: message.role, text: messageText(message) });
     }
     const anchors: Array<{ id: string; question: string; answer: string }> = [];
@@ -1374,7 +1396,7 @@ export function ChatPanel({
       });
     }
     return anchors;
-  }, [history, messages]);
+  }, [history, visibleMessages]);
 
   const compactMarkerCount = questionAnchors.length;
   const markerHeight = compactMarkerCount > 64 ? 4 : compactMarkerCount > 24 ? 6 : 12;
@@ -1867,13 +1889,13 @@ export function ChatPanel({
                 />
               )
             ))}
-            {messages.map((message, index) => (
+            {visibleMessages.map((message, index) => (
               message.role === 'assistant' ? (
                 <AssistantTurn
                   key={message.id}
                   view={viewFromParts(
                     message.parts ?? [],
-                    streaming && index === messages.length - 1,
+                    streaming && index === visibleMessages.length - 1,
                   )}
                   timestamp={messageTime(message.id)}
                   onFork={conversationId === null ? undefined : forkCurrentConversation}
@@ -1893,7 +1915,7 @@ export function ChatPanel({
                 />
               )
             ))}
-            {error ? (
+            {liveMessagesVisible && error ? (
               <p className="text-sm text-destructive">{error.message}</p>
             ) : null}
           </div>
