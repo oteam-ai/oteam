@@ -3,13 +3,17 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   Patch,
   Post,
   Put,
   Query,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestUser } from '../auth/current-user.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
@@ -20,6 +24,7 @@ import {
   ListSkillsQueryDto,
   MarketCategoriesQueryDto,
   MarketDetailQueryDto,
+  MarketDownloadQueryDto,
   MarketQueryDto,
   ReplaceAgentsDto,
   ReplaceSharesDto,
@@ -106,6 +111,25 @@ export class SkillsController {
     @Body() dto: InstallMarketDto,
   ) {
     return this.marketService.install(user.id, dto.source, dto.ref);
+  }
+
+  /** Downloads one version's archive (SkillHub only). */
+  @Get('market/download')
+  @Header('Content-Type', 'application/zip')
+  async downloadMarket(
+    @Query() query: MarketDownloadQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const { data, filename, contentType } = await this.marketService.download(
+      query.source,
+      query.ref,
+      query.version,
+    );
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="${encodeURIComponent(filename)}"`,
+    );
+    return new StreamableFile(data, { type: contentType });
   }
 
   /** Skills installed by at least one colleague, grouped by origin. */

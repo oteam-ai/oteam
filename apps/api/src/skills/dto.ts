@@ -186,6 +186,16 @@ export class MarketDetailQueryDto {
   ref!: string;
 }
 
+/** Query parameters for `GET /skills/market/download` (SkillHub only). */
+export class MarketDownloadQueryDto extends MarketDetailQueryDto {
+  /** Exact version string; the latest is served when omitted. */
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(64)
+  version?: string;
+}
+
 /** Payload for `POST /skills/market/install`. */
 export class InstallMarketDto {
   @IsIn([...MARKET_SOURCES])

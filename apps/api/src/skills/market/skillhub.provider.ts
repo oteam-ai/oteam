@@ -17,7 +17,9 @@ import { Injectable } from '@nestjs/common';
 import type {
   MarketCategory,
   MarketSkillDetail,
+  MarketSkillFile,
   MarketSkillSummary,
+  MarketSkillVersion,
 } from '@oteam/shared';
 import type { Locale } from '../../i18n/messages';
 import {
@@ -37,9 +39,28 @@ import {
 } from './http';
 import { parseSkillMarkdown } from '../skill-content';
 import type { MarketListOptions, MarketListResult } from './provider-contract';
-import { extractSkillMarkdown } from './zip';
+import { extractSkillMarkdown, readZipEntries, type ZipEntry } from './zip';
 
 const SKILLHUB_BASE = 'https://api.skillhub.cn';
+
+/** Files larger than this are not previewable in the detail payload. */
+const FILE_CONTENT_MAX_BYTES = 512 * 1024;
+
+/**
+ * One archive entry as a market file. Binary content (NUL byte near the head)
+ * and oversized entries get `content: null` so the UI shows no preview instead
+ * of mojibake.
+ */
+function toMarketFile(entry: ZipEntry): MarketSkillFile {
+  const looksBinary = entry.data.subarray(0, 8000).includes(0);
+  const previewable =
+    !looksBinary && entry.data.length <= FILE_CONTENT_MAX_BYTES;
+  return {
+    path: entry.name,
+    size: entry.data.length,
+    content: previewable ? entry.data.toString('utf8') : null,
+  };
+}
 
 /** Splits a `<handle>/<slug>` ref, accepting slugs that contain slashes. */
 function parseRef(ref: string): { handle: string; slug: string } | null {
@@ -247,6 +268,91 @@ export class SkillhubProvider {
     });
   }
 
+  /**
+   * Detail tags shown under the description: the category's localized display
+   * name, the sub-category names, plus any explicit tag list the source has.
+   */
+  private async detailTags(
+    skill: Record<string, unknown>,
+    locale: Locale,
+  ): Promise<string[]> {
+    const explicit = readTags(skill.tags);
+    const categoryKey = asString(skill.category);
+    const names: string[] = [];
+    if (categoryKey !== '') {
+      try {
+        const categories = await this.categories(locale);
+        const match = categories.find((item) => item.key === categoryKey);
+        if (match !== undefined) names.push(match.name);
+      } catch {
+        // Cosmetic metadata; skip when the category lookup fails.
+      }
+    }
+    for (const rawItem of asArray(skill.subCategories)) {
+      const name = asString(asRecord(rawItem)?.name);
+      if (name !== '') names.push(name);
+    }
+    return [...new Set([...explicit, ...names])];
+  }
+
+  /** Version history; a failing lookup degrades to `null`, never the detail. */
+  private async fetchVersions(
+    handle: string,
+    slug: string,
+    latestVersion: string | null,
+  ): Promise<MarketSkillVersion[] | null> {
+    const url =
+      `${SKILLHUB_BASE}/api/v1/skills/${encodeURIComponent(slug)}` +
+      `/versions?namespace=${encodeURIComponent(handle)}`;
+    try {
+      const payload = await fetchJson<unknown>(url);
+      const record = asRecord(payload);
+      const versions: MarketSkillVersion[] = [];
+      for (const rawItem of asArray(record?.versions)) {
+        const item = asRecord(rawItem);
+        const version = asString(item?.version);
+        if (version === '') continue;
+        const createdAtMs = asNumber(item?.createdAt);
+        versions.push({
+          version,
+          changelog: asString(item?.changelog) || null,
+          createdAt:
+            createdAtMs !== null && Number.isFinite(createdAtMs)
+              ? new Date(createdAtMs).toISOString()
+              : null,
+          latest: version === latestVersion,
+        });
+      }
+      return versions;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Raw archive for one version (latest when `version` is null). */
+  async download(
+    ref: string,
+    version: string | null,
+  ): Promise<{ data: Buffer; filename: string }> {
+    const parsed = parseRef(ref);
+    if (parsed === null) {
+      throw new MarketNotFoundError(`skillhub ref is invalid: ${ref}`);
+    }
+    const url =
+      `${SKILLHUB_BASE}/api/v1/download?slug=${encodeURIComponent(parsed.slug)}` +
+      `&namespace=${encodeURIComponent(parsed.handle)}` +
+      (version !== null ? `&version=${encodeURIComponent(version)}` : '');
+    try {
+      const data = await fetchBuffer(url);
+      return {
+        data,
+        filename: `${parsed.slug}${version !== null ? `-${version}` : ''}.zip`,
+      };
+    } catch (err) {
+      throw marketError(err, `skillhub download ${ref}`);
+    }
+  }
+
   /** Full detail with the SKILL.md downloaded from the source archive. */
   async detail(ref: string, locale: Locale): Promise<MarketSkillDetail> {
     const cacheKey = `skillhub:detail:${locale}:${ref}`;
@@ -280,6 +386,7 @@ export class SkillhubProvider {
       const slug = asString(skill.slug) || parsed.slug;
 
       let content: string;
+      let files: MarketSkillFile[] = [];
       try {
         const downloadUrl =
           `${SKILLHUB_BASE}/api/v1/download?slug=${encodeURIComponent(slug)}` +
@@ -293,6 +400,9 @@ export class SkillhubProvider {
           );
         }
         content = markdown;
+        files = readZipEntries(archive)
+          .filter((entry) => !entry.name.endsWith('/'))
+          .map(toMarketFile);
       } catch (err) {
         throw marketError(err, `skillhub archive ${ref}`);
       }
@@ -314,7 +424,9 @@ export class SkillhubProvider {
         localSkillId: null,
         content,
         instructions: parseSkillMarkdown(content).instructions,
-        tags: readTags(skill.tags),
+        tags: await this.detailTags(skill, locale),
+        files: files.length > 0 ? files : null,
+        versions: await this.fetchVersions(handle, slug, version),
         version,
         homepage:
           asString(skill.sourceUrl) || `${SKILLHUB_BASE}/${handle}/${slug}`,

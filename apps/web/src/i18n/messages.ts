@@ -381,6 +381,20 @@ export const en = {
   'skills.page.invalidLink': 'This link is incomplete',
   'skills.page.loadFailed': 'Failed to load the skill',
   'skills.installFailed': 'Failed to install the skill',
+  'skills.tab.overview': 'Overview',
+  'skills.tab.files': 'Files',
+  'skills.tab.versions': 'Version history',
+  'skills.files.total': '{count} files',
+  'skills.files.empty': 'No files in this skill',
+  'skills.files.backToTree': 'Back to file tree',
+  'skills.files.copy': 'Copy',
+  'skills.files.copied': 'Copied',
+  'skills.files.noPreview': 'This file cannot be previewed',
+  'skills.versions.current': 'Current',
+  'skills.versions.download': 'Download',
+  'skills.versions.downloadFailed': 'Failed to download the archive',
+  'skills.versions.empty': 'No version history',
+  'skills.versions.noChangelog': 'No changelog',
 } as const;
 
 export type MessageKey = keyof typeof en;
@@ -765,6 +779,20 @@ export const zh: Record<MessageKey, string> = {
   'skills.page.invalidLink': '链接参数不完整',
   'skills.page.loadFailed': '技能加载失败',
   'skills.installFailed': '安装技能失败',
+  'skills.tab.overview': '概述',
+  'skills.tab.files': '文件',
+  'skills.tab.versions': '版本历史',
+  'skills.files.total': '共 {count} 个文件',
+  'skills.files.empty': '该技能暂无文件',
+  'skills.files.backToTree': '返回文件树',
+  'skills.files.copy': '复制',
+  'skills.files.copied': '已复制',
+  'skills.files.noPreview': '该文件不支持预览',
+  'skills.versions.current': '当前版本',
+  'skills.versions.download': '下载',
+  'skills.versions.downloadFailed': '下载安装包失败',
+  'skills.versions.empty': '暂无版本历史',
+  'skills.versions.noChangelog': '暂无更新说明',
 };
 
 export type Locale = 'en' | 'zh';

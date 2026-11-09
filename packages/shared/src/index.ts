@@ -123,6 +123,24 @@ export interface MarketSkillSummary {
   localSkillId: string | null;
 }
 
+/** One file bundled with a market skill archive. */
+export interface MarketSkillFile {
+  path: string;
+  /** Uncompressed size in bytes when the source reports it. */
+  size: number | null;
+  /** UTF-8 text content when the file is previewable, otherwise null. */
+  content: string | null;
+}
+
+/** One published version of a market skill, newest first. */
+export interface MarketSkillVersion {
+  version: string;
+  changelog: string | null;
+  /** ISO publication timestamp when the source reports it. */
+  createdAt: string | null;
+  latest: boolean;
+}
+
 /** Market entry with the full SKILL.md fetched from the remote source. */
 export interface MarketSkillDetail extends MarketSkillSummary {
   /** Complete SKILL.md (frontmatter + instructions). */
@@ -132,6 +150,10 @@ export interface MarketSkillDetail extends MarketSkillSummary {
   tags: string[];
   version: string | null;
   homepage: string | null;
+  /** Bundled files when the source exposes them, otherwise null. */
+  files: MarketSkillFile[] | null;
+  /** Version history when the source exposes it, otherwise null. */
+  versions: MarketSkillVersion[] | null;
 }
 
 export interface MarketListResponse {

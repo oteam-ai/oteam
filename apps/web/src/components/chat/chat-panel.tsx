@@ -56,6 +56,7 @@ import {
 import { SettingsDialog } from '@/components/settings/settings-dialog';
 import { SkillPicker } from '@/components/skills/skill-picker';
 import { SkillsEmbedded } from '@/components/skills/skills-embedded';
+import { parseSkillsPath, type EmbeddedSkillsRoute } from '@/components/skills/skills-route';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
 import { viewFromHistoryMessage, viewFromParts } from '@/lib/agent-turn';
@@ -169,6 +170,8 @@ interface ChatPanelProps {
   onUserUpdated: (user: User) => void;
   /** Boot with the embedded skills view open (`/skills` route). */
   initialSkillsOpen?: boolean;
+  /** `/skills` path (including query) to boot the skills view on. */
+  initialSkillsPath?: string;
 }
 
 export function ChatPanel({
@@ -177,12 +180,19 @@ export function ChatPanel({
   onLogout,
   onUserUpdated,
   initialSkillsOpen = false,
+  initialSkillsPath,
 }: ChatPanelProps) {
   const { t, locale } = useI18n();
   const [agentId, setAgentId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Skills library rendered inside the chat content block (left nav stays visible).
   const [skillsOpen, setSkillsOpen] = useState(initialSkillsOpen);
+  // Bumped when the sidebar 技能 button is clicked; the embedded view returns
+  // to the list so the URL (`/skills`) and the visible view stay in sync.
+  const [skillsListNonce, setSkillsListNonce] = useState(0);
+  const [initialSkillsRoute] = useState<EmbeddedSkillsRoute | undefined>(() =>
+    initialSkillsPath === undefined ? undefined : parseSkillsPath(initialSkillsPath),
+  );
 
   /** Open the embedded skills view and mirror the route as `/skills`. */
   const openSkills = useCallback((): void => {
@@ -190,12 +200,13 @@ export function ChatPanel({
     if (typeof window !== 'undefined' && window.location.pathname !== '/skills') {
       window.history.pushState({ skillsView: true }, '', '/skills');
     }
+    setSkillsListNonce((value) => value + 1);
   }, []);
 
   /** Close the embedded skills view and mirror the route back as `/chat`. */
   const closeSkills = useCallback((): void => {
     setSkillsOpen(false);
-    if (typeof window !== 'undefined' && window.location.pathname === '/skills') {
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/skills')) {
       window.history.replaceState(null, '', '/chat');
     }
   }, []);
@@ -319,10 +330,11 @@ export function ChatPanel({
     };
   }, []);
 
-  // Browser history: /skills shows the in-page library, /chat shows the chat.
+  // Browser history: /skills (list or detail) shows the in-page library, /chat
+  // shows the chat. Detail pages also listen and swap their own view.
   useEffect(() => {
     const onPopState = (): void => {
-      setSkillsOpen(window.location.pathname === '/skills');
+      setSkillsOpen(window.location.pathname.startsWith('/skills'));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -338,7 +350,7 @@ export function ChatPanel({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [skillsOpen]);
+  }, [skillsOpen, closeSkills]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -727,13 +739,15 @@ export function ChatPanel({
     });
   }
 
-  // The browser tab shows the active conversation title.
+  // The browser tab shows the active conversation title. While the skills view
+  // is open it owns the tab title instead (see SkillsEmbedded / detail pages).
   useEffect(() => {
+    if (skillsOpen) return;
     const active = conversations.find(
       (conversation) => conversation.id === conversationId,
     );
     document.title = active === undefined ? 'oteam' : cleanConversationTitle(active.title);
-  }, [conversationId, conversations]);
+  }, [skillsOpen, conversationId, conversations]);
 
   useEffect(() => () => {
     document.title = 'oteam';
@@ -2466,7 +2480,11 @@ export function ChatPanel({
           className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
           style={{ left: collapsed ? 56 : 256 }}
         >
-          <SkillsEmbedded onExit={closeSkills} />
+          <SkillsEmbedded
+            onExit={closeSkills}
+            initialRoute={initialSkillsRoute}
+            listNonce={skillsListNonce}
+          />
         </div>
       ) : null}
 

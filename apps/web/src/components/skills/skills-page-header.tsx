@@ -9,7 +9,8 @@ export interface SkillsPageHeaderProps {
   /** Route the back button navigates to; omit to hide the back button. */
   backHref?: string;
   backLabel?: string;
-  title: string;
+  /** Page title; omit on detail pages where the content shows its own heading. */
+  title?: string;
   subtitle?: string;
   /** Extra controls rendered before the right slot. */
   actions?: ReactNode;
@@ -50,11 +51,15 @@ export function SkillsPageHeader({
           </Link>
         ) : null}
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-base font-semibold sm:text-lg">{title}</h1>
-          {subtitle !== undefined ? (
-            <p className="truncate text-xs text-muted-foreground sm:text-sm">
-              {subtitle}
-            </p>
+          {title !== undefined ? (
+            <>
+              <h1 className="truncate text-base font-semibold sm:text-lg">{title}</h1>
+              {subtitle !== undefined ? (
+                <p className="truncate text-xs text-muted-foreground sm:text-sm">
+                  {subtitle}
+                </p>
+              ) : null}
+            </>
           ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-1">

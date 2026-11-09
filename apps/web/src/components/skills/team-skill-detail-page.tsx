@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import { InstallerAvatars } from './installer-avatars';
 import { SkillSourceBadge } from './skill-source-badge';
 import { SkillsPageHeader } from './skills-page-header';
-import { errorMessage, skillSourceLabel } from './skills-format';
+import { errorMessage } from './skills-format';
 
 export interface TeamSkillDetailPageProps {
   teamKey: string | null;
@@ -43,6 +43,10 @@ export function TeamSkillDetailPage({
     }
     setReady(true);
   }, [router]);
+
+  useEffect(() => {
+    if (detail !== null) document.title = `${detail.name} - oteam`;
+  }, [detail]);
 
   const load = useCallback((): (() => void) => {
     if (teamKey === null) {
@@ -100,10 +104,8 @@ export function TeamSkillDetailPage({
         right={null}
         backHref="/skills?tab=team"
         backLabel={t('skills.page.backToList')}
-        title={detail?.name ?? t('skills.tabs.team')}
-        subtitle={detail !== null ? skillSourceLabel(t, detail.source) : undefined}
       />
-      <main className="mx-auto w-full max-w-4xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
+      <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
         {!ready || loading ? (
           <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
@@ -134,100 +136,100 @@ export function TeamSkillDetailPage({
             </Button>
           </div>
         ) : detail !== null ? (
-          <div className="space-y-4">
-            <section className="rounded-2xl border bg-card p-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg font-semibold">{detail.name}</h2>
-                    <SkillSourceBadge source={detail.source} />
-                  </div>
-                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    {detail.description}
-                  </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <Users className="size-3.5" aria-hidden="true" />
-                    <InstallerAvatars installers={detail.installers} max={5} />
-                    <span>
-                      {t('skills.team.installedBy', { count: detail.installCount })}
-                    </span>
-                  </div>
-                  {detail.tags.length > 0 ? (
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                      {detail.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                </div>
-
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  {mySkillId !== null ? (
-                    <Link
-                      href={`/skills/mine/${encodeURIComponent(mySkillId)}`}
-                      className={cn(buttonVariants({ size: 'sm' }), 'gap-1.5')}
-                    >
-                      <Check className="size-3.5" />
-                      {t('skills.installed')}
-                    </Link>
-                  ) : (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={installing}
-                      onClick={() => void install()}
-                    >
-                      {installing ? (
-                        <Loader2 className="size-4 animate-spin" />
-                      ) : (
-                        <Download className="size-4" />
-                      )}
-                      {installing ? t('skills.installing') : t('skills.install')}
-                    </Button>
-                  )}
-                  {installed ? (
-                    <span className="text-[11px] text-green-600 dark:text-green-400">
-                      {t('skills.installSuccess')}
-                    </span>
-                  ) : null}
-                  {installError !== '' ? (
-                    <span className="max-w-[220px] text-right text-[11px] text-destructive">
-                      {installError}
-                    </span>
-                  ) : null}
-                </div>
+          <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10">
+            <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-xl font-semibold sm:text-2xl">{detail.name}</h1>
+                <SkillSourceBadge source={detail.source} />
               </div>
-            </section>
-
-            <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-              <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-              <span>{t('skills.warning')}</span>
-            </div>
-
-            <section>
-              <h3 className="mb-2 text-sm font-medium">{t('skills.content')}</h3>
-              <div className="max-h-[70vh] overflow-y-auto rounded-2xl border bg-card p-5">
-                <Markdown content={detail.instructions} className="text-sm" />
-              </div>
-            </section>
-
-            <section>
-              <h3 className="mb-2 flex items-center gap-2 text-sm font-medium">
-                <Users className="size-4" aria-hidden="true" />
-                {t('skills.team.installers')}
-              </h3>
-              <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card p-4">
-                <InstallerAvatars installers={detail.installers} max={12} />
-                <span className="text-xs text-muted-foreground">
+              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+                {detail.description}
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <Users className="size-3.5" aria-hidden="true" />
+                <InstallerAvatars installers={detail.installers} max={5} />
+                <span>
                   {t('skills.team.installedBy', { count: detail.installCount })}
                 </span>
               </div>
-            </section>
+              {detail.tags.length > 0 ? (
+                <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                  {detail.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <aside className="flex flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:self-start lg:sticky lg:top-2">
+              <section className="rounded-2xl border bg-card p-5">
+                {mySkillId !== null ? (
+                  <Link
+                    href={`/skills/mine/${encodeURIComponent(mySkillId)}`}
+                    className={cn(buttonVariants({ size: 'sm' }), 'w-full justify-center gap-1.5')}
+                  >
+                    <Check className="size-3.5" />
+                    {t('skills.installed')}
+                  </Link>
+                ) : (
+                  <Button
+                    type="button"
+                    className="w-full justify-center gap-2"
+                    disabled={installing}
+                    onClick={() => void install()}
+                  >
+                    {installing ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Download className="size-4" />
+                    )}
+                    {installing ? t('skills.installing') : t('skills.install')}
+                  </Button>
+                )}
+                {installed ? (
+                  <p className="mt-2 text-center text-[11px] text-green-600 dark:text-green-400">
+                    {t('skills.installSuccess')}
+                  </p>
+                ) : null}
+                {installError !== '' ? (
+                  <p className="mt-2 text-center text-[11px] text-destructive">
+                    {installError}
+                  </p>
+                ) : null}
+              </section>
+
+              <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+                <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('skills.warning')}</span>
+              </div>
+            </aside>
+
+            <div className="flex min-w-0 flex-col gap-6 lg:col-start-1 lg:row-start-2">
+              <section>
+                <h2 className="mb-2 text-sm font-medium">{t('skills.content')}</h2>
+                <div className="rounded-2xl border bg-card p-5">
+                  <Markdown content={detail.instructions} className="text-sm" />
+                </div>
+              </section>
+
+              <section>
+                <h2 className="mb-2 flex items-center gap-2 text-sm font-medium">
+                  <Users className="size-4" aria-hidden="true" />
+                  {t('skills.team.installers')}
+                </h2>
+                <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-card p-4">
+                  <InstallerAvatars installers={detail.installers} max={12} />
+                  <span className="text-xs text-muted-foreground">
+                    {t('skills.team.installedBy', { count: detail.installCount })}
+                  </span>
+                </div>
+              </section>
+            </div>
           </div>
         ) : null}
       </main>

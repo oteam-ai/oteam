@@ -194,6 +194,34 @@ export class MarketService {
     }
   }
 
+  /**
+   * Streams one version's archive. SkillHub only — skills.sh publishes no
+   * versioned packages, so the request is rejected with 400 rather than
+   * pretending a "latest" zip exists.
+   */
+  async download(
+    source: MarketSource,
+    ref: string,
+    version: string | undefined,
+  ): Promise<{ data: Buffer; filename: string; contentType: string }> {
+    if (source !== 'skillhub') {
+      throw new BadRequestException(
+        this.i18n.t('validation.isIn', { property: 'source' }),
+      );
+    }
+    let result: { data: Buffer; filename: string };
+    try {
+      result = await this.skillhub.download(ref, version ?? null);
+    } catch (err) {
+      throw this.marketError(err, 'download');
+    }
+    return {
+      data: result.data,
+      filename: result.filename,
+      contentType: 'application/zip',
+    };
+  }
+
   /** Locale default: Chinese UI talks to SkillHub, everything else skills.sh. */
   private defaultSource(): MarketSource {
     return this.i18n.locale() === 'zh' ? 'skillhub' : 'skills-sh';

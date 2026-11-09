@@ -292,6 +292,42 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ source, ref }),
     }),
+  /** Downloads one version's archive as a blob (auth header included). */
+  downloadMarketSkill: async (
+    source: MarketSource,
+    ref: string,
+    version: string,
+  ): Promise<void> => {
+    const token = getToken();
+    const res = await fetch(
+      `${BASE}/api/skills/market/download` +
+        `?source=${encodeURIComponent(source)}&ref=${encodeURIComponent(ref)}` +
+        `&version=${encodeURIComponent(version)}`,
+      {
+        headers: {
+          'Accept-Language': acceptLanguage(),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        credentials: 'include',
+      },
+    );
+    if (!res.ok) {
+      const body = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(body.message ?? `download failed (${res.status})`);
+    }
+    const disposition = res.headers.get('Content-Disposition') ?? '';
+    const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition);
+    const filename =
+      match !== null ? decodeURIComponent(match[1]) : `${ref.replace(/\//g, '-')}-${version}.zip`;
+    const url = URL.createObjectURL(await res.blob());
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+  },
   teamSkills: (q?: string) => {
     const query = q !== undefined && q !== '' ? `?q=${encodeURIComponent(q)}` : '';
     return request<TeamSkillSummary[]>(`/skills/team${query}`);

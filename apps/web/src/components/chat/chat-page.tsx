@@ -15,6 +15,8 @@ const MIN_SPLASH_MS = 900;
 export interface ChatPageProps {
   /** Open the embedded skills view on first render (`/skills` route). */
   initialSkillsOpen?: boolean;
+  /** `/skills` path (including query) to open, e.g. a detail deep link. */
+  initialSkillsPath?: string;
 }
 
 /**
@@ -24,7 +26,10 @@ export interface ChatPageProps {
  * navigation persistent; `/skills` simply boots the same shell with the view
  * already open.
  */
-export function ChatPage({ initialSkillsOpen = false }: ChatPageProps) {
+export function ChatPage({
+  initialSkillsOpen = false,
+  initialSkillsPath,
+}: ChatPageProps) {
   const router = useRouter();
   const { t } = useI18n();
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -76,6 +81,7 @@ export function ChatPage({ initialSkillsOpen = false }: ChatPageProps) {
           onLogout={handleLogout}
           onUserUpdated={setUser}
           initialSkillsOpen={initialSkillsOpen}
+          initialSkillsPath={initialSkillsPath}
         />
       ) : null}
       {splashVisible ? <BrandSplash exiting={ready} label={t('chat.loading')} /> : null}

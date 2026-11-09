@@ -1,87 +1,81 @@
 'use client';
 
-import { useRef, useState, type MouseEvent, type ReactElement } from 'react';
-import type { MarketSource } from '@oteam/shared';
+import { useEffect, useRef, useState, type MouseEvent, type ReactElement } from 'react';
 import { MarketSkillDetailPage } from './market-skill-detail-page';
 import { MySkillDetailPage } from './my-skill-detail-page';
 import { SkillsPage, type SkillsTab } from './skills-page';
+import {
+  parseSkillsRoute,
+  skillsRouteHref,
+  type EmbeddedSkillsRoute,
+} from './skills-route';
 import { TeamSkillDetailPage } from './team-skill-detail-page';
-
-/** In-page skills view rendered inside the chat content block. */
-type EmbeddedRoute =
-  | { kind: 'list'; tab: SkillsTab }
-  | { kind: 'market'; source: MarketSource | null; skillRef: string | null }
-  | { kind: 'team'; teamKey: string | null }
-  | { kind: 'mine'; skillId: string };
-
-const TABS: readonly SkillsTab[] = ['market', 'team', 'mine'];
-
-function parseTab(value: string | null): SkillsTab {
-  return value !== null && (TABS as readonly string[]).includes(value)
-    ? (value as SkillsTab)
-    : 'market';
-}
-
-function parseSource(value: string | null): MarketSource | null {
-  return value === 'skillhub' || value === 'skills-sh' ? value : null;
-}
-
-/**
- * Map an internal route href produced by the skills components (their `<Link>`
- * elements) to an embedded view. External links and unknown routes return null
- * so the browser handles them normally.
- */
-function parseHref(href: string): EmbeddedRoute | 'exit' | null {
-  let url: URL;
-  try {
-    url = new URL(href, 'http://oteam.local/');
-  } catch {
-    return null;
-  }
-  if (url.origin !== 'http://oteam.local') return null;
-  const path = url.pathname;
-
-  if (path === '/chat') return 'exit';
-  if (path === '/skills' || path === '/skills/') {
-    return { kind: 'list', tab: parseTab(url.searchParams.get('tab')) };
-  }
-  if (path === '/skills/market/detail') {
-    return {
-      kind: 'market',
-      source: parseSource(url.searchParams.get('source')),
-      skillRef: url.searchParams.get('ref'),
-    };
-  }
-  if (path === '/skills/team/detail') {
-    return { kind: 'team', teamKey: url.searchParams.get('key') };
-  }
-  const mine = /^\/skills\/mine\/([^/]+)\/?$/.exec(path);
-  if (mine) {
-    return { kind: 'mine', skillId: decodeURIComponent(mine[1]) };
-  }
-  return null;
-}
+import { useI18n } from '@/i18n';
 
 export interface SkillsEmbeddedProps {
   /** Leave the skills view and return to the chat content block. */
   onExit: () => void;
+  /** Route to open on first render (deep link into a detail page). */
+  initialRoute?: EmbeddedSkillsRoute;
+  /** Bumped by the sidebar 技能 button; returns the view to the list. */
+  listNonce?: number;
 }
 
 /**
  * Renders the skills library (list + market/team/mine detail) inside the chat
  * page so the left navigation stays visible. Internal navigations normally done
- * through `/skills` routes are captured here and stay in-page.
+ * through `/skills` routes are captured here and stay in-page, while the
+ * address bar mirrors the current view via history.pushState.
  */
-export function SkillsEmbedded({ onExit }: SkillsEmbeddedProps): ReactElement {
+export function SkillsEmbedded({
+  onExit,
+  initialRoute,
+  listNonce,
+}: SkillsEmbeddedProps): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [route, setRoute] = useState<EmbeddedRoute>({ kind: 'list', tab: 'market' });
+  const { t } = useI18n();
+  const [route, setRoute] = useState<EmbeddedSkillsRoute>(
+    initialRoute ?? { kind: 'list', tab: 'market' as SkillsTab },
+  );
 
-  function navigate(next: EmbeddedRoute | 'exit'): void {
-    if (next === 'exit') {
-      onExit();
-      return;
-    }
+  // The sidebar 技能 button always targets the list view.
+  useEffect(() => {
+    if (listNonce === undefined || listNonce === 0) return;
+    setRoute({ kind: 'list', tab: 'market' });
+    containerRef.current?.scrollTo({ top: 0 });
+  }, [listNonce]);
+
+  // The embedded skills view owns the browser tab title while it is open.
+  // Detail pages override this with the skill name once their data loads.
+  useEffect(() => {
+    document.title = `${t('skills.title')} - oteam`;
+  }, [route, t]);
+
+  // Browser back/forward between embedded /skills URLs.
+  useEffect(() => {
+    const onPopState = (): void => {
+      const next = parseSkillsRoute(
+        window.location.pathname,
+        new URLSearchParams(window.location.search),
+      );
+      if (next === null) return;
+      if (next === 'exit') {
+        onExit();
+        return;
+      }
+      setRoute(next);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [onExit]);
+
+  function navigate(next: EmbeddedSkillsRoute): void {
     setRoute(next);
+    const href = skillsRouteHref(next);
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current !== href) {
+      window.history.pushState({ skillsView: true }, '', href);
+    }
     containerRef.current?.scrollTo({ top: 0 });
   }
 
@@ -93,9 +87,19 @@ export function SkillsEmbedded({ onExit }: SkillsEmbeddedProps): ReactElement {
     if (anchor === null) return;
     const href = anchor.getAttribute('href');
     if (href === null || !href.startsWith('/')) return;
-    const next = parseHref(href);
+    let url: URL;
+    try {
+      url = new URL(href, 'http://oteam.local/');
+    } catch {
+      return;
+    }
+    const next = parseSkillsRoute(url.pathname, url.searchParams);
     if (next === null) return;
     event.preventDefault();
+    if (next === 'exit') {
+      onExit();
+      return;
+    }
     navigate(next);
   }
 

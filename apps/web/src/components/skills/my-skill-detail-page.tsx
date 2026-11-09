@@ -10,7 +10,6 @@ import { getToken } from '@/lib/auth';
 import { useI18n } from '@/i18n';
 import { SkillDetailPanel } from './skill-detail-panel';
 import { SkillsPageHeader } from './skills-page-header';
-import { skillSourceLabel } from './skills-format';
 
 export interface MySkillDetailPageProps {
   skillId: string;
@@ -39,6 +38,10 @@ export function MySkillDetailPage({
     }
     setReady(true);
   }, [router]);
+
+  useEffect(() => {
+    if (skill !== null) document.title = `${skill.name} - oteam`;
+  }, [skill]);
 
   const load = useCallback((): (() => void) => {
     let cancelled = false;
@@ -78,10 +81,8 @@ export function MySkillDetailPage({
         right={null}
         backHref="/skills?tab=mine"
         backLabel={t('skills.page.backToList')}
-        title={skill?.name ?? t('skills.tabs.mine')}
-        subtitle={skill !== null ? skillSourceLabel(t, skill.source) : undefined}
       />
-      <main className="mx-auto w-full max-w-4xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
+      <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
         {!ready || loading ? (
           <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />

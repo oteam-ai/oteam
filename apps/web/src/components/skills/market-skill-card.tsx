@@ -15,7 +15,11 @@ export interface MarketSkillCardProps {
 }
 
 function detailHref(item: MarketSkillSummary): string {
-  return `/skills/market/detail?source=${encodeURIComponent(item.source)}&ref=${encodeURIComponent(item.ref)}`;
+  const ref = item.ref
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  return `/skills/${item.source}/${ref}`;
 }
 
 /**

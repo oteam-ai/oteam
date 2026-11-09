@@ -19,7 +19,11 @@
  * A market ref is `<owner>/<repo>/<skillId>`.
  */
 import { Injectable } from '@nestjs/common';
-import type { MarketSkillDetail, MarketSkillSummary } from '@oteam/shared';
+import type {
+  MarketSkillDetail,
+  MarketSkillFile,
+  MarketSkillSummary,
+} from '@oteam/shared';
 import type { Locale } from '../../i18n/messages';
 import { parseSkillMarkdown } from '../skill-content';
 import type { MarketListOptions, MarketListResult } from './provider-contract';
@@ -251,7 +255,28 @@ export class SkillsShProvider {
       tags: [],
       version: null,
       homepage: `https://skills.sh/${ref}`,
+      files: this.mapApiFiles(record?.files),
+      versions: null,
     };
+  }
+
+  /** File list from the official API's `files` snapshot. */
+  private mapApiFiles(files: unknown): MarketSkillFile[] | null {
+    if (!Array.isArray(files)) return null;
+    const mapped: MarketSkillFile[] = [];
+    for (const entry of files) {
+      const file = asRecord(entry);
+      if (file === null) continue;
+      const path = asString(file.path);
+      if (path === '') continue;
+      const contents = asString(file.contents);
+      mapped.push({
+        path,
+        size: contents === '' ? null : Buffer.byteLength(contents, 'utf8'),
+        content: contents === '' ? null : contents,
+      });
+    }
+    return mapped.length > 0 ? mapped : null;
   }
 
   /** Search results, or the homepage ranking when the query is too short. */
@@ -341,6 +366,8 @@ export class SkillsShProvider {
         tags: [],
         version: null,
         homepage: `https://github.com/${parsedRef.ownerRepo}`,
+        files: null,
+        versions: null,
       };
     });
   }
