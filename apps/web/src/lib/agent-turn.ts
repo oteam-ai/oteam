@@ -27,6 +27,8 @@ export interface AgentTurnSummary {
   usage?: TokenUsage;
   /** Workspace files added/modified during the turn. */
   files?: ChangedFile[];
+  /** Skills active during the turn. */
+  skills?: { id: string; name: string }[];
 }
 
 /** UI message stream chunks this translator produces (subset of AI SDK chunks). */
@@ -66,6 +68,7 @@ export function viewsFromTrace(trace: AgentTurnTrace | undefined): {
       toolDurationMs: toolViews.reduce((sum, tool) => sum + (tool.durationMs ?? 0), 0),
       usage: trace.usage,
       files: trace.files,
+      skills: trace.skills,
     },
   };
 }
@@ -249,6 +252,7 @@ export class AgentTurnTranslator {
         toolDurationMs: server.tools.reduce((sum, tool) => sum + (tool.durationMs ?? 0), 0),
         usage: server.usage ?? this.usage,
         files: server.files,
+        skills: server.skills,
       };
     }
     return {

@@ -20,12 +20,13 @@ oteam/
 │   │   └── src/
 │   │       ├── auth/         # 认证（会话令牌）
 │   │       ├── agents/       # agent 管理 + AgentGateway + 适配器（cli / pi）
+│   │       ├── skills/       # 技能：内置市场、安装、分享、按轮次启用
 │   │       ├── conversations/# 会话与消息
 │   │       └── chat/         # SSE 流式 + WebSocket 网关
 │   └── web/          # Next.js 前端
 │       └── src/
 │           ├── app/          # 页面 + /api/chat 流式代理
-│           ├── components/   # ui / chat 组件
+│           ├── components/   # ui / chat / skills 组件
 │           └── lib/          # api client、agent model provider 等
 └── packages/shared/  # 前后端共享类型
 ```
@@ -84,12 +85,26 @@ http://<本机局域网IP>:5080
 
 CLI agent 需要在运行后端的机器上安装对应命令，且具备相应鉴权（如 `CODEBOX`/`OPENAI_API_KEY` 等环境变量）。Pi agent 通过 `apps/api/src/agents/adapters/pi/pi-sdk.client.ts` 动态加载 `@earendil-works/pi-coding-agent`，优先使用 `PI_SDK_PATH` 环境变量或已安装的 `pi` 命令定位 SDK。适配器接口见 `apps/api/src/agents/adapters/agent-adapter.ts`，可在此扩展 HTTP / MCP 等接入方式。
 
+## 技能（Skills）
+
+技能是一组可复用的任务指令，遵循 [Agent Skills](https://agentskills.io/specification) 标准（目录 + `SKILL.md`）。点击左侧导航「技能」会在**聊天内容区**打开技能库（左侧导航常驻、地址栏同步为 `/skills`），包含技能列表与技能详情，分三个标签页；`/skills` 可直接访问/刷新，按 Esc、点击会话或浏览器后退会回到 `/chat`：
+
+- **技能市场**：顶部右侧提供来源选择框（SkillHub.cn / skills.sh）——默认按界面语言选择：中文默认 [SkillHub.cn](https://skillhub.cn)（腾讯云维护的 ClawHub 国内镜像），其他语言默认 [skills.sh](https://skills.sh)（Vercel Agent Skills Directory），可随时手动切换；**SkillHub.cn 支持 13 个一级分类筛选**（全部 / 办公效率 / 内容创作 / 开发编程 / 数据分析等，可与关键词搜索组合），skills.sh 无分类；支持搜索、**排序标签**（最近更新 / 下载量 / 星标 / 安装量 / 综合评分，样式与分类一致）；列表每页 30 条、**滚动到 75% 自动加载下一页**（无限滚动），**总条数显示在「技能市场」标签上**（超过 1000 用 K 为单位、保留一位小数、四舍五入）；市场卡片**右下角显示下载次数**（为 0 时只显示下载图标），鼠标悬停卡片即变成黑色「下载图标 + 安装」按钮，安装后自动落盘并标记「已安装」。
+- **团队技能**：任何团队成员安装过的技能都会出现在这里（私有自定义技能除外），展示安装人数与已安装同事的头像；可直接查看详情并为自安装一份。
+- **我的**：我安装/创建的所有技能，支持新建、编辑、删除、分享给同事、我的智能体预设、全局发布，以及复制技能指令。
+- **详情**：在内容区切换为详情视图（可返回列表），市场/团队技能展示来源、作者、安装量与 `SKILL.md` 内容预览；我的技能展示完整管理操作（编辑/删除/分享/智能体预设/全局发布/在聊天中使用）；按 Esc 或点击左侧会话可回到聊天。
+- **安装与使用**：技能内容写入 `$OTEAM_HOME/skills/<ownerId>/<slug>/SKILL.md`，并在 `Skill` 表登记（市场技能用 `source+catalogId` 记录远程身份，支持团队聚合）。每个技能可启用给多个 agent——①「我的智能体预设」只对当前用户生效；②「全局发布」对该 agent 的所有使用者生效（要求团队可见，由所有者或管理员操作）。聊天输入框旁的选择器可针对本轮临时勾选技能，随 `ChatRequest.skillIds` 发送。
+- **Agent 集成**：pi 适配器通过 `DefaultResourceLoader.additionalSkillPaths` 原生加载技能（系统提示中展示 name/description，模型按需读取 `SKILL.md`）；CLI 适配器（codex/opencode）通过提示词注入技能指令。若 pi SDK 不支持资源加载器则自动降级为提示词注入。
+
+远程市场为服务端代理抓取（SkillHub API / skills.sh），带 5–10 分钟内存缓存、10s 超时与 2MB/8MB 大小上限，只访问固定白名单域名。**skills.sh 官方 API**（`https://www.skills.sh/docs/api`，需要 Vercel OIDC token）通过 `SKILLS_SH_API_TOKEN` 或 `VERCEL_OIDC_TOKEN` 环境变量启用：配置后英文市场使用官方 `/api/v1/skills`（列表/搜索/详情与 `SKILL.md` 快照），未配置或 API 不可用时自动回退到公开搜索/榜单 + GitHub raw。相关数据表：`Skill`、`SkillShare`、`AgentSkillBinding`（个人预设）、`AgentSkill`（全局发布）。升级后需重新执行 `pnpm db:push`（仅新增表）。
+
 ## 主要 API
 
 - `POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`
 - `GET /api/agents`、`POST /api/agents`
 - `GET /api/conversations`、`POST /api/conversations`、`GET /api/conversations/:id`
 - `POST /api/chat/stream`（SSE，鉴权后调用；前端经 `/api/chat` 由 Vercel AI SDK 流式代理）
+- 技能：`GET /api/skills/market`、`GET /api/skills/market/detail`、`POST /api/skills/market/install`、`GET /api/skills/team`、`GET /api/skills/team/detail`、`POST /api/skills/team/install`、`GET /api/skills/catalog`、`POST /api/skills/catalog/:id/install`、`GET /api/skills?scope=all|mine|shared`、`POST /api/skills`、`GET/PATCH/DELETE /api/skills/:id`、`PUT /api/skills/:id/shares`、`PUT /api/skills/:id/agents`（个人预设）、`PUT /api/skills/:id/publish`（全局发布）、`GET /api/skills/colleagues`
 - WebSocket：`/ws`，房间 `conversation:<id>`，事件 `chat:event`
 
 ## 架构决策（默认假设）
@@ -105,3 +120,5 @@ CLI agent 需要在运行后端的机器上安装对应命令，且具备相应�
 - 历史会话目前加载为新会话顶部的静态消息，尚未完全并入 `useChat` 的流式状态。
 - WebSocket 连接尚未做 token 鉴权，生产环境需在握手阶段校验。
 - CLI 适配器未做超时/取消/流式 JSON 解析，需按具体 agent 的输出协议细化。
+- 技能为指令型资源：暂不支持从远程市场/URL 导入、多文件技能包（scripts/references/assets）、版本升级与审核流；技能内的命令执行沿用 agent 现有权限模式与审批门。
+- 聊天界面当前没有 agent 切换器（默认使用 pi）；技能与 agent 的绑定/发布对任何被使用的 agent 生效，切换到 codex/opencode 需通过 API 或后续新增的 agent 选择器。

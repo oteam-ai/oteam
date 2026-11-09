@@ -11,7 +11,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "prisma:generate": "prisma generate",
     "prisma:push": "node scripts/with-db.mjs prisma db push",
-    "seed": "ts-node -r tsconfig-paths/register src/agents/seed.ts"
+    "seed": "ts-node -r tsconfig-paths/register src/agents/seed.ts",
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "e2e:skills": "node scripts/e2e-skills.mjs",
+    "verify:pi-skills": "node scripts/verify-pi-skills.mjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",

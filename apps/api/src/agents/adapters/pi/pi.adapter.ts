@@ -10,6 +10,7 @@ import type { TranslateFn } from '../../../i18n/messages';
 import { approvalRegistry } from '../../../chat/approval-registry';
 import { previewValue } from '../../../chat/trace';
 import type { AgentAdapter, AgentRunContext } from '../agent-adapter';
+import { formatSkillPreamble } from '../skill-prompt';
 import { PiSdkClient } from './pi-sdk.client';
 import type { AgentSession } from './pi-sdk.client';
 import {
@@ -58,9 +59,11 @@ function buildPrompt(
   message: string,
   history: AgentRunContext['history'],
   policy?: string,
+  skillPreamble?: string,
 ): string {
   const sections: string[] = [];
   if (policy) sections.push(policy);
+  if (skillPreamble) sections.push(skillPreamble);
   if (history.length > 0) {
     const transcript = history
       .map((entry) => {
@@ -157,31 +160,49 @@ export class PiAdapter implements AgentAdapter {
       excludeTools: config.excludeTools,
     };
 
+    const skillPaths = (context.skills ?? []).map((skill) => skill.dir);
+    const restricted =
+      context.permission === 'read-only' || context.permission === 'workspace-write';
+    const needsResources = restricted || skillPaths.length > 0;
+
     let session: AgentSession | null = null;
-    let approvalGateFailed = false;
-    if (context.permission === 'read-only' || context.permission === 'workspace-write') {
+    let resourcesFailed = false;
+    let skillsLoaded = false;
+    if (needsResources) {
       try {
-        const created = await this.sdkClient.createSession(baseOptions, {
-          factory: approvalFactory,
-        });
-        session = created.session;
-      } catch (err) {
-        // Older SDK builds (or a broken extension) cannot load the approval
-        // gate; fall back to the hard read-only allowlist (no prompts).
-        console.warn(
-          `[pi] approval gate unavailable, falling back: ${this.describe(err)}`,
+        // Restricted modes intentionally stay unrestricted at the session
+        // level so the approval extension can intercept denied tool calls; the
+        // read-only allowlist is only the fallback. Unrestricted turns keep the
+        // agent's configured tool allowlist (the same one the non-loader path
+        // below passes) so enabling a skill never widens the toolset.
+        const created = await this.sdkClient.createSession(
+          restricted ? baseOptions : { ...baseOptions, tools: config.tools },
+          {
+            ...(restricted ? { extensionFactories: [approvalFactory] } : {}),
+            ...(skillPaths.length > 0 ? { skillPaths } : {}),
+          },
         );
-        approvalGateFailed = true;
+        session = created.session;
+        skillsLoaded = created.resourcesApplied && skillPaths.length > 0;
+      } catch (err) {
+        // Older SDK builds (or a broken extension/skill path) cannot load the
+        // resource loader; fall back to the hard read-only allowlist (no
+        // prompts) and inject skills through the prompt instead.
+        console.warn(
+          `[pi] resource loader unavailable, falling back: ${this.describe(err)}`,
+        );
+        resourcesFailed = true;
         session = null;
       }
     }
     if (session === null) {
-      // If the approval gate cannot load, never let a restricted mode silently
-      // run unprompted tools: read-only already carries its allowlist, and a
-      // failed workspace-write gate degrades to that same inspection allowlist.
+      // If the resource loader cannot load, never let a restricted mode
+      // silently run unprompted tools: read-only already carries its
+      // allowlist, and a failed workspace-write gate degrades to that same
+      // inspection allowlist.
       const fallbackTools =
         permissionOptions.tools ??
-        (approvalGateFailed && context.permission === 'workspace-write'
+        (resourcesFailed && context.permission === 'workspace-write'
           ? [...READ_ONLY_TOOLS]
           : config.tools);
       try {
@@ -201,6 +222,11 @@ export class PiAdapter implements AgentAdapter {
       }
     }
     const activeSession = session;
+
+    // Skills reach Pi through their real skill directories via the resource
+    // loader. Only when that loader is unavailable do we inject the rendered
+    // preambles into the prompt, so the model can still follow them.
+    const skillsViaPrompt = skillPaths.length > 0 && !skillsLoaded;
 
     // Per-turn provider token usage: pi reports it on each assistant
     // `message_end`; sum across tool-loop messages and stream the running total
@@ -247,9 +273,15 @@ export class PiAdapter implements AgentAdapter {
 
     const run = (async (): Promise<void> => {
       try {
-        await activeSession.prompt(
-          buildPrompt(context.message, context.history, permissionPolicy),
+        const prompt = buildPrompt(
+          context.message,
+          context.history,
+          permissionPolicy,
+          skillsViaPrompt
+            ? formatSkillPreamble(context.skills ?? [])
+            : undefined,
         );
+        await activeSession.prompt(prompt);
         await activeSession.waitForIdle();
       } catch (err) {
         failure = err;

@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  Brain, CheckCircle2, ChevronDown, Clock, Loader2, Wrench, XCircle,
+  Brain, CheckCircle2, ChevronDown, Clock, Loader2, Sparkles, Wrench, XCircle,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AgentToolView, AgentTurnSummary, AssistantTurnView } from '@/lib/agent-turn';
@@ -63,6 +63,20 @@ export function AssistantTurn({
           />
         ) : null}
         {!view.streaming ? <TimingFooter summary={view.summary} /> : null}
+        {(view.summary?.skills?.length ?? 0) > 0 ? (
+          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
+            <Sparkles className="size-3.5" />
+            <span>{t('chat.skillsUsed')}</span>
+            {(view.summary?.skills ?? []).map((skill) => (
+              <span
+                key={skill.id}
+                className="rounded-md bg-[#F2F3F5] px-1.5 py-0.5 text-[#61666B] dark:bg-[#2C2C2E] dark:text-[#CFD3D6]"
+              >
+                {skill.name}
+              </span>
+            ))}
+          </div>
+        ) : null}
         {!view.streaming ? (
           <AssistantActions
             text={view.text}

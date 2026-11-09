@@ -4,13 +4,13 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import {
   ArrowUp, ChevronDown, CirclePlus, FileText, Loader2, MessageSquare, PanelLeft, Plus,
-  Settings, Square, X,
+  Settings, Sparkles, Square, X,
 } from 'lucide-react';
 import {
   FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement,
 } from 'react';
 import type {
-  Agent, Conversation, Message, ModelProviderConfig, User, Workspace,
+  Agent, Conversation, Message, ModelProviderConfig, SkillSummary, User, Workspace,
 } from '@oteam/shared';
 import { OteamLockup } from '@/components/brand/oteam-lockup';
 import { OteamMark } from '@/components/brand/oteam-mark';
@@ -54,6 +54,8 @@ import {
   readStoredPermission, type PermissionMode,
 } from '@/components/chat/permission-picker';
 import { SettingsDialog } from '@/components/settings/settings-dialog';
+import { SkillPicker } from '@/components/skills/skill-picker';
+import { SkillsEmbedded } from '@/components/skills/skills-embedded';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
 import { viewFromHistoryMessage, viewFromParts } from '@/lib/agent-turn';
@@ -76,6 +78,39 @@ import { useI18n } from '@/i18n';
 /** Files over this size are rejected by the composer's attach control. */
 const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MAX_COUNT = 5;
+
+/** localStorage key: per-agent manually selected skill ids. */
+const AGENT_SKILLS_STORAGE_KEY = 'oteam_agent_skills';
+
+/** Read the persisted per-agent skill selection; corrupt storage reads as empty. */
+function readAgentSkillSelection(): Record<string, string[]> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(AGENT_SKILLS_STORAGE_KEY);
+    if (raw === null || raw === '') return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const selection: Record<string, string[]> = {};
+    for (const [agentId, ids] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(ids)) continue;
+      selection[agentId] = ids.filter(
+        (id): id is string => typeof id === 'string' && id !== '',
+      );
+    }
+    return selection;
+  } catch {
+    return {};
+  }
+}
+
+/** Persist the per-agent skill selection; storage failures are non-fatal. */
+function writeAgentSkillSelection(value: Record<string, string[]>): void {
+  try {
+    window.localStorage.setItem(AGENT_SKILLS_STORAGE_KEY, JSON.stringify(value));
+  } catch {
+    // Private-mode storage can throw; the in-memory selection still applies.
+  }
+}
 
 /** Chat content column: default ≈ 45 CJK chars at 14px (75% of the old 872px). */
 const DEFAULT_CONTENT_WIDTH = 654;
@@ -132,6 +167,8 @@ interface ChatPanelProps {
   user: User | null;
   onLogout: () => void;
   onUserUpdated: (user: User) => void;
+  /** Boot with the embedded skills view open (`/skills` route). */
+  initialSkillsOpen?: boolean;
 }
 
 export function ChatPanel({
@@ -139,10 +176,29 @@ export function ChatPanel({
   user,
   onLogout,
   onUserUpdated,
+  initialSkillsOpen = false,
 }: ChatPanelProps) {
   const { t, locale } = useI18n();
   const [agentId, setAgentId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Skills library rendered inside the chat content block (left nav stays visible).
+  const [skillsOpen, setSkillsOpen] = useState(initialSkillsOpen);
+
+  /** Open the embedded skills view and mirror the route as `/skills`. */
+  const openSkills = useCallback((): void => {
+    setSkillsOpen(true);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/skills') {
+      window.history.pushState({ skillsView: true }, '', '/skills');
+    }
+  }, []);
+
+  /** Close the embedded skills view and mirror the route back as `/chat`. */
+  const closeSkills = useCallback((): void => {
+    setSkillsOpen(false);
+    if (typeof window !== 'undefined' && window.location.pathname === '/skills') {
+      window.history.replaceState(null, '', '/chat');
+    }
+  }, []);
   const [collapsed, setCollapsed] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -183,6 +239,16 @@ export function ChatPanel({
   const [draggingConversationId, setDraggingConversationId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<Conversation | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [accessibleSkills, setAccessibleSkills] = useState<SkillSummary[]>([]);
+  const [skillsLoadFailed, setSkillsLoadFailed] = useState(false);
+  // Per-agent manual skill selection (composer), persisted in localStorage.
+  const [skillSelection, setSkillSelection] = useState<Record<string, string[]>>(
+    readAgentSkillSelection,
+  );
+  const manualSkillIds = useMemo(
+    () => skillSelection[agentId] ?? [],
+    [skillSelection, agentId],
+  );
   // Live message timestamps: assigned lazily during render into a ref (state
   // here would re-render on every stream chunk and can trip React's nested
   // update limit on long streams — "Maximum update depth exceeded").
@@ -232,6 +298,9 @@ export function ChatPanel({
   const workspaceRef = useRef<string | null>(activeWorkspaceId);
   const filesRef = useRef<ComposerFile[]>([]);
   const viewOptionsRef = useRef(viewOptions);
+  // Latest manual skill ids; the transport body reads this at send time.
+  const manualSkillIdsRef = useRef<string[]>(manualSkillIds);
+  manualSkillIdsRef.current = manualSkillIds;
   agentIdRef.current = agentId;
   workspaceRef.current = activeWorkspaceId;
   viewOptionsRef.current = viewOptions;
@@ -249,6 +318,27 @@ export function ChatPanel({
       }
     };
   }, []);
+
+  // Browser history: /skills shows the in-page library, /chat shows the chat.
+  useEffect(() => {
+    const onPopState = (): void => {
+      setSkillsOpen(window.location.pathname === '/skills');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  useEffect(() => {
+    if (!skillsOpen) return undefined;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape') return;
+      // Let nested dialogs (share / edit forms) consume Escape first.
+      if (document.querySelector('[role="dialog"]') !== null) return;
+      closeSkills();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [skillsOpen]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -276,6 +366,7 @@ export function ChatPanel({
             conversationId: conversationIdRef.current ?? undefined,
             model: modelRef.current || undefined,
             permission: permissionRef.current,
+            skillIds: manualSkillIdsRef.current,
             workspaceId: workspaceRef.current ?? undefined,
             token: getToken() ?? '',
             locale: localeRef.current,
@@ -454,6 +545,24 @@ export function ChatPanel({
     refreshProviders();
   }, [refreshProviders]);
 
+  // Skills available to the current user; reloaded whenever the library changes.
+  const loadSkills = useCallback((): void => {
+    api
+      .skills('all')
+      .then((list) => {
+        setAccessibleSkills(Array.isArray(list) ? list : []);
+        setSkillsLoadFailed(false);
+      })
+      .catch(() => {
+        // Keep the current list; the picker surfaces the load failure.
+        setSkillsLoadFailed(true);
+      });
+  }, []);
+
+  useEffect(() => {
+    loadSkills();
+  }, [loadSkills]);
+
   useEffect(() => {
     const handler = (): void => refreshProviders();
     window.addEventListener(MODELS_UPDATED_EVENT, handler);
@@ -527,6 +636,16 @@ export function ChatPanel({
       return;
     }
     applyPermission(mode);
+  }
+
+  /** Replace the current agent's manual skill selection and persist it. */
+  function updateManualSkills(ids: string[]): void {
+    const next = {
+      ...skillSelection,
+      [agentIdRef.current]: Array.from(new Set(ids.filter((id) => id !== ''))),
+    };
+    setSkillSelection(next);
+    writeAgentSkillSelection(next);
   }
 
   // Auto-grow the draft area: reset to zero first so shrinking is measured too.
@@ -773,6 +892,7 @@ export function ChatPanel({
   }
 
   async function selectConversation(id: string): Promise<void> {
+    closeSkills();
     const streamingId = streamingConversationIdRef.current;
     setConversationId(id);
     setMessages([]);
@@ -786,6 +906,7 @@ export function ChatPanel({
   }
 
   function resetNewChatState(): void {
+    closeSkills();
     setConversationId(null);
     setHistory([]);
     setMessages([]);
@@ -1617,6 +1738,42 @@ export function ChatPanel({
   );
   const attachmentWorkspaceId =
     conversationId === null ? activeWorkspaceId : (currentWorkspaceId ?? activeWorkspaceId);
+
+  // Skills the agent always receives for this id: globally published or a
+  // personal preset. Derived from the accessible list so stale ids drop out.
+  const autoSkillIds = useMemo(
+    () =>
+      accessibleSkills
+        .filter(
+          (skill) =>
+            skill.publishedAgentIds.includes(agentId) || skill.agentIds.includes(agentId),
+        )
+        .map((skill) => skill.id),
+    [accessibleSkills, agentId],
+  );
+
+  // Everything active for the next turn: automatic skills first, then the
+  // user's manual selection (accessible ids only), de-duplicated.
+  const activeSkillIds = useMemo(() => {
+    const accessible = new Set(accessibleSkills.map((skill) => skill.id));
+    const ids: string[] = [];
+    for (const id of autoSkillIds) {
+      if (!ids.includes(id)) ids.push(id);
+    }
+    for (const id of manualSkillIds) {
+      if (accessible.has(id) && !ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }, [accessibleSkills, autoSkillIds, manualSkillIds]);
+  const autoSkillIdSet = useMemo(() => new Set(autoSkillIds), [autoSkillIds]);
+  const activeSkills = useMemo(
+    () =>
+      activeSkillIds
+        .map((id) => accessibleSkills.find((skill) => skill.id === id))
+        .filter((skill): skill is SkillSummary => skill !== undefined),
+    [activeSkillIds, accessibleSkills],
+  );
+
   const selectedAgent = agents.find((agent) => agent.id === agentId);
 
   return (
@@ -1847,9 +2004,29 @@ export function ChatPanel({
         <div
           className={cn(
             'shrink-0',
-            collapsed ? 'flex flex-col items-center py-2' : 'p-2',
+            collapsed ? 'flex flex-col items-center gap-1 py-2' : 'space-y-1 p-2',
           )}
         >
+          {collapsed ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
+              onClick={openSkills}
+              aria-label={t('chat.skills')}
+              title={t('chat.skills')}
+            >
+              <Sparkles />
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              className="w-full justify-start hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
+              onClick={openSkills}
+            >
+              <Sparkles /> {t('chat.skills')}
+            </Button>
+          )}
           {collapsed ? (
             <Button
               variant="ghost"
@@ -2158,6 +2335,43 @@ export function ChatPanel({
                     ))}
                   </div>
                 ) : null}
+                {activeSkills.length > 0 ? (
+                  <div
+                    className="mb-2 flex flex-wrap items-center gap-1.5 pb-0.5 text-[11px] leading-4"
+                    data-active-skills
+                  >
+                    <span className="text-[#81858C] dark:text-[#ADB2B8]">
+                      {t('chat.skills')}
+                    </span>
+                    {activeSkills.map((skill) => {
+                      const automatic = autoSkillIdSet.has(skill.id);
+                      return (
+                        <span
+                          key={skill.id}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#F2F3F5] py-0.5 pl-1.5 pr-1 text-[#61666B] dark:bg-[#2C2C2E] dark:text-[#CFD3D6]"
+                        >
+                          <Sparkles className="size-3 shrink-0" strokeWidth={1.8} />
+                          <span className="max-w-[160px] truncate">{skill.name}</span>
+                          {automatic ? null : (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateManualSkills(
+                                  manualSkillIds.filter((id) => id !== skill.id),
+                                )
+                              }
+                              aria-label={`${t('chat.skills')} ${skill.name}`}
+                              title={`${t('chat.skills')} ${skill.name}`}
+                              className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                            >
+                              <X className="size-2.5" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 <textarea
                   ref={textareaRef}
                   value={input}
@@ -2197,6 +2411,14 @@ export function ChatPanel({
                     }}
                   />
                   <PermissionPicker value={permission} onChange={selectPermission} />
+                  <SkillPicker
+                    skills={accessibleSkills}
+                    agentId={agentId}
+                    value={manualSkillIds}
+                    onChange={updateManualSkills}
+                    onManage={openSkills}
+                    loadFailed={skillsLoadFailed}
+                  />
                 </div>
 
                 <div className="ml-auto flex min-w-0 items-center gap-6">
@@ -2238,6 +2460,15 @@ export function ChatPanel({
           </div>
         </footer>
       </main>
+
+      {skillsOpen ? (
+        <div
+          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
+          style={{ left: collapsed ? 56 : 256 }}
+        >
+          <SkillsEmbedded onExit={closeSkills} />
+        </div>
+      ) : null}
 
       <FilePreviewPanel target={previewFile} onClose={() => setPreviewFile(null)} />
 

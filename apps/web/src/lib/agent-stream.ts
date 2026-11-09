@@ -25,6 +25,8 @@ export interface AgentTurnRequest {
   permission?: PermissionMode;
   /** Workspace to attach when this turn creates a new conversation. */
   workspaceId?: string;
+  /** Skills selected in the composer for this turn. */
+  skillIds?: string[];
   message: string;
   history: { role: string; content: string }[];
   apiUrl: string;
@@ -68,6 +70,7 @@ export async function* streamAgentTurn(
         model: opts.model,
         permission: opts.permission,
         workspaceId: opts.workspaceId,
+        skillIds: opts.skillIds,
         message: opts.message,
         history: opts.history,
       }),

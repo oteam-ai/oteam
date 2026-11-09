@@ -92,6 +92,166 @@ export interface ModelProviderConfig {
   updatedAt: string;
 }
 
+/** How widely an installed skill is visible. */
+export type SkillVisibility = 'private' | 'team';
+
+/** Where an installed skill came from. */
+export type SkillSource = 'catalog' | 'custom' | 'skillhub' | 'skills-sh';
+
+/** Remote skill market that supplies the "Skill market" tab. */
+export type MarketSource = 'skillhub' | 'skills-sh';
+
+/**
+ * One skill offered by the remote market.
+ *
+ * `ref` is the stable remote identity: `<namespaceHandle>/<slug>` for SkillHub
+ * and `<owner>/<repo>/<skillId>` for skills.sh.
+ */
+export interface MarketSkillSummary {
+  source: MarketSource;
+  ref: string;
+  name: string;
+  description: string;
+  author: string | null;
+  /** Remote popularity counters (not always comparable between sources). */
+  installs: number | null;
+  /** Download counter when the source reports it (SkillHub). */
+  downloads: number | null;
+  category: string | null;
+  iconUrl: string | null;
+  /** Local skill id when the current user already installed this entry. */
+  localSkillId: string | null;
+}
+
+/** Market entry with the full SKILL.md fetched from the remote source. */
+export interface MarketSkillDetail extends MarketSkillSummary {
+  /** Complete SKILL.md (frontmatter + instructions). */
+  content: string;
+  /** Markdown instruction body, without the frontmatter. */
+  instructions: string;
+  tags: string[];
+  version: string | null;
+  homepage: string | null;
+}
+
+export interface MarketListResponse {
+  /** Market selected for this request (auto: zh → skillhub, en → skills-sh). */
+  source: MarketSource;
+  items: MarketSkillSummary[];
+  /** Total matching entries when the source reports it (otherwise items.length). */
+  total: number;
+  /** 1-based page number. */
+  page: number;
+  /** Page size requested for this page. */
+  pageSize: number;
+}
+
+/** One first-level category exposed by a market source. */
+export interface MarketCategory {
+  key: string;
+  /** Localized display name (Chinese source returns zh/en variants). */
+  name: string;
+}
+
+export interface MarketCategoryListResponse {
+  source: MarketSource;
+  items: MarketCategory[];
+}
+
+/** One colleague who installed a skill in the team library. */
+export interface TeamInstaller {
+  id: string;
+  name: string;
+  avatar: string | null;
+}
+
+/** A skill installed by at least one team member, grouped by its origin. */
+export interface TeamSkillSummary {
+  /** Group key: `skillhub:<ref>`, `skills-sh:<ref>`, `catalog:<id>` or `custom:<skillId>`. */
+  key: string;
+  name: string;
+  description: string;
+  source: SkillSource;
+  /** Remote/catalog identity, or null for user-authored skills. */
+  ref: string | null;
+  installers: TeamInstaller[];
+  installCount: number;
+  /** The current user's own copy, if any. */
+  mySkillId: string | null;
+  updatedAt: string;
+}
+
+export interface TeamSkillDetail extends TeamSkillSummary {
+  content: string;
+  instructions: string;
+  tags: string[];
+}
+
+/** Built-in marketplace entry. */
+export interface SkillCatalogEntry {
+  id: string;
+  /** Localized display title. */
+  name: string;
+  /** Localized routing description shown to the model and the user. */
+  description: string;
+  /** Category id: engineering | docs | research | productivity | data. */
+  category: string;
+  tags: string[];
+  version: string;
+  /** Whether the current user already installed this entry. */
+  installed: boolean;
+}
+
+/**
+ * An installed skill as shown in lists.
+ *
+ * Agents can be enabled for one user only ("personal preset") or published
+ * globally so every user of that agent receives the skill.
+ */
+export interface SkillSummary {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  source: SkillSource;
+  catalogId: string | null;
+  version: string;
+  tags: string[];
+  visibility: SkillVisibility;
+  ownerId: string;
+  ownerName: string;
+  /** `mine` when the current user owns it, `shared` when access is granted. */
+  scope: 'mine' | 'shared';
+  /** Agents this skill is enabled for the current user only (personal preset). */
+  agentIds: string[];
+  /** Agents this skill is globally published to (affects every user of the agent). */
+  publishedAgentIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Installed skill with instruction body and management data (detail response). */
+export interface Skill extends SkillSummary {
+  /** Markdown instruction body, without the SKILL.md frontmatter. */
+  instructions: string;
+  /** Rendered complete SKILL.md (frontmatter + instructions) for preview. */
+  content: string;
+  /** Users explicitly shared with (owner view only; empty otherwise). */
+  sharedUserIds: string[];
+  /** Whether the current user may edit/delete/share this skill. */
+  canManage: boolean;
+  /** Whether the current user may publish this skill to agents globally. */
+  canPublish: boolean;
+}
+
+/** A colleague selectable when sharing a skill. */
+export interface SkillColleague {
+  id: string;
+  name: string;
+  email: string;
+  avatar: string | null;
+}
+
 export type MessageRole = 'user' | 'assistant' | 'system';
 
 /**
@@ -133,6 +293,11 @@ export interface ChatRequest {
   model?: string;
   /** Permission mode for this turn; absent means the agent's configured default. */
   permission?: PermissionMode;
+  /**
+   * Skills explicitly selected by the user for this turn (composer picker).
+   * Agent presets and globally published skills are merged server-side.
+   */
+  skillIds?: string[];
   message: string;
   /** Optional prior turns sent by the client for context. */
   history?: { role: MessageRole; content: string }[];
@@ -187,6 +352,8 @@ export interface AgentTurnTrace {
   usage?: TokenUsage;
   /** Workspace files created or modified while the turn ran. */
   files?: ChangedFile[];
+  /** Skills that were active for this turn. */
+  skills?: { id: string; name: string }[];
   tools: AgentToolTrace[];
 }
 

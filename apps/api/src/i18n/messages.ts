@@ -47,6 +47,7 @@ export type MessageKey =
   | 'field.slug'
   | 'field.adapter'
   | 'field.description'
+  | 'field.category'
   | 'field.config'
   | 'field.enabled'
   | 'field.agentId'
@@ -57,7 +58,42 @@ export type MessageKey =
   | 'field.role'
   | 'field.content'
   | 'field.model'
-  | 'field.permission';
+  | 'field.permission'
+  | 'skill.notFound'
+  | 'skill.forbidden'
+  | 'skill.catalogNotFound'
+  | 'skill.alreadyInstalled'
+  | 'skill.slugTaken'
+  | 'skill.invalidSlug'
+  | 'skill.invalidDescription'
+  | 'skill.instructionsTooLong'
+  | 'skill.tagsTooLong'
+  | 'skill.createFailed'
+  | 'skill.updateFailed'
+  | 'skill.deleteFailed'
+  | 'skill.shareSelf'
+  | 'skill.userNotFound'
+  | 'skill.agentNotFound'
+  | 'skill.publishNeedsTeam'
+  | 'skill.invalidVisibility'
+  | 'field.visibility'
+  | 'field.tags'
+  | 'field.instructions'
+  | 'field.skillIds'
+  | 'field.userIds'
+  | 'field.agentIds'
+  | 'validation.matches'
+  | 'validation.arrayMaxSize'
+  | 'skill.marketUnavailable'
+  | 'skill.marketNotFound'
+  | 'skill.marketInstallFailed'
+  | 'skill.teamNotFound'
+  | 'skill.teamInstallFailed'
+  | 'field.source'
+  | 'field.ref'
+  | 'field.key'
+  | 'field.q'
+  | 'field.limit';
 
 export type TranslateFn = (
   key: MessageKey,
@@ -112,6 +148,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'field.slug': 'slug',
     'field.adapter': 'adapter',
     'field.description': 'description',
+    'field.category': 'category',
     'field.config': 'config',
     'field.enabled': 'enabled',
     'field.agentId': 'agentId',
@@ -123,6 +160,41 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'field.content': 'content',
     'field.model': 'model',
     'field.permission': 'permission mode',
+    'skill.notFound': 'skill not found',
+    'skill.forbidden': 'you cannot manage this skill',
+    'skill.catalogNotFound': 'skill catalog entry not found',
+    'skill.alreadyInstalled': 'this skill is already installed',
+    'skill.slugTaken': 'a skill with this slug already exists',
+    'skill.invalidSlug': 'skill slug is invalid',
+    'skill.invalidDescription': 'skill description is invalid',
+    'skill.instructionsTooLong': 'skill instructions are too long',
+    'skill.tagsTooLong': 'too many tags or a tag is too long',
+    'skill.createFailed': 'failed to create skill: {message}',
+    'skill.updateFailed': 'failed to update skill: {message}',
+    'skill.deleteFailed': 'failed to delete skill: {message}',
+    'skill.shareSelf': 'you cannot share a skill with yourself',
+    'skill.userNotFound': 'one or more users do not exist',
+    'skill.agentNotFound': 'one or more agents do not exist',
+    'skill.publishNeedsTeam': 'only team-visible skills can be published to agents',
+    'skill.invalidVisibility': 'skill visibility is invalid',
+    'field.visibility': 'visibility',
+    'field.tags': 'tags',
+    'field.instructions': 'instructions',
+    'field.skillIds': 'skill IDs',
+    'field.userIds': 'user IDs',
+    'field.agentIds': 'agent IDs',
+    'validation.matches': '{property} has an invalid format',
+    'validation.arrayMaxSize': '{property} must contain at most {max} items',
+    'skill.marketUnavailable': 'skill market is unavailable, please try again later',
+    'skill.marketNotFound': 'skill not found in the market',
+    'skill.marketInstallFailed': 'failed to install skill from the market: {message}',
+    'skill.teamNotFound': 'team skill not found',
+    'skill.teamInstallFailed': 'failed to install team skill: {message}',
+    'field.source': 'source',
+    'field.ref': 'skill reference',
+    'field.key': 'skill key',
+    'field.q': 'search query',
+    'field.limit': 'limit',
   },
   zh: {
     'auth.emailRegistered': '该邮箱已被注册',
@@ -171,6 +243,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'field.slug': 'slug',
     'field.adapter': 'adapter',
     'field.description': '描述',
+    'field.category': '分类',
     'field.config': 'config',
     'field.enabled': '启用状态',
     'field.agentId': '智能体 ID',
@@ -182,5 +255,40 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'field.title': '标题',
     'field.role': '角色',
     'field.content': '内容',
+    'skill.notFound': '技能不存在',
+    'skill.forbidden': '无权管理该技能',
+    'skill.catalogNotFound': '技能目录条目不存在',
+    'skill.alreadyInstalled': '该技能已安装',
+    'skill.slugTaken': '同名 slug 的技能已存在',
+    'skill.invalidSlug': '技能 slug 无效',
+    'skill.invalidDescription': '技能描述无效',
+    'skill.instructionsTooLong': '技能指令过长',
+    'skill.tagsTooLong': '技能标签数量或长度超出限制',
+    'skill.createFailed': '创建技能失败：{message}',
+    'skill.updateFailed': '更新技能失败：{message}',
+    'skill.deleteFailed': '删除技能失败：{message}',
+    'skill.shareSelf': '不能将技能分享给自己',
+    'skill.userNotFound': '一个或多个用户不存在',
+    'skill.agentNotFound': '一个或多个智能体不存在',
+    'skill.publishNeedsTeam': '只有团队可见的技能才能发布到智能体',
+    'skill.invalidVisibility': '技能可见性无效',
+    'field.visibility': '可见性',
+    'field.tags': '标签',
+    'field.instructions': '指令',
+    'field.skillIds': '技能 ID',
+    'field.userIds': '用户 ID',
+    'field.agentIds': '智能体 ID',
+    'validation.matches': '{property}格式不正确',
+    'validation.arrayMaxSize': '{property}最多包含 {max} 项',
+    'skill.marketUnavailable': '技能市场暂不可用，请稍后重试',
+    'skill.marketNotFound': '技能市场中不存在该技能',
+    'skill.marketInstallFailed': '从技能市场安装失败：{message}',
+    'skill.teamNotFound': '团队技能不存在',
+    'skill.teamInstallFailed': '安装团队技能失败：{message}',
+    'field.source': '来源',
+    'field.ref': '技能标识',
+    'field.key': '技能 key',
+    'field.q': '搜索关键词',
+    'field.limit': '数量上限',
   },
 };

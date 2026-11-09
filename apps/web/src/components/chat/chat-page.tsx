@@ -1,0 +1,84 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import type { Agent, User } from '@oteam/shared';
+import { BrandSplash } from '@/components/brand/brand-splash';
+import { ChatPanel } from '@/components/chat/chat-panel';
+import { api } from '@/lib/api';
+import { clearToken, getToken } from '@/lib/auth';
+import { useI18n } from '@/i18n';
+
+/** Keep the brand splash up long enough to read, even on a fast boot. */
+const MIN_SPLASH_MS = 900;
+
+export interface ChatPageProps {
+  /** Open the embedded skills view on first render (`/skills` route). */
+  initialSkillsOpen?: boolean;
+}
+
+/**
+ * Shared chat shell used by both `/chat` and `/skills`.
+ *
+ * The skills library is rendered inside the chat content area with the left
+ * navigation persistent; `/skills` simply boots the same shell with the view
+ * already open.
+ */
+export function ChatPage({ initialSkillsOpen = false }: ChatPageProps) {
+  const router = useRouter();
+  const { t } = useI18n();
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [user, setUser] = useState<User | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const [minElapsed, setMinElapsed] = useState(false);
+  const [splashVisible, setSplashVisible] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setMinElapsed(true), MIN_SPLASH_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!getToken()) {
+      router.replace('/login');
+      return;
+    }
+    Promise.all([api.agents(), api.me()])
+      .then(([agentsResult, meResult]) => {
+        setAgents(agentsResult);
+        setUser(meResult.user);
+      })
+      .catch(() => router.replace('/login'))
+      .finally(() => setLoaded(true));
+  }, [router]);
+
+  const ready = loaded && minElapsed;
+
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setTimeout(() => setSplashVisible(false), 300);
+    return () => window.clearTimeout(timer);
+  }, [ready]);
+
+  function handleLogout() {
+    void api.logout().finally(() => {
+      clearToken();
+      router.replace('/login');
+    });
+  }
+
+  return (
+    <>
+      {loaded ? (
+        <ChatPanel
+          agents={agents}
+          user={user}
+          onLogout={handleLogout}
+          onUserUpdated={setUser}
+          initialSkillsOpen={initialSkillsOpen}
+        />
+      ) : null}
+      {splashVisible ? <BrandSplash exiting={ready} label={t('chat.loading')} /> : null}
+    </>
+  );
+}

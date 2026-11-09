@@ -20,6 +20,10 @@ model User {
   sessions       Session[]
   conversations  Conversation[]
   workspaces     Workspace[]
+  skills         Skill[]            @relation("SkillOwner")
+  skillShares    SkillShare[]
+  skillBindings  AgentSkillBinding[]
+  skillPublishes AgentSkill[]        @relation("SkillPublisher")
 }
 
 model Workspace {
@@ -55,6 +59,8 @@ model Agent {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   conversations Conversation[]
+  personalSkills AgentSkillBinding[] @relation("AgentPersonalSkills")
+  globalSkills   AgentSkill[]        @relation("AgentGlobalSkills")
 }
 
 model Conversation {
@@ -102,4 +108,83 @@ model ModelProvider {
   enabled   Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// A skill installed by one user from the built-in catalog or authored
+/// manually. The instruction body is stored here; the generated SKILL.md file
+/// lives at `$OTEAM_HOME/skills/<ownerId>/<slug>/SKILL.md`.
+model Skill {
+  id           String   @id @default(cuid())
+  ownerId      String
+  owner        User     @relation("SkillOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  /// ASCII kebab-case identifier, unique per owner, immutable after creation.
+  slug         String
+  /// Display title (may be non-ASCII).
+  name         String
+  description  String   @default("")
+  /// Markdown instruction body without frontmatter.
+  instructions String
+  /// "catalog" for built-in marketplace installs, "custom" for user-authored.
+  source       String   @default("custom")
+  /// Built-in catalog entry id (used to detect an existing install).
+  catalogId    String?
+  version      String   @default("1.0.0")
+  /// JSON-encoded string[].
+  tags         String   @default("[]")
+  /// "private" or "team".
+  visibility   String   @default("private")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  shares           SkillShare[]
+  personalBindings AgentSkillBinding[]
+  globalPublishes  AgentSkill[]
+
+  @@unique([ownerId, slug])
+  @@unique([ownerId, catalogId])
+  @@index([visibility])
+}
+
+/// Grants one colleague access to a skill without making it team-wide.
+model SkillShare {
+  id        String   @id @default(cuid())
+  skillId   String
+  skill     Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([skillId, userId])
+  @@index([userId])
+}
+
+/// Personal agent preset: enables a skill for one user when chatting with one
+/// agent, without affecting other users of the same agent.
+model AgentSkillBinding {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentId   String
+  agent     Agent    @relation("AgentPersonalSkills", fields: [agentId], references: [id], onDelete: Cascade)
+  skillId   String
+  skill     Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, agentId, skillId])
+  @@index([userId, agentId])
+}
+
+/// Global publication: enables a skill for every user of an agent. Requires the
+/// skill to be team-visible and is managed by the skill owner or an admin.
+model AgentSkill {
+  id            String   @id @default(cuid())
+  agentId       String
+  agent         Agent    @relation("AgentGlobalSkills", fields: [agentId], references: [id], onDelete: Cascade)
+  skillId       String
+  skill         Skill    @relation(fields: [skillId], references: [id], onDelete: Cascade)
+  publishedById String
+  publishedBy   User     @relation("SkillPublisher", fields: [publishedById], references: [id], onDelete: Cascade)
+  createdAt     DateTime @default(now())
+
+  @@unique([agentId, skillId])
+  @@index([skillId])
 }

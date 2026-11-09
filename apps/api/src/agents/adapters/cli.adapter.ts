@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChatStreamEvent } from '@oteam/shared';
 import type { TranslateFn } from '../../i18n/messages';
 import type { AgentAdapter, AgentRunContext } from './agent-adapter';
+import { formatSkillPreamble } from './skill-prompt';
 
 interface CliConfig {
   command: string;
@@ -32,7 +33,10 @@ export class CliAdapter implements AgentAdapter {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
 
-    child.stdin.write(`${context.message}\n`);
+    const prompt = [formatSkillPreamble(context.skills ?? []), context.message]
+      .filter((part) => part !== '')
+      .join('\n\n');
+    child.stdin.write(`${prompt}\n`);
     child.stdin.end();
 
     const closed = new Promise<number | null>((resolve) =>

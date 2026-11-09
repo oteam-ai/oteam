@@ -11,6 +11,17 @@ export interface AgentModelSelection {
   models: ModelDefinition[];
 }
 
+/** One skill activated for a chat turn. */
+export interface AgentSkillRef {
+  id: string;
+  name: string;
+  description: string;
+  /** Absolute skill directory containing SKILL.md. */
+  dir: string;
+  /** Generated SKILL.md content (frontmatter + instructions). */
+  content: string;
+}
+
 export interface AgentRunContext {
   agentId: string;
   agentSlug: string;
@@ -21,6 +32,8 @@ export interface AgentRunContext {
   model?: AgentModelSelection;
   /** Permission chosen in the composer for this turn. */
   permission?: PermissionMode;
+  /** Skills enabled for this turn (composer picks, presets, global publishes). */
+  skills?: AgentSkillRef[];
 }
 
 /**

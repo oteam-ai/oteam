@@ -7,6 +7,8 @@ import type {
 import { AgentGateway } from '../agents/gateway/agent-gateway';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
+import type { ResolvedSkill } from '../skills/skills.service';
+import { SkillsService } from '../skills/skills.service';
 import { ChatGateway } from './chat.gateway';
 import { applyTraceEvent, createTurnTrace } from './trace';
 import { diffWorkspaceSnapshots, snapshotWorkspace } from './workspace-snapshot';
@@ -16,6 +18,7 @@ export class ChatService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly agents: AgentGateway,
+    private readonly skills: SkillsService,
     private readonly i18n: I18nService,
     private readonly gateway: ChatGateway,
   ) {}
@@ -53,6 +56,16 @@ export class ChatService {
 
     const model = await this.resolveModel(dto.model);
 
+    let skills: ResolvedSkill[] = [];
+    try {
+      skills = await this.skills.resolveForTurn(userId, agent.id, dto.skillIds ?? []);
+    } catch (err) {
+      console.warn(
+        '[chat] failed to resolve skills:',
+        err instanceof Error ? err.message : String(err),
+      );
+    }
+
     let config: Record<string, unknown> = {};
     try {
       config = JSON.parse(agent.config) as Record<string, unknown>;
@@ -75,6 +88,7 @@ export class ChatService {
       config,
       model,
       permission: dto.permission,
+      skills: skills.map((skill) => ({ ...skill })),
     };
 
     yield {
@@ -96,6 +110,9 @@ export class ChatService {
     let buffer = '';
     const startedAt = Date.now();
     let trace = createTurnTrace(startedAt);
+    if (skills.length > 0) {
+      trace.skills = skills.map((skill) => ({ id: skill.id, name: skill.name }));
+    }
 
     try {
       for await (const event of stream) {

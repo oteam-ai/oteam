@@ -25,6 +25,14 @@ export function getUserHome(userId: string): string {
 }
 
 /**
+ * Root of the skill store: `$OTEAM_HOME/skills`. Each installed skill owns
+ * `skills/<ownerId>/<slug>/SKILL.md`.
+ */
+export function getSkillsHome(): string {
+  return join(getOteamHome(), 'skills');
+}
+
+/**
  * Prisma reads DATABASE_URL when the client is constructed, i.e. before the
  * Nest container wires providers. Default it to $OTEAM_HOME/oteam.db early
  * in bootstrap; an explicitly provided DATABASE_URL wins (Prisma CLI use).

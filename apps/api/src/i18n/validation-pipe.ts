@@ -15,6 +15,8 @@ const CONSTRAINT_KEYS: Record<string, MessageKey> = {
   isObject: 'validation.isObject',
   isArray: 'validation.isArray',
   isIn: 'validation.isIn',
+  matches: 'validation.matches',
+  arrayMaxSize: 'validation.arrayMaxSize',
 };
 
 const FIELD_KEYS: Record<string, MessageKey> = {
@@ -35,6 +37,17 @@ const FIELD_KEYS: Record<string, MessageKey> = {
   title: 'field.title',
   role: 'field.role',
   content: 'field.content',
+  visibility: 'field.visibility',
+  tags: 'field.tags',
+  instructions: 'field.instructions',
+  skillIds: 'field.skillIds',
+  userIds: 'field.userIds',
+  agentIds: 'field.agentIds',
+  source: 'field.source',
+  ref: 'field.ref',
+  key: 'field.key',
+  q: 'field.q',
+  limit: 'field.limit',
 };
 
 function fieldName(i18n: I18nService, property: string): string {

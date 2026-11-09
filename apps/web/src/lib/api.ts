@@ -2,9 +2,20 @@ import type {
   Agent,
   AuthResponse,
   Conversation,
+  MarketCategoryListResponse,
+  MarketListResponse,
+  MarketSkillDetail,
+  MarketSource,
   Message,
   ModelDefinition,
   ModelProviderConfig,
+  Skill,
+  SkillCatalogEntry,
+  SkillColleague,
+  SkillSummary,
+  SkillVisibility,
+  TeamSkillDetail,
+  TeamSkillSummary,
   User,
   Workspace,
   WorkspaceFile,
@@ -186,4 +197,110 @@ export const api = {
       `/conversations/${encodeURIComponent(id)}/fork`,
       { method: 'POST' },
     ),
+  skillCatalog: () => request<SkillCatalogEntry[]>('/skills/catalog'),
+  skillCatalogDetail: (catalogId: string) =>
+    request<SkillCatalogEntry & { content: string }>(
+      `/skills/catalog/${encodeURIComponent(catalogId)}`,
+    ),
+  installSkill: (catalogId: string) =>
+    request<Skill>(`/skills/catalog/${encodeURIComponent(catalogId)}/install`, {
+      method: 'POST',
+    }),
+  skills: (scope: 'all' | 'mine' | 'shared' = 'all') =>
+    request<SkillSummary[]>(`/skills?scope=${scope}`),
+  skill: (id: string) => request<Skill>(`/skills/${encodeURIComponent(id)}`),
+  createSkill: (data: {
+    name: string;
+    slug: string;
+    description: string;
+    instructions: string;
+    tags: string[];
+    visibility: SkillVisibility;
+  }) =>
+    request<Skill>('/skills', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateSkill: (
+    id: string,
+    data: {
+      name?: string;
+      description?: string;
+      instructions?: string;
+      tags?: string[];
+      visibility?: SkillVisibility;
+    },
+  ) =>
+    request<Skill>(`/skills/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteSkill: (id: string) =>
+    request<{ ok: boolean }>(`/skills/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  setSkillShares: (id: string, userIds: string[]) =>
+    request<Skill>(`/skills/${encodeURIComponent(id)}/shares`, {
+      method: 'PUT',
+      body: JSON.stringify({ userIds }),
+    }),
+  setSkillAgents: (id: string, agentIds: string[]) =>
+    request<Skill>(`/skills/${encodeURIComponent(id)}/agents`, {
+      method: 'PUT',
+      body: JSON.stringify({ agentIds }),
+    }),
+  setSkillPublish: (id: string, agentIds: string[]) =>
+    request<Skill>(`/skills/${encodeURIComponent(id)}/publish`, {
+      method: 'PUT',
+      body: JSON.stringify({ agentIds }),
+    }),
+  skillColleagues: () => request<SkillColleague[]>('/skills/colleagues'),
+  skillMarket: (opts?: {
+    q?: string;
+    limit?: number;
+    source?: MarketSource;
+    category?: string;
+    sortBy?: string;
+    page?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (opts?.q !== undefined && opts.q !== '') params.set('q', opts.q);
+    if (opts?.limit !== undefined) params.set('limit', String(opts.limit));
+    if (opts?.source !== undefined) params.set('source', opts.source);
+    if (opts?.category !== undefined && opts.category !== '') {
+      params.set('category', opts.category);
+    }
+    if (opts?.sortBy !== undefined && opts.sortBy !== '') {
+      params.set('sortBy', opts.sortBy);
+    }
+    if (opts?.page !== undefined && opts.page > 1) {
+      params.set('page', String(opts.page));
+    }
+    const query = params.toString();
+    return request<MarketListResponse>(`/skills/market${query === '' ? '' : `?${query}`}`);
+  },
+  skillMarketCategories: (source?: MarketSource) => {
+    const query = source === undefined ? '' : `?source=${encodeURIComponent(source)}`;
+    return request<MarketCategoryListResponse>(`/skills/market/categories${query}`);
+  },
+  skillMarketDetail: (source: MarketSource, ref: string) =>
+    request<MarketSkillDetail>(
+      `/skills/market/detail?source=${encodeURIComponent(source)}&ref=${encodeURIComponent(ref)}`,
+    ),
+  installMarketSkill: (source: MarketSource, ref: string) =>
+    request<Skill>('/skills/market/install', {
+      method: 'POST',
+      body: JSON.stringify({ source, ref }),
+    }),
+  teamSkills: (q?: string) => {
+    const query = q !== undefined && q !== '' ? `?q=${encodeURIComponent(q)}` : '';
+    return request<TeamSkillSummary[]>(`/skills/team${query}`);
+  },
+  teamSkill: (key: string) =>
+    request<TeamSkillDetail>(`/skills/team/detail?key=${encodeURIComponent(key)}`),
+  installTeamSkill: (key: string) =>
+    request<Skill>('/skills/team/install', {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+    }),
 };

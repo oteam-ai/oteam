@@ -15,6 +15,7 @@ import type {
 } from '@oteam/shared';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
@@ -57,6 +58,13 @@ class ChatStreamDto {
   @IsOptional()
   @IsIn([...PERMISSION_MODES])
   permission?: PermissionMode;
+
+  /** Skills picked in the composer for this turn. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  skillIds?: string[];
 
   @IsString()
   message!: string;
@@ -107,6 +115,7 @@ export class ChatController {
       workspaceId: dto.workspaceId,
       model: dto.model,
       permission: dto.permission,
+      skillIds: dto.skillIds,
       message: dto.message,
       history: (dto.history ?? []).map((h) => ({
         role: h.role as MessageRole,

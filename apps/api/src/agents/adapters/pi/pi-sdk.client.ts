@@ -90,6 +90,7 @@ interface PiSdk {
     cwd: string;
     agentDir?: string;
     extensionFactories?: PiExtensionFactory[];
+    additionalSkillPaths?: string[];
     noExtensions?: boolean;
   }) => unknown;
   getAgentDir?: () => string;
@@ -162,14 +163,18 @@ export class PiSdkClient {
 
   async createSession(
     options: CreateAgentSessionOptions,
-    approval?: { factory: PiExtensionFactory },
-  ): Promise<{ session: AgentSession; approvalGate: boolean }> {
+    resources?: {
+      extensionFactories?: PiExtensionFactory[];
+      skillPaths?: string[];
+    },
+  ): Promise<{ session: AgentSession; resourcesApplied: boolean }> {
     const sdk = await this.load();
     const sessionManager = sdk.SessionManager.inMemory(options.cwd);
 
+    const extensionFactories = resources?.extensionFactories ?? [];
+    const skillPaths = resources?.skillPaths ?? [];
     let resourceLoader: unknown;
-    let approvalGate = false;
-    if (approval) {
+    if (extensionFactories.length > 0 || skillPaths.length > 0) {
       if (typeof sdk.DefaultResourceLoader !== 'function') {
         throw new Error('Pi SDK does not support resource loaders');
       }
@@ -180,14 +185,14 @@ export class PiSdkClient {
       const loader = new sdk.DefaultResourceLoader({
         cwd: options.cwd ?? process.cwd(),
         agentDir,
-        extensionFactories: [approval.factory],
+        ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
+        ...(skillPaths.length > 0 ? { additionalSkillPaths: skillPaths } : {}),
       }) as { reload(options?: unknown): Promise<void> };
       // The SDK only reloads its own DefaultResourceLoader; a caller-supplied
-      // loader must be reloaded explicitly or the inline extension factory is
-      // never invoked (which silently disabled the approval gate).
+      // loader must be reloaded explicitly or the inline extension factory and
+      // the additional skill directories are never picked up.
       await loader.reload();
       resourceLoader = loader;
-      approvalGate = true;
     }
 
     const result = await sdk.createAgentSession({
@@ -198,7 +203,10 @@ export class PiSdkClient {
     if (!result.session) {
       throw new Error('Pi SDK returned no agent session');
     }
-    return { session: result.session, approvalGate };
+    return {
+      session: result.session,
+      resourcesApplied: resourceLoader !== undefined,
+    };
   }
 
   /**

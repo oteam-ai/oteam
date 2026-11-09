@@ -20,12 +20,13 @@ oteam/
 │   │   └── src/
 │   │       ├── auth/         # authentication (session tokens)
 │   │       ├── agents/       # agent management + AgentGateway + adapters (cli / pi)
+│   │       ├── skills/       # skills: built-in catalog, install, sharing, per-turn activation
 │   │       ├── conversations/# conversations and messages
 │   │       └── chat/         # SSE streaming + WebSocket gateway
 │   └── web/          # Next.js frontend
 │       └── src/
 │           ├── app/          # pages + /api/chat streaming proxy
-│           ├── components/   # ui / chat components
+│           ├── components/   # ui / chat / skills components
 │           └── lib/          # api client, agent model provider, etc.
 └── packages/shared/  # shared types between frontend and backend
 ```
@@ -80,12 +81,26 @@ through `WEB_ORIGIN` in `apps/api/.env`.
 
 CLI agents require the corresponding command to be installed on the backend machine, together with the required credentials (e.g. `CODEBOX` / `OPENAI_API_KEY` environment variables). The Pi agent loads `@earendil-works/pi-coding-agent` dynamically through `apps/api/src/agents/adapters/pi/pi-sdk.client.ts`, preferring the `PI_SDK_PATH` environment variable or the installed `pi` command to locate the SDK. The adapter contract lives in `apps/api/src/agents/adapters/agent-adapter.ts`, where HTTP / MCP and other integrations can be added.
 
+## Skills
+
+Skills are reusable task instructions that follow the [Agent Skills](https://agentskills.io/specification) standard (a directory with `SKILL.md`). Clicking Skills in the left navigation opens the skill library **inside the chat content block** (the left navigation stays visible and the address bar updates to `/skills`), with list and detail views split into three tabs. `/skills` can be opened or refreshed directly; pressing Esc, selecting a conversation or using the browser Back button returns to `/chat`:
+
+- **Skill market**: a source selector in the top-right corner switches between [SkillHub.cn](https://skillhub.cn) (Tencent's ClawHub mirror) and [skills.sh](https://skills.sh) (Vercel's Agent Skills directory). The default follows the UI language — Chinese defaults to SkillHub.cn, any other language defaults to skills.sh — and can be changed at any time. **SkillHub.cn supports 13 first-level category filters** (All, Office Efficiency, Content Creation, Development, Data Analysis, …) that combine with keyword search; skills.sh has no categories. Search and **sort pills** (last updated / downloads / stars / installs / best match, styled like the category filters); the list loads 30 cards per page and **automatically fetches the next page at 75% scroll** (infinite scroll), with the **total count shown on the "Skill market" tab** (values over 1000 use K with one rounded decimal); each market card shows its download count in the **bottom-right** corner (icon only when the count is zero) and turns it into a black "download icon + Install" button on hover; installed entries are marked and written to disk.
+- **Team skills**: every skill installed by a team member appears here (private custom skills excluded) with installer avatars and installation counts; open the detail page and install your own copy.
+- **Mine**: everything I installed or authored, with create, edit, delete, share with colleagues, personal agent presets, global publication and content copy.
+- **Detail**: the content block switches to a detail view with a back link; market/team skills show source, author, installs and the rendered `SKILL.md`; your own skills expose the full management actions (edit/delete/share/agent presets/global publish/use in chat). Press Esc or click a conversation in the left navigation to return to chat.
+- **Install & use**: instruction bodies live at `$OTEAM_HOME/skills/<ownerId>/<slug>/SKILL.md` and are recorded in the `Skill` table (market skills keep their remote identity in `source` + `catalogId` so installs can be grouped per team). Each skill can be enabled for several agents — ① a personal agent preset only affects the current user; ② a global publication affects every user of that agent (requires team visibility; performed by the owner or an admin). A composer picker can also select skills for a single turn and sends them as `ChatRequest.skillIds`.
+- **Agent integration**: the pi adapter loads skills natively through `DefaultResourceLoader.additionalSkillPaths` (the name/description appear in the system prompt and the model reads `SKILL.md` on demand); CLI adapters (codex/opencode) receive the instructions through prompt injection. If the pi SDK lacks resource-loader support the adapter falls back to prompt injection.
+
+The remote market is fetched server-side (SkillHub API / skills.sh) with a 5–10 minute in-memory cache, 10s timeouts, 2MB/8MB response caps, and a fixed host allowlist. The **official skills.sh API** (https://www.skills.sh/docs/api, requires a Vercel OIDC token) is enabled with the `SKILLS_SH_API_TOKEN` or `VERCEL_OIDC_TOKEN` environment variable: with a token the English market uses the official `/api/v1/skills` list/search/detail (including the `SKILL.md` snapshot); without a token (or when the API is unavailable) it falls back to the public search/leaderboard + GitHub raw. Related tables: `Skill`, `SkillShare`, `AgentSkillBinding` (personal preset), `AgentSkill` (global publication). Run `pnpm db:push` after upgrading (additive tables only).
+
 ## Main API
 
 - `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
 - `GET /api/agents`, `POST /api/agents`
 - `GET /api/conversations`, `POST /api/conversations`, `GET /api/conversations/:id`
 - `POST /api/chat/stream` (SSE, authenticated; the frontend proxies through `/api/chat` with the Vercel AI SDK)
+- Skills: `GET /api/skills/market`, `GET /api/skills/market/detail`, `POST /api/skills/market/install`, `GET /api/skills/team`, `GET /api/skills/team/detail`, `POST /api/skills/team/install`, `GET /api/skills/catalog`, `POST /api/skills/catalog/:id/install`, `GET /api/skills?scope=all|mine|shared`, `POST /api/skills`, `GET/PATCH/DELETE /api/skills/:id`, `PUT /api/skills/:id/shares`, `PUT /api/skills/:id/agents` (personal preset), `PUT /api/skills/:id/publish` (global publication), `GET /api/skills/colleagues`
 - WebSocket: `/ws`, room `conversation:<id>`, event `chat:event`
 
 ## Architecture Decisions (Current Assumptions)
@@ -101,3 +116,5 @@ CLI agents require the corresponding command to be installed on the backend mach
 - Conversation history currently loads as static messages at the top of a new chat and is not yet fully merged into the `useChat` streaming state.
 - The WebSocket connection does not yet authenticate tokens; production should validate at the handshake stage.
 - The CLI adapter does not yet implement timeout/cancellation/streaming JSON parsing and should be refined per each agent's output protocol.
+- Skills are instruction-only: remote marketplace/URL imports, multi-file skill bundles (scripts/references/assets), version upgrades and review workflows are out of scope. Commands requested by a skill still run under the agent's existing permission mode and approval gate.
+- The chat UI currently has no agent switcher (it defaults to pi); skill bindings/publications apply to whichever agent a conversation uses, and switching to codex/opencode requires the API or a future agent selector.
