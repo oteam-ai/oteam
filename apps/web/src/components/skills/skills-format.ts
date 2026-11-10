@@ -32,6 +32,21 @@ export function formatTotalCount(value: number): string {
   return String(Math.round(value));
 }
 
+/** Locale-aware compact metric: zh uses 万/亿, en uses K/M/B. */
+export function formatMetricCount(
+  value: number | null,
+  locale: 'zh' | 'en',
+): string | null {
+  if (value === null || !Number.isFinite(value) || value < 0) return null;
+  if (locale === 'zh') {
+    if (value >= 100_000_000) return `${trim(value / 100_000_000)}亿`;
+    if (value >= 10_000) return `${trim(value / 10_000)}万`;
+    return String(Math.round(value));
+  }
+  if (value >= 1_000_000_000) return `${trim(value / 1_000_000_000)}B`;
+  return formatInstallCount(value);
+}
+
 /** Compact remote install counter: 1200 → 1.2K, 3400000 → 3.4M. */
 export function formatInstallCount(value: number | null): string | null {
   if (value === null || !Number.isFinite(value) || value < 0) return null;

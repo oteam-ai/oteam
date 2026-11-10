@@ -10,18 +10,22 @@ import type {
 } from '@oteam/shared';
 import {
   ArrowLeft,
+  BadgeCheck,
+  Building2,
   Check,
   ChevronDown,
+  CircleGauge,
   ChevronRight,
   Copy,
   Download,
   FileText,
   Folder,
-  Globe,
   History,
+  Info,
   Loader2,
   ShieldAlert,
-  User,
+  Sparkles,
+  Star,
 } from 'lucide-react';
 import { Markdown } from '@/components/chat/markdown';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -35,6 +39,8 @@ import { SkillsPageHeader } from './skills-page-header';
 import {
   errorMessage,
   formatInstallCount,
+  formatMetricCount,
+  formatTotalCount,
 } from './skills-format';
 
 type DetailTab = 'overview' | 'files' | 'versions';
@@ -213,6 +219,8 @@ export function MarketSkillDetailPage({
   const [copied, setCopied] = useState(false);
   const [downloadingVersion, setDownloadingVersion] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState('');
+  const [downloadingZip, setDownloadingZip] = useState(false);
+  const [zipError, setZipError] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [nonce, setNonce] = useState(0);
@@ -290,18 +298,12 @@ export function MarketSkillDetailPage({
     [detail],
   );
 
-  // Reset the file view whenever a different skill loads: top-level folders
-  // start expanded, deeper ones collapsed.
+  // Reset the file view whenever a different skill loads; all folders are
+  // collapsed by default until the user expands them.
   useEffect(() => {
     setSelectedFile(null);
-    setExpandedDirs(
-      new Set(
-        fileTree
-          .filter((node) => node.children.length > 0)
-          .map((node) => node.path),
-      ),
-    );
-  }, [fileTree]);
+    setExpandedDirs(new Set());
+  }, [detail]);
 
   function toggleDir(path: string): void {
     setExpandedDirs((prev) => {
@@ -335,6 +337,19 @@ export function MarketSkillDetailPage({
     if (!ok) return;
     setCopied(true);
     window.setTimeout(() => setCopied(false), 2000);
+  }
+
+  async function downloadZip(): Promise<void> {
+    if (source === null || skillRef === null || downloadingZip) return;
+    setDownloadingZip(true);
+    setZipError('');
+    try {
+      await api.downloadMarketSkill(source, skillRef, detail?.version ?? undefined);
+    } catch (err) {
+      setZipError(errorMessage(err, t('skills.versions.downloadFailed')));
+    } finally {
+      setDownloadingZip(false);
+    }
   }
 
   async function downloadVersion(version: string): Promise<void> {
@@ -392,13 +407,18 @@ export function MarketSkillDetailPage({
             </Button>
           </div>
         ) : detail !== null ? (
-          <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10">
-            <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:gap-10">
+            <div className="min-w-0 flex-1">
+            <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-semibold sm:text-2xl">{detail.name}</h1>
                 <SkillSourceBadge source={detail.source} />
               </div>
-              <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+            </div>
+
+            {/* 概述 → 技能提示 → 标签，安装模块与概述顶部齐平。 */}
+            <div className="mt-3 min-w-0">
+              <p className="text-sm leading-relaxed text-muted-foreground">
                 {detail.description}
               </p>
               {detail.tags.length > 0 || detail.version !== null ? (
@@ -418,81 +438,13 @@ export function MarketSkillDetailPage({
                   ) : null}
                 </div>
               ) : null}
-            </div>
-
-            <aside className="flex flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:self-start lg:sticky lg:top-2">
-              <section className="rounded-2xl border bg-card p-5">
-                {installedId !== null ? (
-                  <Link
-                    href={`/skills/mine/${encodeURIComponent(installedId)}`}
-                    className={cn(buttonVariants({ size: 'sm' }), 'w-full justify-center gap-1.5')}
-                  >
-                    <Check className="size-3.5" />
-                    {t('skills.installed')}
-                  </Link>
-                ) : (
-                  <Button
-                    type="button"
-                    className="w-full justify-center gap-2"
-                    disabled={installing}
-                    onClick={() => void install()}
-                  >
-                    {installing ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : (
-                      <Download className="size-4" />
-                    )}
-                    {installing ? t('skills.installing') : t('skills.install')}
-                  </Button>
-                )}
-                {installed ? (
-                  <p className="mt-2 text-center text-[11px] text-green-600 dark:text-green-400">
-                    {t('skills.installSuccess')}
-                  </p>
-                ) : null}
-                {installError !== '' ? (
-                  <p className="mt-2 text-center text-[11px] text-destructive">
-                    {installError}
-                  </p>
-                ) : null}
-
-                <div className="mt-4 space-y-2 text-xs text-muted-foreground">
-                  {detail.author !== null ? (
-                    <div className="flex items-center gap-2">
-                      <User className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span className="shrink-0">{t('skills.market.author')}</span>
-                      <span className="min-w-0 truncate">{detail.author}</span>
-                    </div>
-                  ) : null}
-                  {installs !== null ? (
-                    <div className="flex items-center gap-2">
-                      <Download className="size-3.5 shrink-0" aria-hidden="true" />
-                      <span>{t('skills.market.installs', { count: installs })}</span>
-                    </div>
-                  ) : null}
-                  {detail.homepage !== null ? (
-                    <div className="flex items-center gap-2">
-                      <Globe className="size-3.5 shrink-0" aria-hidden="true" />
-                      <a
-                        href={detail.homepage}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline underline-offset-2 hover:text-foreground"
-                      >
-                        {t('skills.market.homepage')}
-                      </a>
-                    </div>
-                  ) : null}
-                </div>
-              </section>
-
-              <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
                 <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
                 <span>{t('skills.warning')}</span>
               </div>
-            </aside>
+            </div>
 
-            <section className="min-w-0 lg:col-start-1 lg:row-start-2">
+            <section className="mt-6 min-w-0">
               <div className="flex items-center gap-5 border-b">
                 <button
                   type="button"
@@ -535,11 +487,12 @@ export function MarketSkillDetailPage({
                   </button>
                 ) : null}
               </div>
+            </section>
 
+
+            <section className="min-w-0 mt-6">
               {tab === 'overview' ? (
-                <div className="pt-5">
-                  <Markdown content={detail.instructions} className="text-sm" />
-                </div>
+                <Markdown content={detail.instructions} className="text-sm [&>*:first-child]:mt-0" />
               ) : tab === 'files' ? (
                 detail.files !== null && detail.files.length > 0 ? (
                   selectedFile !== null ? (
@@ -589,7 +542,7 @@ export function MarketSkillDetailPage({
                       )}
                     </div>
                   ) : (
-                    <div className="mt-4 overflow-hidden rounded-2xl border bg-card">
+                    <div className="overflow-hidden rounded-2xl border bg-card">
                       <p className="border-b px-4 py-2.5 text-xs text-muted-foreground">
                         {t('skills.files.total', { count: detail.files.length })}
                       </p>
@@ -670,6 +623,167 @@ export function MarketSkillDetailPage({
                 </p>
               )}
             </section>
+            </div>
+
+            <aside className="flex flex-col gap-3 lg:w-[340px] lg:shrink-0 lg:sticky lg:top-[72px]">
+              <div className="flex flex-col">
+                {installedId !== null ? (
+                  <Link
+                    href={`/skills/mine/${encodeURIComponent(installedId)}`}
+                    className={cn(
+                      buttonVariants({ size: 'default' }),
+                      'w-full justify-center gap-2 rounded-xl',
+                    )}
+                  >
+                    <Check className="size-3.5" />
+                    {t('skills.installed')}
+                  </Link>
+                ) : (
+                  <Button
+                    type="button"
+                    className="w-full justify-center gap-2 rounded-xl"
+                    disabled={installing}
+                    onClick={() => void install()}
+                  >
+                    {installing ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <Download className="size-4" />
+                    )}
+                    {installing ? t('skills.installing') : t('skills.install')}
+                  </Button>
+                )}
+                {installed ? (
+                  <p className="mt-2 text-center text-[11px] text-green-600 dark:text-green-400">
+                    {t('skills.installSuccess')}
+                  </p>
+                ) : null}
+                {installError !== '' ? (
+                  <p className="mt-2 text-center text-[11px] text-destructive">
+                    {installError}
+                  </p>
+                ) : null}
+              </div>
+
+              {detail.source === 'skillhub' ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="w-full justify-center gap-2 rounded-xl border-[0.5px] border-[#D9DCE1] bg-transparent shadow-none dark:border-[#43454A]"
+                  disabled={downloadingZip}
+                  onClick={() => void downloadZip()}
+                >
+                  {downloadingZip ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <Download className="size-4" />
+                  )}
+                  {t('skills.market.downloadZip')}
+                </Button>
+              ) : null}
+              {zipError !== '' ? (
+                <p className="text-xs text-destructive">{zipError}</p>
+              ) : null}
+
+              <section className="rounded-2xl border bg-card p-6">
+                <div className="flex flex-col gap-4">
+                  {detail.tokenEstimate !== null ? (
+                    <div className="flex items-center gap-3">
+                      <CircleGauge
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium leading-[22px] text-foreground">
+                          {formatTotalCount(detail.tokenEstimate)}
+                        </span>
+                        <span className="text-sm leading-[22px] text-black/25 dark:text-white/30">
+                          {t('skills.market.tokensLabel')}
+                        </span>
+                        <button
+                          type="button"
+                          title={t('skills.market.tokensHint')}
+                          aria-label={t('skills.market.tokensHint')}
+                          className="inline-flex size-3.5 items-center justify-center text-black/35 transition-colors hover:text-black/55 dark:text-white/35 dark:hover:text-white/55"
+                        >
+                          <Info className="size-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {detail.downloads !== null ? (
+                    <div className="flex items-center gap-3">
+                      <Download
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium leading-[22px] text-foreground">
+                          {formatMetricCount(detail.downloads, locale) ?? detail.downloads}
+                        </span>
+                        <span className="text-sm leading-[22px] text-black/25 dark:text-white/30">
+                          {t('skills.market.downloadsLabel')}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+                  {detail.stars !== null ? (
+                    <div className="flex items-center gap-3">
+                      <Star
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium leading-[22px] text-foreground">
+                          {formatMetricCount(detail.stars, locale) ?? detail.stars}
+                        </span>
+                        <span className="text-sm leading-[22px] text-black/25 dark:text-white/30">
+                          {t('skills.market.favoritesLabel')}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+                  {detail.score !== null ? (
+                    <div className="flex items-center gap-3">
+                      <Sparkles
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium leading-[22px] text-foreground">
+                          {detail.score.toFixed(1)} / 5.0
+                        </span>
+                        <span className="text-sm leading-[22px] text-black/25 dark:text-white/30">
+                          {t('skills.market.score')}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+                  {detail.author !== null ? (
+                    <div className="flex items-center gap-3">
+                      <Building2
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 truncate text-sm font-medium leading-[22px] text-foreground">
+                          {detail.author}
+                        </span>
+                        {detail.authorVerified ? (
+                          <BadgeCheck
+                            className="size-3.5 shrink-0 text-blue-500"
+                            aria-hidden="true"
+                          />
+                        ) : null}
+                        <span className="shrink-0 text-sm leading-[22px] text-black/25 dark:text-white/30">
+                          {t('skills.market.author')}
+                        </span>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              </section>
+            </aside>
           </div>
         ) : null}
       </main>

@@ -142,6 +142,14 @@ function decodeHtml(value: string): string {
     .replace(/&#x2F;/g, '/');
 }
 
+/** Rough token estimate: CJK characters ≈ 1 token, everything else ≈ 4 chars. */
+function estimateTokens(text: string): number | null {
+  if (text.trim() === '') return null;
+  const cjk = (text.match(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g) ?? []).length;
+  const rest = Math.max(0, text.length - cjk);
+  return Math.max(1, Math.round(cjk + rest / 4));
+}
+
 /** Last path segment of a ref, used as a display-name fallback. */
 function lastSegment(ref: string): string {
   const parts = ref.split('/').filter((part) => part.length > 0);
@@ -247,6 +255,10 @@ export class SkillsShProvider {
       author: parsedRef?.ownerRepo ?? ref.split('/').slice(0, 2).join('/'),
       installs: asNumber(record?.installs),
       downloads: null,
+      stars: null,
+      score: null,
+      tokenEstimate: estimateTokens(content),
+      authorVerified: false,
       category: null,
       iconUrl: null,
       localSkillId: null,
@@ -358,6 +370,10 @@ export class SkillsShProvider {
         author: parsedRef.ownerRepo,
         installs: null,
         downloads: null,
+        stars: null,
+        score: null,
+        tokenEstimate: estimateTokens(content),
+        authorVerified: false,
         category: null,
         iconUrl: null,
         localSkillId: null,

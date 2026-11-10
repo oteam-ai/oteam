@@ -154,6 +154,14 @@ function toSummary(
   };
 }
 
+/** Rough token estimate: CJK characters ≈ 1 token, everything else ≈ 4 chars. */
+function estimateTokens(text: string): number | null {
+  if (text.trim() === '') return null;
+  const cjk = (text.match(/[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]/g) ?? []).length;
+  const rest = Math.max(0, text.length - cjk);
+  return Math.max(1, Math.round(cjk + rest / 4));
+}
+
 /** Reads a tag list from SkillHub's detail shape (`tags.latest` is a version). */
 function readTags(value: unknown): string[] {
   if (Array.isArray(value)) {
@@ -381,6 +389,7 @@ export class SkillhubProvider {
       const version = asString(latestVersion?.version) || null;
       const namespace = asRecord(root.namespace);
       const owner = asRecord(root.owner);
+      const publisher = asRecord(root.publisher);
       const stats = asRecord(skill.stats);
       const handle = asString(namespace?.handle) || parsed.handle;
       const slug = asString(skill.slug) || parsed.slug;
@@ -407,6 +416,16 @@ export class SkillhubProvider {
         throw marketError(err, `skillhub archive ${ref}`);
       }
 
+      const [tags, versions, score] = await Promise.all([
+        this.detailTags(skill, locale),
+        this.fetchVersions(handle, slug, version),
+        this.fetchEvaluationScore(handle, slug),
+      ]);
+      const author =
+        asString(publisher?.name) ||
+        asString(owner?.displayName) ||
+        handle;
+
       return {
         source: 'skillhub',
         ref,
@@ -416,21 +435,73 @@ export class SkillhubProvider {
           skill.summary_zh,
           locale,
         ),
-        author: asString(owner?.displayName) || handle,
+        author,
+        authorVerified:
+          publisher?.verified === true || skill.isAuthorVerified === true,
         installs: asNumber(stats?.installs) ?? asNumber(stats?.downloads),
         downloads: asNumber(stats?.downloads) ?? null,
+        stars: asNumber(stats?.stars) ?? null,
+        score,
+        // Runtime cost is driven by the SKILL.md instructions; references are
+        // loaded on demand, so they are not counted here.
+        tokenEstimate: estimateTokens(content),
         category: asString(skill.category) || null,
         iconUrl: asString(skill.iconUrl) || asString(skill.icon_url) || null,
         localSkillId: null,
         content,
         instructions: parseSkillMarkdown(content).instructions,
-        tags: await this.detailTags(skill, locale),
+        tags,
         files: files.length > 0 ? files : null,
-        versions: await this.fetchVersions(handle, slug, version),
+        versions,
         version,
         homepage:
           asString(skill.sourceUrl) || `${SKILLHUB_BASE}/${handle}/${slug}`,
       };
     });
+  }
+
+  /**
+   * AI evaluation score (0-5) from SkillHub's TRACE evaluation report.
+   * Mirrors the web client: average each dimension's item scores, then
+   * average the five dimensions and round to one decimal.
+   */
+  private async fetchEvaluationScore(
+    handle: string,
+    slug: string,
+  ): Promise<number | null> {
+    try {
+      const payload = await fetchJson<unknown>(
+        `${SKILLHUB_BASE}/api/v1/skills/${encodeURIComponent(slug)}/evaluation` +
+          `?namespace=${encodeURIComponent(handle)}`,
+      );
+      const dimensions = asRecord(asRecord(payload)?.dimensions);
+      if (dimensions === null) return null;
+      const keys = [
+        'trust',
+        'reliability',
+        'adaptability',
+        'convention',
+        'effectiveness',
+      ];
+      const averages: number[] = [];
+      for (const key of keys) {
+        const items = asRecord(asRecord(dimensions[key])?.items);
+        if (items === null) continue;
+        const scores = Object.values(items)
+          .map((item) => asNumber(asRecord(item)?.score))
+          .filter((value): value is number => value !== null);
+        if (scores.length === 0) continue;
+        averages.push(
+          scores.reduce((sum, value) => sum + value, 0) / scores.length,
+        );
+      }
+      if (averages.length === 0) return null;
+      const total =
+        averages.reduce((sum, value) => sum + value, 0) / averages.length;
+      return Math.round(total * 10) / 10;
+    } catch {
+      // Evaluation reports are optional metadata; never fail the detail.
+      return null;
+    }
   }
 }

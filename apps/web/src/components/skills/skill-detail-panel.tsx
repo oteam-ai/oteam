@@ -235,7 +235,11 @@ export function SkillDetailPanel({
             ) : null}
             <SkillSourceBadge source={skill.source} />
           </div>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+        </div>
+
+        {/* 概述 → 技能提示 → 标签，操作模块与概述顶部齐平。 */}
+        <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <p className="text-sm leading-relaxed text-muted-foreground">
             {skill.description}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
@@ -259,9 +263,14 @@ export function SkillDetailPanel({
               ))}
             </div>
           ) : null}
+          <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+            <span>{t('skills.warning')}</span>
+          </div>
+
         </div>
 
-        <aside className="flex flex-col gap-4 lg:col-start-2 lg:row-span-2 lg:self-start lg:sticky lg:top-2">
+        <aside className="flex flex-col gap-4 lg:col-start-2 lg:row-start-2 lg:self-start">
           {skill.canManage ? (
             <section className="rounded-2xl border bg-card p-5">
               <div className="flex flex-wrap items-center gap-2">
@@ -328,17 +337,12 @@ export function SkillDetailPanel({
               ) : null}
             </section>
           ) : null}
-
-          <div className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            <span>{t('skills.warning')}</span>
-          </div>
         </aside>
 
-        <section className="min-w-0 lg:col-start-1 lg:row-start-2">
+        <section className="min-w-0 lg:col-start-1 lg:row-start-3">
           <h2 className="mb-2 text-sm font-medium">{t('skills.content')}</h2>
           <div className="rounded-2xl border bg-card p-5">
-            <Markdown content={skill.instructions} className="text-sm" />
+            <Markdown content={skill.instructions} className="text-sm [&>*:first-child]:mt-0" />
           </div>
         </section>
       </div>

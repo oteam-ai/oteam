@@ -296,13 +296,13 @@ export const api = {
   downloadMarketSkill: async (
     source: MarketSource,
     ref: string,
-    version: string,
+    version?: string,
   ): Promise<void> => {
     const token = getToken();
     const res = await fetch(
       `${BASE}/api/skills/market/download` +
         `?source=${encodeURIComponent(source)}&ref=${encodeURIComponent(ref)}` +
-        `&version=${encodeURIComponent(version)}`,
+        (version !== undefined ? `&version=${encodeURIComponent(version)}` : ''),
       {
         headers: {
           'Accept-Language': acceptLanguage(),
@@ -318,7 +318,9 @@ export const api = {
     const disposition = res.headers.get('Content-Disposition') ?? '';
     const match = /filename\*?=(?:UTF-8''|")?([^";]+)/i.exec(disposition);
     const filename =
-      match !== null ? decodeURIComponent(match[1]) : `${ref.replace(/\//g, '-')}-${version}.zip`;
+      match !== null
+        ? decodeURIComponent(match[1])
+        : `${ref.replace(/\//g, '-')}-${version ?? 'latest'}.zip`;
     const url = URL.createObjectURL(await res.blob());
     const anchor = document.createElement('a');
     anchor.href = url;

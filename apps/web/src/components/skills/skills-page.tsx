@@ -37,6 +37,8 @@ type MarketSort = (typeof MARKET_SORTS)[number];
 export interface SkillsPageProps {
   /** Tab selected from `?tab=`, defaulting to the skill market. */
   initialTab: SkillsTab;
+  /** False while the list is hidden behind a detail page (pauses paging). */
+  active?: boolean;
 }
 
 function matches(query: string, fields: string[]): boolean {
@@ -114,7 +116,10 @@ function MarketSourceSelect({
 }
 
 /** Standalone /skills page: skill market, team skills and my skills. */
-export function SkillsPage({ initialTab }: SkillsPageProps): ReactElement {
+export function SkillsPage({
+  initialTab,
+  active = true,
+}: SkillsPageProps): ReactElement {
   const router = useRouter();
   const { t, locale } = useI18n();
 
@@ -222,7 +227,7 @@ export function SkillsPage({ initialTab }: SkillsPageProps): ReactElement {
 
   /** Appends the next SkillHub page when the user scrolls near the bottom. */
   const loadMoreMarket = useCallback((): void => {
-    if (tab !== 'market' || marketLoadingMoreRef.current || marketLoading) return;
+    if (!active || tab !== 'market' || marketLoadingMoreRef.current || marketLoading) return;
     const current = market;
     if (current === null) return;
     if (current.items.length >= current.total) return;
@@ -258,7 +263,7 @@ export function SkillsPage({ initialTab }: SkillsPageProps): ReactElement {
         marketLoadingMoreRef.current = false;
         setMarketLoadingMore(false);
       });
-  }, [category, market, marketLoading, marketSource, search, sortBy, tab]);
+  }, [active, category, market, marketLoading, marketSource, search, sortBy, tab]);
 
   // Infinite scroll: load the next page at 75% of the nearest scroll container
   // (the skills view is rendered inside the chat page's scrollable overlay).

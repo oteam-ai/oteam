@@ -154,6 +154,14 @@ export interface MarketSkillDetail extends MarketSkillSummary {
   files: MarketSkillFile[] | null;
   /** Version history when the source exposes it, otherwise null. */
   versions: MarketSkillVersion[] | null;
+  /** Favourite (star) counter when the source reports it. */
+  stars: number | null;
+  /** AI evaluation score out of 5 (SkillHub evaluation report). */
+  score: number | null;
+  /** Estimated token consumption for the whole skill package. */
+  tokenEstimate: number | null;
+  /** Whether the author is a verified publisher/organisation. */
+  authorVerified: boolean;
 }
 
 export interface MarketListResponse {
