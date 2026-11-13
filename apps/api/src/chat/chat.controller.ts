@@ -30,6 +30,8 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import { approvalRegistry } from './approval-registry';
 import { ChatService } from './chat.service';
 
+const HEARTBEAT_INTERVAL_MS = 15_000;
+
 class MessagePartDto {
   @IsString()
   role!: string;
@@ -109,6 +111,12 @@ export class ChatController {
     res.setHeader('Connection', 'keep-alive');
     res.flushHeaders();
 
+    // Comment heartbeats keep the streaming fetch alive during long silent tool calls.
+    const heartbeat = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+    }, HEARTBEAT_INTERVAL_MS);
+    res.on('close', () => clearInterval(heartbeat));
+
     const request: ChatRequest = {
       agentId: dto.agentId,
       conversationId: dto.conversationId,
@@ -130,7 +138,9 @@ export class ChatController {
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       res.write(`data: ${JSON.stringify({ type: 'error', message })}\n\n`);
+    } finally {
+      clearInterval(heartbeat);
+      res.end();
     }
-    res.end();
   }
 }
