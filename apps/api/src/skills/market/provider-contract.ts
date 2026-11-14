@@ -7,7 +7,7 @@ import type { Locale } from '../../i18n/messages';
 
 /** Optional server-side filters forwarded to a market provider. */
 export interface MarketListOptions {
-  /** First-level category key (SkillHub only). */
+  /** SkillHub category key, or a skills.sh topic slug. */
   category?: string;
   /** Upstream sort key (`updated_at` | `downloads` | `stars` | `installs` | `score`). */
   sortBy?: string;

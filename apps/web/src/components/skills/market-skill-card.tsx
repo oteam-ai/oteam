@@ -3,9 +3,10 @@
 import { useEffect, useState, type ReactElement } from 'react';
 import Link from 'next/link';
 import type { MarketSkillSummary, Skill } from '@oteam/shared';
-import { Check, Download, Loader2, Sparkles } from 'lucide-react';
+import { Check, Download, Loader2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useI18n } from '@/i18n';
+import { SkillLetterIcon } from './skill-letter-icon';
 import { errorMessage, formatInstallCount } from './skills-format';
 
 export interface MarketSkillCardProps {
@@ -36,10 +37,15 @@ export function MarketSkillCard({
   const [installedId, setInstalledId] = useState<string | null>(item.localSkillId);
   const [installing, setInstalling] = useState(false);
   const [error, setError] = useState('');
+  const [iconFailed, setIconFailed] = useState(false);
 
   useEffect(() => {
     setInstalledId(item.localSkillId);
   }, [item.localSkillId]);
+
+  useEffect(() => {
+    setIconFailed(false);
+  }, [item.iconUrl]);
 
   const downloadCount = item.downloads ?? item.installs;
   // Zero downloads are hidden; only the download glyph is shown in that case.
@@ -66,17 +72,16 @@ export function MarketSkillCard({
   return (
     <article className="group/card flex min-h-[150px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20">
       <div className="flex flex-1 items-start gap-3">
-        {item.iconUrl ? (
+        {item.iconUrl && !iconFailed ? (
           // eslint-disable-next-line @next/next/no-img-element -- remote icon
           <img
             src={item.iconUrl}
             alt=""
             className="size-9 shrink-0 rounded-lg border object-contain"
+            onError={() => setIconFailed(true)}
           />
         ) : (
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted">
-            <Sparkles className="size-4 text-muted-foreground" aria-hidden="true" />
-          </span>
+          <SkillLetterIcon name={item.name} seed={item.ref || item.name} />
         )}
         <div className="min-w-0 flex-1">
           <Link href={detailHref(item)} className="group block min-w-0">

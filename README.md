@@ -98,6 +98,30 @@ CLI agent 需要在运行后端的机器上安装对应命令，且具备相应�
 
 远程市场为服务端代理抓取（SkillHub API / skills.sh），带 5–10 分钟内存缓存、10s 超时与 2MB/8MB 大小上限，只访问固定白名单域名。**skills.sh 官方 API**（`https://www.skills.sh/docs/api`，需要 Vercel OIDC token）通过 `SKILLS_SH_API_TOKEN` 或 `VERCEL_OIDC_TOKEN` 环境变量启用：配置后英文市场使用官方 `/api/v1/skills`（列表/搜索/详情与 `SKILL.md` 快照），未配置或 API 不可用时自动回退到公开搜索/榜单 + GitHub raw。相关数据表：`Skill`、`SkillShare`、`AgentSkillBinding`（个人预设）、`AgentSkill`（全局发布）。升级后需重新执行 `pnpm db:push`（仅新增表）。
 
+## 连接 skills.sh 市场（可选）
+
+oteam 的英文技能市场（skills.sh）需要一把由 `oteam.ai` 颁发的 key。项目方已内置公开的
+GitHub OAuth App Client ID，部署后一条命令即可领取（Device Flow；`oteam.ai` 只保存 key 的哈希，
+可随时吊销/轮换）：
+
+```bash
+pnpm skills:connect
+```
+
+终端会显示 `https://github.com/login/device` 和一个 8 位代码；在浏览器输入并授权后，
+脚本会调用 `https://oteam.ai/skills-sh/v1/register`，把返回的 key 自动写入 `apps/api/.env`
+（`SKILLS_SH_API_BASE` / `SKILLS_SH_API_TOKEN`，文件权限 0600）。重启 `pnpm dev` 即可使用。
+
+已经配置了 GitHub token 的部署可以跳过 Device Flow：
+
+```bash
+GITHUB_TOKEN=<your-github-token> pnpm skills:connect
+```
+
+`pnpm skills:connect` 只写入本地 env；同一个 GitHub 账号重复运行会自动**轮换**旧 key。
+没有 GitHub 账号时仍可手动填写管理员发放的 `SKILLS_SH_API_TOKEN`。
+如需使用自己的 OAuth App，可设置 `GITHUB_OAUTH_CLIENT_ID` 覆盖默认值。
+
 ## 主要 API
 
 - `POST /api/auth/register`、`POST /api/auth/login`、`GET /api/auth/me`、`POST /api/auth/logout`

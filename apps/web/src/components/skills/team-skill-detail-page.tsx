@@ -13,16 +13,20 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { InstallerAvatars } from './installer-avatars';
 import { SkillSourceBadge } from './skill-source-badge';
+import { skillsListPath } from './skills-route';
 import { SkillsPageHeader } from './skills-page-header';
 import { errorMessage } from './skills-format';
 
 export interface TeamSkillDetailPageProps {
   teamKey: string | null;
+  /** List URL the user came from, including search. */
+  listHref?: string;
 }
 
 /** /skills/team/detail?key= — a skill shared by team colleagues. */
 export function TeamSkillDetailPage({
   teamKey,
+  listHref,
 }: TeamSkillDetailPageProps): ReactElement {
   const router = useRouter();
   const { t } = useI18n();
@@ -97,12 +101,13 @@ export function TeamSkillDetailPage({
   }
 
   const invalidLink = teamKey === null;
+  const backHref = listHref ?? skillsListPath({ tab: 'team' });
 
   return (
     <div className="min-h-dvh bg-background">
       <SkillsPageHeader
         right={null}
-        backHref="/skills?tab=team"
+        backHref={backHref}
         backLabel={t('skills.page.backToList')}
       />
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
@@ -117,7 +122,7 @@ export function TeamSkillDetailPage({
               {t('skills.page.invalidLink')}
             </p>
             <Link
-              href="/skills?tab=team"
+              href={backHref}
               className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'mt-4')}
             >
               {t('skills.page.backToList')}

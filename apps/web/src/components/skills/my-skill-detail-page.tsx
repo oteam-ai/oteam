@@ -9,18 +9,22 @@ import { api } from '@/lib/api';
 import { getToken } from '@/lib/auth';
 import { useI18n } from '@/i18n';
 import { SkillDetailPanel } from './skill-detail-panel';
+import { skillsListPath } from './skills-route';
 import { SkillsPageHeader } from './skills-page-header';
 
 export interface MySkillDetailPageProps {
   skillId: string;
   /** Called after the skill is deleted; defaults to a route push. */
   onDeleted?: () => void;
+  /** List URL the user came from, including search. */
+  listHref?: string;
 }
 
 /** /skills/mine/[id] — full detail and management of one installed skill. */
 export function MySkillDetailPage({
   skillId,
   onDeleted,
+  listHref,
 }: MySkillDetailPageProps): ReactElement {
   const router = useRouter();
   const { t } = useI18n();
@@ -79,7 +83,7 @@ export function MySkillDetailPage({
     <div className="min-h-dvh bg-background">
       <SkillsPageHeader
         right={null}
-        backHref="/skills?tab=mine"
+        backHref={listHref ?? skillsListPath({ tab: 'mine' })}
         backLabel={t('skills.page.backToList')}
       />
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">

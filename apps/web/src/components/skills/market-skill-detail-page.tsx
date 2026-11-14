@@ -35,15 +35,28 @@ import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/messages';
 import { cn } from '@/lib/utils';
 import { SkillSourceBadge } from './skill-source-badge';
+import { skillsListPath } from './skills-route';
 import { SkillsPageHeader } from './skills-page-header';
 import {
   errorMessage,
-  formatInstallCount,
   formatMetricCount,
   formatTotalCount,
 } from './skills-format';
 
 type DetailTab = 'overview' | 'files' | 'versions';
+
+/** skills.sh intro line: `owner/repo`, for example `prime-skills/runcomfy-agent-skills`. */
+function skillsShAuthor(detail: MarketSkillDetail): string {
+  const author = detail.author?.trim() ?? '';
+  if (author !== '') {
+    try {
+      return decodeURIComponent(author);
+    } catch {
+      return author;
+    }
+  }
+  return detail.ref.split('/').filter((part) => part.length > 0).slice(0, 2).join('/');
+}
 
 function formatFileSize(size: number): string {
   if (size < 1024) return `${size} B`;
@@ -200,12 +213,15 @@ function FileTreeRow({
 export interface MarketSkillDetailPageProps {
   source: MarketSource | null;
   skillRef: string | null;
+  /** List URL the user came from, including category, search and sort. */
+  listHref?: string;
 }
 
 /** /skills/{source}/{ref} — remote market skill detail. */
 export function MarketSkillDetailPage({
   source,
   skillRef,
+  listHref,
 }: MarketSkillDetailPageProps): ReactElement {
   const router = useRouter();
   const { t, locale } = useI18n();
@@ -366,14 +382,14 @@ export function MarketSkillDetailPage({
     }
   }
 
-  const installs = detail === null ? null : formatInstallCount(detail.installs);
   const invalidLink = source === null || skillRef === null;
+  const backHref = listHref ?? skillsListPath({ tab: 'market', source });
 
   return (
     <div className="min-h-dvh bg-background">
       <SkillsPageHeader
         right={null}
-        backHref="/skills?tab=market"
+        backHref={backHref}
         backLabel={t('skills.page.backToList')}
       />
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
@@ -388,7 +404,7 @@ export function MarketSkillDetailPage({
               {t('skills.page.invalidLink')}
             </p>
             <Link
-              href="/skills?tab=market"
+              href={backHref}
               className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'mt-4')}
             >
               {t('skills.page.backToList')}
@@ -419,7 +435,9 @@ export function MarketSkillDetailPage({
             {/* 概述 → 技能提示 → 标签，安装模块与概述顶部齐平。 */}
             <div className="mt-3 min-w-0">
               <p className="text-sm leading-relaxed text-muted-foreground">
-                {detail.description}
+                {detail.source === 'skills-sh'
+                  ? skillsShAuthor(detail)
+                  : detail.description}
               </p>
               {detail.tags.length > 0 || detail.version !== null ? (
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -458,7 +476,7 @@ export function MarketSkillDetailPage({
                 >
                   {t('skills.tab.overview')}
                 </button>
-                {detail.files !== null ? (
+                {detail.source !== 'skills-sh' && detail.files !== null ? (
                   <button
                     type="button"
                     className={cn(
@@ -708,6 +726,22 @@ export function MarketSkillDetailPage({
                         >
                           <Info className="size-3.5" aria-hidden="true" />
                         </button>
+                      </div>
+                    </div>
+                  ) : null}
+                  {detail.source === 'skills-sh' && detail.installs !== null ? (
+                    <div className="flex items-center gap-3">
+                      <Download
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium leading-[22px] text-foreground">
+                          {formatMetricCount(detail.installs, locale) ?? detail.installs}
+                        </span>
+                        <span className="text-sm leading-[22px] text-black/25 dark:text-white/30">
+                          {t('skills.market.installsLabel')}
+                        </span>
                       </div>
                     </div>
                   ) : null}

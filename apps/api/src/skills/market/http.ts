@@ -40,9 +40,22 @@ const ALLOWED_HOSTS = new Set([
   'api.skillhub.cn',
   'skills.sh',
   'www.skills.sh',
+  'oteam.ai',
   'raw.githubusercontent.com',
   'api.github.com',
 ]);
+
+/** Hostname of `SKILLS_SH_API_BASE` when it is a valid absolute URL. */
+function configuredSkillsShHost(): string | null {
+  const configured = (process.env.SKILLS_SH_API_BASE ?? '').trim();
+  if (configured === '') return null;
+  try {
+    const host = new URL(configured).hostname;
+    return host === '' ? null : host;
+  } catch {
+    return null;
+  }
+}
 
 /** Error raised by the transport layer; `status` is set for HTTP responses. */
 export class MarketFetchError extends Error {
@@ -130,7 +143,7 @@ async function request(url: string, init?: RequestInit): Promise<Response> {
   } catch {
     throw new MarketFetchError(`invalid market url: ${url}`);
   }
-  if (!ALLOWED_HOSTS.has(host)) {
+  if (!ALLOWED_HOSTS.has(host) && host !== configuredSkillsShHost()) {
     throw new MarketFetchError(`market host not allowed: ${host}`);
   }
 

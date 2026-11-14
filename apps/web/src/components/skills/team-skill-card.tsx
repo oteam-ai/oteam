@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { InstallerAvatars } from './installer-avatars';
+import { SkillLetterIcon } from './skill-letter-icon';
 import { SkillSourceBadge } from './skill-source-badge';
 import { errorMessage } from './skills-format';
 
@@ -54,15 +55,20 @@ export function TeamSkillCard({
   return (
     <article className="flex min-h-[170px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20">
       <Link href={detailHref(item)} className="group min-w-0 flex-1">
-        <div className="flex items-start gap-2">
-          <h2 className="min-w-0 flex-1 truncate text-sm font-medium group-hover:underline">
-            {item.name}
-          </h2>
-          <SkillSourceBadge source={item.source} />
+        <div className="flex items-start gap-3">
+          <SkillLetterIcon name={item.name} seed={item.key} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-start gap-2">
+              <h2 className="min-w-0 flex-1 truncate text-sm font-medium group-hover:underline">
+                {item.name}
+              </h2>
+              <SkillSourceBadge source={item.source} />
+            </div>
+            <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+              {item.description}
+            </p>
+          </div>
         </div>
-        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
-          {item.description}
-        </p>
         <div className="mt-3 flex items-center gap-2">
           <InstallerAvatars installers={item.installers} max={4} />
           <span className="min-w-0 truncate text-[11px] text-muted-foreground">

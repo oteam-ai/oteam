@@ -1,9 +1,13 @@
 /**
  * skills.sh market provider (English source).
  *
- * Official API (https://www.skills.sh/docs/api), used when a Vercel OIDC token
- * is configured via `SKILLS_SH_API_TOKEN` or `VERCEL_OIDC_TOKEN`:
- * - list: `GET /api/v1/skills?view=all-time&page=&per_page=`;
+ * Official API (https://www.skills.sh/docs/api), used when a token is
+ * configured via `SKILLS_SH_API_TOKEN` or `VERCEL_OIDC_TOKEN`. Requests go to
+ * `SKILLS_SH_API_BASE` (the oteam.ai relay) when that is set, otherwise
+ * `https://skills.sh`:
+ * - list: `GET /api/v1/skills?view=all-time&page=&per_page=` (0-based page;
+ *   `pagination.total` drives the same infinite scroll as SkillHub);
+ * - official: `GET /api/v1/skills/curated` (makers directory, paged locally);
  * - search: `GET /api/v1/skills/search?q=&limit=`;
  * - detail/content: `GET /api/v1/skills/{id}` (returns the SKILL.md files).
  *
@@ -20,8 +24,8 @@
  */
 import { Injectable } from '@nestjs/common';
 import type {
+  MarketCategory,
   MarketSkillDetail,
-  MarketSkillFile,
   MarketSkillSummary,
 } from '@oteam/shared';
 import type { Locale } from '../../i18n/messages';
@@ -29,7 +33,12 @@ import { parseSkillMarkdown } from '../skill-content';
 import type { MarketListOptions, MarketListResult } from './provider-contract';
 import {
   extractSkillsShSkillMarkdown,
+  flattenSkillsShCurated,
   mapSkillsShApiSkill,
+  parseSkillsShTopicSkills,
+  parseSkillsShTopics,
+  resolveSkillsShApiBase,
+  SKILLS_SH_OFFICIAL_KEY,
   toSkillsShApiPage,
 } from './skills-sh-api';
 import {
@@ -38,6 +47,7 @@ import {
   asRecord,
   asString,
   cached,
+  CATEGORY_CACHE_TTL_MS,
   DETAIL_CACHE_TTL_MS,
   fetchJson,
   fetchText,
@@ -47,7 +57,8 @@ import {
   MarketUnavailableError,
 } from './http';
 
-const SKILLS_SH_API = 'https://skills.sh';
+/** Public skills.sh origin used by the unauthenticated search fallback. */
+const SKILLS_SH_PUBLIC = 'https://skills.sh';
 const SKILLS_SH_WEB = 'https://www.skills.sh';
 const RAW_GITHUB = 'https://raw.githubusercontent.com';
 const GITHUB_API = 'https://api.github.com';
@@ -150,6 +161,32 @@ function estimateTokens(text: string): number | null {
   return Math.max(1, Math.round(cjk + rest / 4));
 }
 
+/** Filters a cached skill list and slices one page for infinite scroll. */
+function pageSkills(
+  skills: MarketSkillSummary[],
+  query: string,
+  limit: number,
+  page: number,
+): MarketListResult {
+  const needle = query.toLowerCase();
+  const matched =
+    needle.length < 2
+      ? skills
+      : skills.filter((item) =>
+          [item.name, item.description, item.author ?? '', item.ref]
+            .join('\n')
+            .toLowerCase()
+            .includes(needle),
+        );
+  const start = (page - 1) * limit;
+  return { items: matched.slice(start, start + limit), total: matched.length };
+}
+
+/** `owner/repo` from a skills.sh ref, used as the author line. */
+function ownerAndRepo(ref: string): string {
+  return ref.split('/').filter((part) => part.length > 0).slice(0, 2).join('/');
+}
+
 /** Last path segment of a ref, used as a display-name fallback. */
 function lastSegment(ref: string): string {
   const parts = ref.split('/').filter((part) => part.length > 0);
@@ -158,7 +195,12 @@ function lastSegment(ref: string): string {
 
 @Injectable()
 export class SkillsShProvider {
-  /** Reads the Vercel OIDC token per request (docs: never cache the string). */
+  /** Official API origin: the configured relay, or skills.sh itself. */
+  private apiBase(): string {
+    return resolveSkillsShApiBase(process.env.SKILLS_SH_API_BASE);
+  }
+
+  /** Reads the API token per request (docs: never cache the string). */
   private apiToken(): string | null {
     const token = (
       process.env.SKILLS_SH_API_TOKEN ??
@@ -176,7 +218,7 @@ export class SkillsShProvider {
     token: string,
   ): Promise<MarketListResult> {
     if (query.length >= 2) {
-      const url = `${SKILLS_SH_API}/api/v1/skills/search?q=${encodeURIComponent(query)}&limit=${Math.min(limit, 200)}`;
+      const url = `${this.apiBase()}/api/v1/skills/search?q=${encodeURIComponent(query)}&limit=${Math.min(limit, 200)}`;
       const payload = await cached(
         `skills-sh:api:search:${query}:${limit}`,
         LIST_CACHE_TTL_MS,
@@ -193,7 +235,7 @@ export class SkillsShProvider {
     }
 
     const apiPage = toSkillsShApiPage(page);
-    const url = `${SKILLS_SH_API}/api/v1/skills?view=all-time&page=${apiPage}&per_page=${Math.min(limit, 500)}`;
+    const url = `${this.apiBase()}/api/v1/skills?view=all-time&page=${apiPage}&per_page=${Math.min(limit, 500)}`;
     const payload = await cached(
       `skills-sh:api:list:${apiPage}:${limit}`,
       LIST_CACHE_TTL_MS,
@@ -236,7 +278,7 @@ export class SkillsShProvider {
     const payload = await cached(
       `skills-sh:api:detail:${ref}`,
       DETAIL_CACHE_TTL_MS,
-      () => this.apiFetch(`${SKILLS_SH_API}/api/v1/skills/${encodedRef}`, token),
+      () => this.apiFetch(`${this.apiBase()}/api/v1/skills/${encodedRef}`, token),
     );
     const record = asRecord(payload);
     const content = extractSkillsShSkillMarkdown(record?.files);
@@ -246,13 +288,12 @@ export class SkillsShProvider {
       );
     }
     const parsed = parseSkillMarkdown(content);
-    const parsedRef = parseRef(ref);
     return {
       source: 'skills-sh',
       ref,
       name: parsed.name.trim() || lastSegment(ref),
       description: parsed.description.trim(),
-      author: parsedRef?.ownerRepo ?? ref.split('/').slice(0, 2).join('/'),
+      author: asString(record?.source) || ownerAndRepo(ref),
       installs: asNumber(record?.installs),
       downloads: null,
       stars: null,
@@ -267,28 +308,9 @@ export class SkillsShProvider {
       tags: [],
       version: null,
       homepage: `https://skills.sh/${ref}`,
-      files: this.mapApiFiles(record?.files),
+      files: null,
       versions: null,
     };
-  }
-
-  /** File list from the official API's `files` snapshot. */
-  private mapApiFiles(files: unknown): MarketSkillFile[] | null {
-    if (!Array.isArray(files)) return null;
-    const mapped: MarketSkillFile[] = [];
-    for (const entry of files) {
-      const file = asRecord(entry);
-      if (file === null) continue;
-      const path = asString(file.path);
-      if (path === '') continue;
-      const contents = asString(file.contents);
-      mapped.push({
-        path,
-        size: contents === '' ? null : Buffer.byteLength(contents, 'utf8'),
-        content: contents === '' ? null : contents,
-      });
-    }
-    return mapped.length > 0 ? mapped : null;
   }
 
   /** Search results, or the homepage ranking when the query is too short. */
@@ -300,6 +322,14 @@ export class SkillsShProvider {
   ): Promise<MarketListResult> {
     const query = q.trim();
     const page = Math.max(1, Math.trunc(options.page ?? 1));
+    const topic = (options.category ?? '').trim().toLowerCase();
+    if (topic === SKILLS_SH_OFFICIAL_KEY) {
+      return this.listOfficial(query, limit, page);
+    }
+    // Other topics are curated pages, not an official API filter.
+    if (topic !== '') {
+      return this.listTopic(topic, query, limit, page);
+    }
 
     const token = this.apiToken();
     if (token !== null) {
@@ -367,7 +397,7 @@ export class SkillsShProvider {
         ref,
         name: parsed.name.trim() || lastSegment(ref),
         description: parsed.description.trim() || pageDescription,
-        author: parsedRef.ownerRepo,
+        author: ownerAndRepo(ref),
         installs: null,
         downloads: null,
         stars: null,
@@ -388,13 +418,81 @@ export class SkillsShProvider {
     });
   }
 
+  /**
+   * Topic catalog from the public /topic index.
+   * skills.sh's documented API has no topic or category parameter.
+   */
+  async categories(_locale: Locale): Promise<MarketCategory[]> {
+    const topics = await cached('skills-sh:topics', CATEGORY_CACHE_TTL_MS, async () => {
+      let html: string;
+      try {
+        html = await fetchText(`${SKILLS_SH_WEB}/topic`);
+      } catch (err) {
+        throw marketError(err, 'skills.sh topics');
+      }
+      return parseSkillsShTopics(html);
+    });
+    if (topics.some((item) => item.key === SKILLS_SH_OFFICIAL_KEY)) return topics;
+    return [{ key: SKILLS_SH_OFFICIAL_KEY, name: 'Official' }, ...topics];
+  }
+
+  /** Skills curated on one topic page, optionally narrowed by the search box. */
+  private async listTopic(
+    slug: string,
+    query: string,
+    limit: number,
+    page: number,
+  ): Promise<MarketListResult> {
+    if (!/^[a-z0-9-]+$/.test(slug)) return { items: [], total: 0 };
+    const skills = await cached(`skills-sh:topic:${slug}`, LIST_CACHE_TTL_MS, async () => {
+      let html: string;
+      try {
+        html = await fetchText(`${SKILLS_SH_WEB}/topic/${slug}`);
+      } catch (err) {
+        if (err instanceof MarketFetchError && err.status === 404) return [];
+        throw marketError(err, `skills.sh topic ${slug}`);
+      }
+      return parseSkillsShTopicSkills(html);
+    });
+    return pageSkills(skills, query, limit, page);
+  }
+
+  /**
+   * Official makers directory (`GET /api/v1/skills/curated`).
+   * One cached payload is sliced into pages for the same infinite scroll as the leaderboard.
+   */
+  private async listOfficial(
+    query: string,
+    limit: number,
+    page: number,
+  ): Promise<MarketListResult> {
+    const token = this.apiToken();
+    if (token === null) {
+      throw new MarketUnavailableError(
+        'skills.sh official list requires an API token',
+      );
+    }
+    const skills = await cached(
+      'skills-sh:api:curated',
+      LIST_CACHE_TTL_MS,
+      async () => {
+        const payload = await this.apiFetch(
+          `${this.apiBase()}/api/v1/skills/curated`,
+          token,
+        );
+        return flattenSkillsShCurated(payload);
+      },
+    );
+    return pageSkills(skills, query, limit, page);
+  }
+
   /** Search endpoint; a 400 response means the query was rejected upstream. */
   private async search(query: string): Promise<MarketSkillSummary[]> {
     return cached(`skills-sh:search:${query}`, LIST_CACHE_TTL_MS, async () => {
       let payload: unknown;
       try {
         payload = await fetchJson<unknown>(
-          `${SKILLS_SH_API}/api/search?q=${encodeURIComponent(query)}&limit=${HOMEPAGE_LIMIT}`,
+          `${SKILLS_SH_PUBLIC}/api/search?q=${encodeURIComponent(query)}&limit=${HOMEPAGE_LIMIT}`,
         );
       } catch (err) {
         // The API rejects queries shorter than two characters; the caller

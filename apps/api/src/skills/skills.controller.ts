@@ -89,7 +89,7 @@ export class SkillsController {
     });
   }
 
-  /** First-level market categories (SkillHub only; skills.sh returns none). */
+  /** First-level market categories (SkillHub categories, or skills.sh topics). */
   @Get('market/categories')
   marketCategories(@Query() query: MarketCategoriesQueryDto) {
     return this.marketService.categories(query.source);

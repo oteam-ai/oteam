@@ -5,9 +5,13 @@ import { MarketSkillDetailPage } from './market-skill-detail-page';
 import { MySkillDetailPage } from './my-skill-detail-page';
 import { SkillsPage, type SkillsTab } from './skills-page';
 import {
+  defaultSkillsMarketSource,
   parseSkillsRoute,
+  skillsListPath,
+  skillsListRoute,
   skillsRouteHref,
   type EmbeddedSkillsRoute,
+  type SkillsListRoute,
 } from './skills-route';
 import { TeamSkillDetailPage } from './team-skill-detail-page';
 import { useI18n } from '@/i18n';
@@ -33,17 +37,21 @@ export function SkillsEmbedded({
   listNonce,
 }: SkillsEmbeddedProps): ReactElement {
   const containerRef = useRef<HTMLDivElement>(null);
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [route, setRoute] = useState<EmbeddedSkillsRoute>(
-    initialRoute ?? { kind: 'list', tab: 'market' as SkillsTab },
+    initialRoute ?? skillsListRoute(),
   );
+  const [listEpoch, setListEpoch] = useState(0);
   // The list stays mounted while a detail page is shown so its data and scroll
   // position survive a detail round-trip.
-  const [listTab, setListTab] = useState<SkillsTab>(
-    initialRoute?.kind === 'list' ? initialRoute.tab : 'market',
+  const listSnapshot = useRef<SkillsListRoute>(
+    initialRoute?.kind === 'list' ? initialRoute : skillsListRoute(),
   );
+  if (route.kind === 'list') listSnapshot.current = route;
   const [listKey, setListKey] = useState(0);
   const savedListScrollRef = useRef<number | null>(null);
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
 
   /** Nearest scrollable ancestor (the chat page's skills overlay). */
   const getScrollParent = useCallback((): HTMLElement | null => {
@@ -59,10 +67,15 @@ export function SkillsEmbedded({
   // The sidebar 技能 button always targets the list view (and starts fresh).
   useEffect(() => {
     if (listNonce === undefined || listNonce === 0) return;
+    const next = skillsListRoute({
+      tab: 'market',
+      source: defaultSkillsMarketSource(localeRef.current),
+    });
     savedListScrollRef.current = null;
-    setListTab('market');
+    setListEpoch(0);
     setListKey((value) => value + 1);
-    setRoute({ kind: 'list', tab: 'market' });
+    setRoute(next);
+    window.history.pushState({ skillsView: true }, '', skillsRouteHref(next));
     requestAnimationFrame(() => {
       getScrollParent()?.scrollTo({ top: 0 });
     });
@@ -105,11 +118,23 @@ export function SkillsEmbedded({
       if (route.kind === 'list' && next.kind !== 'list') {
         savedListScrollRef.current = getScrollParent()?.scrollTop ?? 0;
       }
+      if (next.kind === 'list') setListEpoch((value) => value + 1);
       setRoute(next);
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, [getScrollParent, onExit, route.kind]);
+
+  function writeListUrl(next: SkillsListRoute, history: 'push' | 'replace'): void {
+    setRoute(next);
+    const href = skillsRouteHref(next);
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current === href) return;
+    const state = { skillsView: true };
+    const onSkills = window.location.pathname.startsWith('/skills');
+    if (history === 'replace' && onSkills) window.history.replaceState(state, '', href);
+    else window.history.pushState(state, '', href);
+  }
 
   function navigate(next: EmbeddedSkillsRoute): void {
     setIsNavigating(next);
@@ -124,9 +149,19 @@ export function SkillsEmbedded({
   function setIsNavigating(next: EmbeddedSkillsRoute): void {
     if (route.kind === 'list' && next.kind !== 'list') {
       savedListScrollRef.current = getScrollParent()?.scrollTop ?? 0;
-      setListTab(route.tab);
     }
     setRoute(next);
+  }
+
+  /**
+   * Detail "back to list" restores the list the user left, including category,
+   * search and sort. A direct detail open has no remembered market source.
+   */
+  function rememberedListHref(tab: SkillsTab): string | undefined {
+    const list = listSnapshot.current;
+    if (list.tab !== tab) return undefined;
+    if (tab === 'market' && list.source === null) return undefined;
+    return skillsListPath(list);
   }
 
   function handleClickCapture(event: MouseEvent<HTMLDivElement>): void {
@@ -156,16 +191,30 @@ export function SkillsEmbedded({
   return (
     <div ref={containerRef} className="min-h-dvh bg-background" onClickCapture={handleClickCapture}>
       <div className={route.kind === 'list' ? undefined : 'hidden'}>
-        <SkillsPage key={listKey} initialTab={listTab} active={route.kind === 'list'} />
+        <SkillsPage
+          key={listKey}
+          initialList={route.kind === 'list' ? route : listSnapshot.current}
+          listEpoch={listEpoch}
+          onListChange={writeListUrl}
+          active={route.kind === 'list'}
+        />
       </div>
       {route.kind === 'market' ? (
-        <MarketSkillDetailPage source={route.source} skillRef={route.skillRef} />
+        <MarketSkillDetailPage
+          source={route.source}
+          skillRef={route.skillRef}
+          listHref={rememberedListHref('market')}
+        />
       ) : route.kind === 'team' ? (
-        <TeamSkillDetailPage teamKey={route.teamKey} />
+        <TeamSkillDetailPage
+          teamKey={route.teamKey}
+          listHref={rememberedListHref('team')}
+        />
       ) : route.kind === 'mine' ? (
         <MySkillDetailPage
           skillId={route.skillId}
-          onDeleted={() => navigate({ kind: 'list', tab: 'mine' })}
+          listHref={rememberedListHref('mine')}
+          onDeleted={() => navigate(skillsListRoute({ tab: 'mine' }))}
         />
       ) : null}
     </div>

@@ -105,7 +105,7 @@ export class MarketService {
 
   /**
    * First-level categories for one source. SkillHub exposes a category catalog;
-   * skills.sh has none, so it returns an empty list.
+   * skills.sh exposes the public topic index.
    */
   async categories(source?: MarketSource): Promise<MarketCategoryListResponse> {
     const resolved = source ?? this.defaultSource();

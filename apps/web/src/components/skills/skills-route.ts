@@ -4,25 +4,101 @@ import type { SkillsTab } from './skills-page';
 /**
  * One in-page skills view. The library is embedded inside the chat content
  * block; these routes mirror the `/skills` URLs shown in the address bar.
+ *
+ * List URLs:
+ * - `/skills/skillhub` and `/skills/skills-sh`
+ * - `/skills/skillhub/$category/categorie` and `/skills/skills-sh/$category/categorie`
+ * - `/skills/team`
+ * - `/skills/me`
+ * Search and sort: `?q=` and `?order_by=`.
  */
 export type EmbeddedSkillsRoute =
-  | { kind: 'list'; tab: SkillsTab }
+  | SkillsListRoute
   | { kind: 'market'; source: MarketSource | null; skillRef: string | null }
   | { kind: 'team'; teamKey: string | null }
   | { kind: 'mine'; skillId: string };
 
-const TABS: readonly SkillsTab[] = ['market', 'team', 'mine'];
+export const SKILL_MARKET_ORDERS = [
+  'updated_at',
+  'downloads',
+  'stars',
+  'installs',
+  'score',
+] as const;
 
-const DEFAULT_ROUTE: EmbeddedSkillsRoute = { kind: 'list', tab: 'market' };
+export type SkillMarketOrder = (typeof SKILL_MARKET_ORDERS)[number];
+
+/** Literal path segment that marks a market category, as in `/categorie`. */
+const CATEGORY_SEGMENT = 'categorie';
+
+export interface SkillsListRoute {
+  kind: 'list';
+  tab: SkillsTab;
+  /** Null on `/skills` before the UI language picks SkillHub or skills.sh. */
+  source: MarketSource | null;
+  category: string;
+  q: string;
+  orderBy: SkillMarketOrder;
+}
+
+const DEFAULT_ORDER: SkillMarketOrder = 'downloads';
+
+const DEFAULT_ROUTE: EmbeddedSkillsRoute = {
+  kind: 'list',
+  tab: 'market',
+  source: null,
+  category: '',
+  q: '',
+  orderBy: DEFAULT_ORDER,
+};
+
+/** Chinese UI defaults to SkillHub; every other language to skills.sh. */
+export function defaultSkillsMarketSource(locale: string): MarketSource {
+  return locale === 'zh' ? 'skillhub' : 'skills-sh';
+}
+
+export function skillsListRoute(
+  partial: Partial<Omit<SkillsListRoute, 'kind'>> = {},
+): SkillsListRoute {
+  return {
+    kind: 'list',
+    tab: 'market',
+    source: null,
+    category: '',
+    q: '',
+    orderBy: DEFAULT_ORDER,
+    ...partial,
+  };
+}
 
 function parseTab(value: string | null): SkillsTab {
-  return value !== null && (TABS as readonly string[]).includes(value)
-    ? (value as SkillsTab)
-    : 'market';
+  return value === 'team' || value === 'mine' || value === 'market' ? value : 'market';
 }
 
 function parseSource(value: string | null): MarketSource | null {
   return value === 'skillhub' || value === 'skills-sh' ? value : null;
+}
+
+function parseOrder(value: string | null): SkillMarketOrder {
+  return value !== null && (SKILL_MARKET_ORDERS as readonly string[]).includes(value)
+    ? (value as SkillMarketOrder)
+    : DEFAULT_ORDER;
+}
+
+function listFromSearch(
+  tab: SkillsTab,
+  source: MarketSource | null,
+  category: string,
+  searchParams: URLSearchParams,
+): SkillsListRoute {
+  return {
+    kind: 'list',
+    tab,
+    source,
+    category,
+    q: searchParams.get('q') ?? '',
+    orderBy: parseOrder(searchParams.get('order_by')),
+  };
 }
 
 /**
@@ -35,7 +111,8 @@ export function parseSkillsRoute(
 ): EmbeddedSkillsRoute | 'exit' | null {
   if (pathname === '/chat') return 'exit';
   if (pathname === '/skills' || pathname === '/skills/') {
-    return { kind: 'list', tab: parseTab(searchParams.get('tab')) };
+    const legacyTab = parseTab(searchParams.get('tab'));
+    return listFromSearch(legacyTab, null, '', searchParams);
   }
   if (pathname === '/skills/market/detail') {
     return {
@@ -51,27 +128,45 @@ export function parseSkillsRoute(
   const segments = pathname
     .slice('/skills/'.length)
     .split('/')
+    .filter((segment) => segment.length > 0)
     .map((segment) => decodeURIComponent(segment));
 
+  if (segments[0] === 'me' && segments.length === 1) {
+    return listFromSearch('mine', null, '', searchParams);
+  }
+  if (segments[0] === 'team' && segments.length === 1) {
+    return listFromSearch('team', null, '', searchParams);
+  }
   if (segments[0] === 'mine') {
     const skillId = segments.slice(1).join('/');
     return skillId === '' ? null : { kind: 'mine', skillId };
   }
+
   const source = parseSource(segments[0] ?? '');
-  if (source !== null) {
-    const skillRef = segments.slice(1).join('/');
-    return { kind: 'market', source, skillRef: skillRef === '' ? null : skillRef };
+  if (source === null) return null;
+  if (segments.length === 1) {
+    return listFromSearch('market', source, '', searchParams);
   }
-  return null;
+  if (
+    segments.length === 3 &&
+    segments[2] === CATEGORY_SEGMENT &&
+    segments[1] !== ''
+  ) {
+    return listFromSearch('market', source, segments[1] ?? '', searchParams);
+  }
+  const skillRef = segments.slice(1).join('/');
+  return { kind: 'market', source, skillRef: skillRef === '' ? null : skillRef };
 }
 
 /** Canonical URL for an embedded skills route, as shown in the address bar. */
 export function skillsRouteHref(route: EmbeddedSkillsRoute): string {
   switch (route.kind) {
     case 'list':
-      return `/skills?tab=${route.tab}`;
+      return skillsListPath(route);
     case 'market': {
-      if (route.source === null || route.skillRef === null) return '/skills?tab=market';
+      if (route.source === null || route.skillRef === null) {
+        return skillsListPath({ tab: 'market', source: route.source });
+      }
       const ref = route.skillRef
         .split('/')
         .map((part) => encodeURIComponent(part))
@@ -79,11 +174,37 @@ export function skillsRouteHref(route: EmbeddedSkillsRoute): string {
       return `/skills/${route.source}/${ref}`;
     }
     case 'team':
-      if (route.teamKey === null) return '/skills?tab=team';
+      if (route.teamKey === null) return skillsListPath({ tab: 'team' });
       return `/skills/team/detail?key=${encodeURIComponent(route.teamKey)}`;
     case 'mine':
       return `/skills/mine/${encodeURIComponent(route.skillId)}`;
   }
+}
+
+/** Address-bar path for a skills list, including `q` and `order_by`. */
+export function skillsListPath(
+  route: Partial<Omit<SkillsListRoute, 'kind'>>,
+): string {
+  const tab = route.tab ?? 'market';
+  const q = route.q?.trim() ?? '';
+  const orderBy = route.orderBy ?? DEFAULT_ORDER;
+  let path = '/skills';
+  if (tab === 'team') path = '/skills/team';
+  else if (tab === 'mine') path = '/skills/me';
+  else if (route.source !== null && route.source !== undefined) {
+    const category = route.category?.trim() ?? '';
+    path =
+      category === ''
+        ? `/skills/${route.source}`
+        : `/skills/${route.source}/${encodeURIComponent(category)}/${CATEGORY_SEGMENT}`;
+  }
+  const params = new URLSearchParams();
+  if (q !== '') params.set('q', q);
+  if (tab === 'market' && route.source === 'skillhub' && orderBy !== DEFAULT_ORDER) {
+    params.set('order_by', orderBy);
+  }
+  const query = params.toString();
+  return query === '' ? path : `${path}?${query}`;
 }
 
 /** Parse a URL path (with optional `?search`) into an embedded route. */

@@ -142,7 +142,7 @@ export class MarketQueryDto {
   @Max(50)
   limit?: number;
 
-  /** SkillHub first-level category key (ignored by other sources). */
+  /** SkillHub category key, or a skills.sh topic slug. */
   @IsOptional()
   @IsString()
   @MaxLength(64)
@@ -153,7 +153,7 @@ export class MarketQueryDto {
   @IsIn([...MARKET_SORTS])
   sortBy?: MarketSort;
 
-  /** 1-based page number (SkillHub only; skills.sh returns a single page). */
+  /** 1-based page number. Both SkillHub and skills.sh append the next page. */
   @IsOptional()
   @Type(() => Number)
   @IsInt()

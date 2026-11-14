@@ -197,9 +197,6 @@ export function ChatPanel({
   /** Open the embedded skills view and mirror the route as `/skills`. */
   const openSkills = useCallback((): void => {
     setSkillsOpen(true);
-    if (typeof window !== 'undefined' && window.location.pathname !== '/skills') {
-      window.history.pushState({ skillsView: true }, '', '/skills');
-    }
     setSkillsListNonce((value) => value + 1);
   }, []);
 

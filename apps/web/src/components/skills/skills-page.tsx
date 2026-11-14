@@ -24,6 +24,12 @@ import { SkillForm } from './skill-form';
 import { SkillsPageHeader } from './skills-page-header';
 import { formatTotalCount } from './skills-format';
 import { TeamSkillCard } from './team-skill-card';
+import {
+  defaultSkillsMarketSource,
+  SKILL_MARKET_ORDERS,
+  type SkillMarketOrder,
+  type SkillsListRoute,
+} from './skills-route';
 
 export type SkillsTab = 'market' | 'team' | 'mine';
 
@@ -31,14 +37,23 @@ export type SkillsTab = 'market' | 'team' | 'mine';
 const MARKET_PAGE_SIZE = 30;
 
 /** Sort keys supported by the SkillHub market. */
-const MARKET_SORTS = ['updated_at', 'downloads', 'stars', 'installs', 'score'] as const;
-type MarketSort = (typeof MARKET_SORTS)[number];
+const MARKET_SORTS = SKILL_MARKET_ORDERS;
+type MarketSort = SkillMarketOrder;
 
 export interface SkillsPageProps {
-  /** Tab selected from `?tab=`, defaulting to the skill market. */
-  initialTab: SkillsTab;
+  /** List view decoded from the address bar. */
+  initialList?: SkillsListRoute;
+  /** Tab selected from the address bar. Kept for callers that only know the tab. */
+  initialTab?: SkillsTab;
   /** False while the list is hidden behind a detail page (pauses paging). */
   active?: boolean;
+  /**
+   * Mirror a list change into the address bar.
+   * `replace` is used while typing a search; other changes push a history entry.
+   */
+  onListChange?: (next: SkillsListRoute, history: 'push' | 'replace') => void;
+  /** Bumped by browser back/forward so the list adopts `initialList`. */
+  listEpoch?: number;
 }
 
 function matches(query: string, fields: string[]): boolean {
@@ -81,7 +96,7 @@ function StateBlock({
 
 /** Default remote market for the current UI language. */
 function defaultMarketSource(locale: string): MarketSource {
-  return locale === 'zh' ? 'skillhub' : 'skills-sh';
+  return defaultSkillsMarketSource(locale);
 }
 
 /** Header dropdown that switches the remote market (SkillHub.cn / skills.sh). */
@@ -117,24 +132,48 @@ function MarketSourceSelect({
 
 /** Standalone /skills page: skill market, team skills and my skills. */
 export function SkillsPage({
-  initialTab,
+  initialList,
+  initialTab = 'market',
   active = true,
+  onListChange,
+  listEpoch = 0,
 }: SkillsPageProps): ReactElement {
   const router = useRouter();
   const { t, locale } = useI18n();
+  const starting = initialList ?? {
+    kind: 'list' as const,
+    tab: initialTab,
+    source: null,
+    category: '',
+    q: '',
+    orderBy: 'downloads' as const,
+  };
 
   const [ready, setReady] = useState(false);
-  const [tab, setTab] = useState<SkillsTab>(initialTab);
-  const [search, setSearch] = useState('');
+  const [tab, setTab] = useState<SkillsTab>(starting.tab);
+  const [search, setSearch] = useState(starting.q);
   const [createOpen, setCreateOpen] = useState(false);
 
   // Remote market used by the market tab; defaults from the UI language.
-  const [marketSource, setMarketSource] = useState<MarketSource>(() => defaultMarketSource(locale));
-  // First-level SkillHub categories (empty for skills.sh) and the active filter.
+  const [marketSource, setMarketSource] = useState<MarketSource>(
+    () => starting.source ?? defaultMarketSource(locale),
+  );
+  // First-level categories (SkillHub catalog, skills.sh topics) and the active filter.
   const [categories, setCategories] = useState<MarketCategory[]>([]);
-  const [category, setCategory] = useState('');
+  const [category, setCategory] = useState(starting.category);
   // Server-side sort (SkillHub only); pagination is driven by infinite scroll.
-  const [sortBy, setSortBy] = useState<MarketSort>('downloads');
+  const [sortBy, setSortBy] = useState<MarketSort>(starting.orderBy);
+  const listRef = useRef<SkillsListRoute>({
+    kind: 'list',
+    tab: starting.tab,
+    source: starting.source ?? defaultMarketSource(locale),
+    category: starting.category,
+    q: starting.q.trim(),
+    orderBy: starting.orderBy,
+  });
+  const sourceLocked = useRef(starting.source !== null);
+  const appliedEpoch = useRef(0);
+  const ignoreSearchUrl = useRef(true);
 
   const [market, setMarket] = useState<MarketListResponse | null>(null);
   const [marketLoading, setMarketLoading] = useState(true);
@@ -162,22 +201,76 @@ export function SkillsPage({
     setReady(true);
   }, [router]);
 
-  // Chinese users default to SkillHub.cn; every other language to skills.sh.
-  useEffect(() => {
-    setMarketSource(defaultMarketSource(locale));
-  }, [locale]);
+  function commitList(
+    patch: Partial<Omit<SkillsListRoute, 'kind'>>,
+    history: 'push' | 'replace',
+  ): void {
+    const next: SkillsListRoute = { ...listRef.current, ...patch, kind: 'list' };
+    listRef.current = next;
+    onListChange?.(next, history);
+  }
 
-  // Reload the category catalog when the source changes; only SkillHub has one.
+  function applyList(next: SkillsListRoute): void {
+    const source = next.source ?? defaultMarketSource(locale);
+    const q = next.q.trim();
+    if (q !== listRef.current.q) ignoreSearchUrl.current = true;
+    sourceLocked.current = next.source !== null;
+    listRef.current = { ...next, source, q };
+    setTab(next.tab);
+    setSearch(next.q);
+    setMarketSource(source);
+    setCategory(next.category);
+    setSortBy(next.orderBy);
+    if (next.source === null && next.tab === 'market') {
+      commitList({ source }, 'replace');
+    }
+  }
+
+  // Browser back/forward replaces the in-memory filters with the address bar.
   useEffect(() => {
-    setCategory('');
-    setSortBy('downloads');
-    if (marketSource !== 'skillhub') {
-      setCategories([]);
+    if (listEpoch === 0 || listEpoch === appliedEpoch.current || initialList === undefined) {
       return;
     }
+    appliedEpoch.current = listEpoch;
+    applyList(initialList);
+    // applyList closes over the latest initialList for this epoch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listEpoch]);
+
+  // A bare `/skills` picks the market from the UI language and writes that URL.
+  // Skip while the address bar is still /chat; the sidebar open writes the URL.
+  useEffect(() => {
+    if (sourceLocked.current) return;
+    const source = defaultMarketSource(locale);
+    setMarketSource(source);
+    if (window.location.pathname.startsWith('/skills')) {
+      commitList({ source }, 'replace');
+    } else {
+      listRef.current = { ...listRef.current, source };
+    }
+    // commitList is recreated each render; locale is the trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale]);
+
+  // Keep `?q=` in step with the search box without a history entry per keystroke.
+  useEffect(() => {
+    if (ignoreSearchUrl.current) {
+      ignoreSearchUrl.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      commitList({ q: search.trim() }, 'replace');
+    }, 300);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search]);
+
+  // Reload the category catalog when the source changes.
+  // SkillHub uses its category API; skills.sh uses the public topic index.
+  useEffect(() => {
     let cancelled = false;
     api
-      .skillMarketCategories('skillhub')
+      .skillMarketCategories(marketSource)
       .then((response) => {
         if (!cancelled) setCategories(response.items);
       })
@@ -205,7 +298,7 @@ export function SkillsPage({
           q: query === '' ? undefined : query,
           limit: MARKET_PAGE_SIZE,
           source: marketSource,
-          category: marketSource === 'skillhub' ? category : undefined,
+          category: category !== '' ? category : undefined,
           sortBy: marketSource === 'skillhub' ? sortBy : undefined,
           page: 1,
         })
@@ -225,7 +318,7 @@ export function SkillsPage({
     };
   }, [ready, search, locale, marketSource, category, sortBy, marketNonce, t]);
 
-  /** Appends the next SkillHub page when the user scrolls near the bottom. */
+  /** Appends the next market page when the user scrolls near the bottom. */
   const loadMoreMarket = useCallback((): void => {
     if (!active || tab !== 'market' || marketLoadingMoreRef.current || marketLoading) return;
     const current = market;
@@ -240,7 +333,7 @@ export function SkillsPage({
         q: query === '' ? undefined : query,
         limit: MARKET_PAGE_SIZE,
         source: marketSource,
-        category: marketSource === 'skillhub' ? category : undefined,
+        category: category !== '' ? category : undefined,
         sortBy: marketSource === 'skillhub' ? sortBy : undefined,
         page: current.page + 1,
       })
@@ -482,7 +575,16 @@ export function SkillsPage({
         right={
           <MarketSourceSelect
             value={marketSource}
-            onChange={setMarketSource}
+            onChange={(next) => {
+              sourceLocked.current = true;
+              setMarketSource(next);
+              setCategory('');
+              setSortBy('downloads');
+              commitList(
+                { source: next, category: '', orderBy: 'downloads' },
+                'push',
+              );
+            }}
             label={t('skills.market.currentSource')}
           />
         }
@@ -507,7 +609,10 @@ export function SkillsPage({
                     type="button"
                     role="tab"
                     aria-selected={tab === item.key}
-                    onClick={() => setTab(item.key)}
+                    onClick={() => {
+                      setTab(item.key);
+                      commitList({ tab: item.key }, 'push');
+                    }}
                     className={cn(
                       'flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm transition-colors',
                       tab === item.key
@@ -523,7 +628,7 @@ export function SkillsPage({
                 ))}
               </div>
 
-            {tab === 'market' && marketSource === 'skillhub' && categories.length > 0 ? (
+            {tab === 'market' && categories.length > 0 ? (
               <div
                 role="group"
                 aria-label={t('skills.market.categoryFilter')}
@@ -532,7 +637,10 @@ export function SkillsPage({
                 <button
                   type="button"
                   aria-pressed={category === ''}
-                  onClick={() => setCategory('')}
+                  onClick={() => {
+                    setCategory('');
+                    commitList({ category: '' }, 'push');
+                  }}
                   className={cn(
                     'rounded-full px-3 py-1 text-xs transition-colors',
                     category === ''
@@ -547,7 +655,10 @@ export function SkillsPage({
                     key={item.key}
                     type="button"
                     aria-pressed={category === item.key}
-                    onClick={() => setCategory(item.key)}
+                    onClick={() => {
+                      setCategory(item.key);
+                      commitList({ category: item.key }, 'push');
+                    }}
                     className={cn(
                       'rounded-full px-3 py-1 text-xs transition-colors',
                       category === item.key
@@ -572,7 +683,10 @@ export function SkillsPage({
                       key={option.value}
                       type="button"
                       aria-pressed={sortBy === option.value}
-                      onClick={() => setSortBy(option.value)}
+                      onClick={() => {
+                        setSortBy(option.value);
+                        commitList({ orderBy: option.value }, 'push');
+                      }}
                       className={cn(
                         'rounded-full px-3 py-1 text-xs transition-colors',
                         sortBy === option.value
