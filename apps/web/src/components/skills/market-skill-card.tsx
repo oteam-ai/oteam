@@ -7,6 +7,7 @@ import { Check, Download, Loader2 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useI18n } from '@/i18n';
 import { SkillLetterIcon } from './skill-letter-icon';
+import { mineSkillPath } from './skills-route';
 import { errorMessage, formatInstallCount } from './skills-format';
 
 export interface MarketSkillCardProps {
@@ -100,7 +101,7 @@ export function MarketSkillCard({
       <div className="mt-3 flex items-center justify-end">
         {installedId !== null ? (
           <Link
-            href={`/skills/mine/${encodeURIComponent(installedId)}`}
+            href={mineSkillPath(installedId)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[11px] leading-none text-muted-foreground transition-colors hover:text-foreground"
           >
             <Check className="size-3.5" />

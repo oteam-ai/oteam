@@ -9,9 +9,10 @@ import { api } from '@/lib/api';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { InstallerAvatars } from './installer-avatars';
-import { SkillLetterIcon } from './skill-letter-icon';
+import { SkillIcon } from './skill-letter-icon';
 import { SkillSourceBadge } from './skill-source-badge';
 import { errorMessage } from './skills-format';
+import { mineSkillPath, teamSkillPath } from './skills-route';
 
 export interface TeamSkillCardProps {
   item: TeamSkillSummary;
@@ -20,7 +21,7 @@ export interface TeamSkillCardProps {
 }
 
 function detailHref(item: TeamSkillSummary): string {
-  return `/skills/team/detail?key=${encodeURIComponent(item.key)}`;
+  return teamSkillPath(item.key);
 }
 
 /** One skill shared by colleagues in the "Team skills" tab. */
@@ -53,10 +54,10 @@ export function TeamSkillCard({
   }
 
   return (
-    <article className="flex min-h-[170px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20">
-      <Link href={detailHref(item)} className="group min-w-0 flex-1">
+    <article className="flex min-h-[150px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20">
+      <Link href={detailHref(item)} className="group min-w-0">
         <div className="flex items-start gap-3">
-          <SkillLetterIcon name={item.name} seed={item.key} />
+          <SkillIcon name={item.name} seed={item.key} iconUrl={item.iconUrl} />
           <div className="min-w-0 flex-1">
             <div className="flex items-start gap-2">
               <h2 className="min-w-0 flex-1 truncate text-sm font-medium group-hover:underline">
@@ -69,43 +70,42 @@ export function TeamSkillCard({
             </p>
           </div>
         </div>
-        <div className="mt-3 flex items-center gap-2">
+      </Link>
+
+      <div className="mt-auto flex items-center gap-2 pt-3">
+        <Link href={detailHref(item)} className="flex min-w-0 flex-1 items-center gap-2">
           <InstallerAvatars installers={item.installers} max={4} />
           <span className="min-w-0 truncate text-[11px] text-muted-foreground">
             {t('skills.team.installedBy', { count: item.installCount })}
           </span>
-        </div>
-      </Link>
-
-      {error !== '' ? (
-        <p className="mt-2 text-xs text-destructive">{error}</p>
-      ) : null}
-
-      <div className="mt-3 flex items-center justify-end gap-2 border-t pt-3">
+        </Link>
         {mySkillId !== null ? (
           <Link
-            href={`/skills/mine/${encodeURIComponent(mySkillId)}`}
-            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }), 'gap-1.5')}
+            href={mineSkillPath(mySkillId)}
+            className={cn(
+              buttonVariants({ variant: 'outline' }),
+              'h-6 shrink-0 gap-1 px-2 text-[11px] [&_svg]:size-3',
+            )}
           >
-            <Check className="size-3.5" />
+            <Check />
             {t('skills.installed')}
           </Link>
         ) : (
           <Button
             type="button"
-            size="sm"
+            className="h-6 shrink-0 gap-1 px-2 text-[11px] [&_svg]:size-3"
             disabled={installing}
             onClick={() => void install()}
           >
-            {installing ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Download className="size-3.5" />
-            )}
+            {installing ? <Loader2 /> : <Download />}
             {installing ? t('skills.installing') : t('skills.install')}
           </Button>
         )}
       </div>
+
+      {error !== '' ? (
+        <p className="mt-2 text-xs text-destructive">{error}</p>
+      ) : null}
     </article>
   );
 }

@@ -700,36 +700,31 @@ export function SkillsPage({
                 </div>
               ) : null}
 
-              <div className="flex w-full items-start gap-2">
-                <div
-                  className={cn(
-                    'grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3',
-                    tab === 'mine' ? 'min-w-0 flex-1' : 'w-full',
-                  )}
-                >
-                  <div className="relative w-full">
-                    <Search
-                      className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                    <Input
-                      value={search}
-                      onChange={(event) => setSearch(event.target.value)}
-                      placeholder={searchPlaceholder}
-                      aria-label={t('skills.search')}
-                      className="h-10 w-full rounded-xl border-[0.5px] border-[#D9DCE1] bg-transparent pl-9 pr-9 text-sm font-normal shadow-none placeholder:font-normal focus-visible:border-[#B9BEC4] focus-visible:ring-0 dark:border-[#43454A] dark:focus-visible:border-[#5A5D63]"
-                      autoComplete="off"
-                    />
-                    {tab === 'market' && marketLoading && market !== null ? (
-                      <Loader2 className="absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
-                    ) : null}
-                  </div>
+              <div className="grid w-full grid-cols-1 items-center gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="relative min-w-0">
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder={searchPlaceholder}
+                    aria-label={t('skills.search')}
+                    className="h-10 w-full rounded-xl border-[0.5px] border-[#D9DCE1] bg-transparent pl-9 pr-9 text-sm font-normal shadow-none placeholder:font-normal focus-visible:border-[#B9BEC4] focus-visible:ring-0 dark:border-[#43454A] dark:focus-visible:border-[#5A5D63]"
+                    autoComplete="off"
+                  />
+                  {tab === 'market' && marketLoading && market !== null ? (
+                    <Loader2 className="absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+                  ) : null}
                 </div>
                 {tab === 'mine' ? (
-                  <Button type="button" className="shrink-0" onClick={() => setCreateOpen(true)}>
-                    <Plus className="size-4" />
-                    {t('skills.create')}
-                  </Button>
+                  <div className="flex justify-end sm:col-span-1 xl:col-span-2">
+                    <Button type="button" className="shrink-0" onClick={() => setCreateOpen(true)}>
+                      <Plus className="size-4" />
+                      {t('skills.create')}
+                    </Button>
+                  </div>
                 ) : null}
               </div>
             </div>

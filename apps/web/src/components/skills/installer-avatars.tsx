@@ -3,6 +3,7 @@
 import type { ReactElement } from 'react';
 import type { TeamInstaller } from '@oteam/shared';
 import { cn } from '@/lib/utils';
+import { letterInitial, letterMarkColor } from './skill-letter-icon';
 
 /** Overlapping circular avatars for the colleagues who installed a team skill. */
 export function InstallerAvatars({
@@ -25,9 +26,17 @@ export function InstallerAvatars({
           key={installer.id}
           title={installer.name}
           className={cn(
-            'relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-background bg-muted text-[11px] font-medium text-muted-foreground',
+            'relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full border-2 border-background text-[11px] font-medium',
+            installer.avatar
+              ? 'bg-muted text-muted-foreground'
+              : 'text-white',
             index > 0 && '-ml-2',
           )}
+          style={
+            installer.avatar
+              ? undefined
+              : { backgroundColor: letterMarkColor(installer.id || installer.name) }
+          }
         >
           {installer.avatar ? (
             // eslint-disable-next-line @next/next/no-img-element -- data URL avatar
@@ -37,7 +46,7 @@ export function InstallerAvatars({
               className="size-full object-cover"
             />
           ) : (
-            (installer.name || '?').slice(0, 1).toUpperCase()
+            letterInitial(installer.name)
           )}
         </span>
       ))}

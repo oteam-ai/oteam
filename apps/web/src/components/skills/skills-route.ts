@@ -9,7 +9,8 @@ import type { SkillsTab } from './skills-page';
  * - `/skills/skillhub` and `/skills/skills-sh`
  * - `/skills/skillhub/$category/categorie` and `/skills/skills-sh/$category/categorie`
  * - `/skills/team`
- * - `/skills/me`
+ * - `/skills/team/$source/$id` (group key `source:id`)
+ * - `/skills/me` and `/skills/me/$id`
  * Search and sort: `?q=` and `?order_by=`.
  */
 export type EmbeddedSkillsRoute =
@@ -42,6 +43,41 @@ export interface SkillsListRoute {
 }
 
 const DEFAULT_ORDER: SkillMarketOrder = 'downloads';
+
+/** Origin prefix of a team group key (`catalog:id`, `skillhub:ref`, …). */
+const TEAM_DETAIL_SOURCES = ['catalog', 'custom', 'skillhub', 'skills-sh'] as const;
+
+function isTeamDetailSource(value: string): boolean {
+  return (TEAM_DETAIL_SOURCES as readonly string[]).includes(value);
+}
+
+/** Address-bar path for an installed skill, `/skills/me/$id`. */
+export function mineSkillPath(skillId: string): string {
+  return `/skills/me/${encodeURIComponent(skillId)}`;
+}
+
+/** Address-bar path for a team skill, `/skills/team/$source/$id`. */
+export function teamSkillPath(teamKey: string): string {
+  const colon = teamKey.indexOf(':');
+  const source = colon === -1 ? '' : teamKey.slice(0, colon);
+  const id = colon === -1 ? '' : teamKey.slice(colon + 1);
+  if (!isTeamDetailSource(source) || id === '') {
+    return `/skills/team/detail?key=${encodeURIComponent(teamKey)}`;
+  }
+  const ref = id
+    .split('/')
+    .map((part) => encodeURIComponent(part))
+    .join('/');
+  return `/skills/team/${source}/${ref}`;
+}
+
+function teamKeyFromPath(segments: string[]): string | null {
+  const source = segments[0] ?? '';
+  if (!isTeamDetailSource(source)) return null;
+  const id = segments.slice(1).join('/');
+  if (id === '') return null;
+  return `${source}:${id}`;
+}
 
 const DEFAULT_ROUTE: EmbeddedSkillsRoute = {
   kind: 'list',
@@ -134,8 +170,16 @@ export function parseSkillsRoute(
   if (segments[0] === 'me' && segments.length === 1) {
     return listFromSearch('mine', null, '', searchParams);
   }
+  if (segments[0] === 'me') {
+    const skillId = segments.slice(1).join('/');
+    return skillId === '' ? null : { kind: 'mine', skillId };
+  }
   if (segments[0] === 'team' && segments.length === 1) {
     return listFromSearch('team', null, '', searchParams);
+  }
+  if (segments[0] === 'team') {
+    const teamKey = teamKeyFromPath(segments.slice(1));
+    return teamKey === null ? null : { kind: 'team', teamKey };
   }
   if (segments[0] === 'mine') {
     const skillId = segments.slice(1).join('/');
@@ -175,9 +219,9 @@ export function skillsRouteHref(route: EmbeddedSkillsRoute): string {
     }
     case 'team':
       if (route.teamKey === null) return skillsListPath({ tab: 'team' });
-      return `/skills/team/detail?key=${encodeURIComponent(route.teamKey)}`;
+      return teamSkillPath(route.teamKey);
     case 'mine':
-      return `/skills/mine/${encodeURIComponent(route.skillId)}`;
+      return mineSkillPath(route.skillId);
   }
 }
 

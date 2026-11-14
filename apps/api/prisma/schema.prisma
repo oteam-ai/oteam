@@ -121,6 +121,8 @@ model Skill {
   slug         String
   /// Display title (may be non-ASCII).
   name         String
+  /// Remote icon URL captured when the skill is installed from SkillHub.
+  iconUrl      String?
   description  String   @default("")
   /// Markdown instruction body without frontmatter.
   instructions String

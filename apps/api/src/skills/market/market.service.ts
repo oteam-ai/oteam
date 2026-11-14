@@ -25,7 +25,7 @@ import type {
 import { I18nService } from '../../i18n/i18n.service';
 import type { Locale } from '../../i18n/messages';
 import { PrismaService } from '../../prisma/prisma.service';
-import { parseSkillMarkdown } from '../skill-content';
+import { parseSkillMarkdown, SKILL_NAME_MAX_CHARS } from '../skill-content';
 import { RemoteSkillPayload, SkillsService } from '../skills.service';
 import { MarketNotFoundError, MarketUnavailableError } from './http';
 import type { MarketProvider } from './provider-contract';
@@ -171,10 +171,17 @@ export class MarketService {
     }
 
     const parsed = parseSkillMarkdown(detail.content);
+    const markdownName = parsed.name.trim();
+    const marketTitle = detail.name.trim();
+    // SkillHub's SKILL.md `name` is the slug. Keep the market display title.
+    const name = displayTitle(
+      source === 'skillhub' ? marketTitle || markdownName : markdownName || marketTitle,
+    );
     const payload: RemoteSkillPayload = {
       source,
       ref,
-      name: parsed.name.trim() || detail.name,
+      name,
+      iconUrl: source === 'skillhub' ? httpIconUrl(detail.iconUrl) : null,
       description: parsed.description.trim() || detail.description,
       instructions: parsed.instructions,
       tags: detail.tags,
@@ -282,4 +289,18 @@ export class MarketService {
     console.warn(`[skills] market ${action} failed: ${errorMessage(err)}`);
     throw new BadGatewayException(this.i18n.t('skill.marketUnavailable'));
   }
+}
+
+/** Keeps a market display title inside the stored name limit. */
+function displayTitle(value: string): string {
+  return [...value.trim()].slice(0, SKILL_NAME_MAX_CHARS).join('');
+}
+
+/** Accepts only an http(s) icon URL short enough to store. */
+function httpIconUrl(value: string | null): string | null {
+  if (value === null) return null;
+  const trimmed = value.trim();
+  if (trimmed.length === 0 || trimmed.length > 2048) return null;
+  if (!/^https?:\/\//i.test(trimmed)) return null;
+  return trimmed;
 }

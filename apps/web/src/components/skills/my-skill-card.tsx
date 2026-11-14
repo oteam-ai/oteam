@@ -4,7 +4,8 @@ import type { ReactElement } from 'react';
 import Link from 'next/link';
 import type { SkillSummary } from '@oteam/shared';
 import { useI18n } from '@/i18n';
-import { SkillLetterIcon } from './skill-letter-icon';
+import { SkillIcon } from './skill-letter-icon';
+import { mineSkillPath } from './skills-route';
 import { SkillSourceBadge } from './skill-source-badge';
 
 /** One installed skill in the "My skills" tab. */
@@ -13,11 +14,11 @@ export function MySkillCard({ item }: { item: SkillSummary }): ReactElement {
 
   return (
     <Link
-      href={`/skills/mine/${encodeURIComponent(item.id)}`}
+      href={mineSkillPath(item.id)}
       className="flex min-h-[150px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20"
     >
       <div className="flex items-start gap-3">
-        <SkillLetterIcon name={item.name} seed={item.id} />
+        <SkillIcon name={item.name} seed={item.id} iconUrl={item.iconUrl} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
             <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</h2>

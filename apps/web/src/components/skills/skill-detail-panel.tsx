@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from 'rea
 import type { Agent, Skill } from '@oteam/shared';
 import {
   Check,
+  EllipsisVertical,
   Globe,
   Loader2,
   Pencil,
@@ -79,7 +80,7 @@ function AgentPicker({
 
 /**
  * Full detail + management panel for one installed skill, used by the
- * standalone /skills/mine/[id] page. Ported from the former dialog detail pane.
+ * standalone /skills/me/[id] page. Ported from the former dialog detail pane.
  */
 export function SkillDetailPanel({
   skill,
@@ -222,230 +223,207 @@ export function SkillDetailPanel({
     );
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-col gap-6 lg:grid lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-10">
-        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-xl font-semibold sm:text-2xl">{skill.name}</h1>
-            {skill.visibility === 'team' ? (
-              <span className="inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] leading-none text-muted-foreground">
-                {t('skills.teamBadge')}
-              </span>
-            ) : null}
-            <SkillSourceBadge source={skill.source} />
-          </div>
-        </div>
+  const sidePanels = skill.canManage || skill.canPublish;
 
-        {/* 概述 → 技能提示 → 标签，操作模块与概述顶部齐平。 */}
-        <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            {skill.description}
-          </p>
-          <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <span className="font-mono">{skill.slug}</span>
-            <span>
-              {t('skills.version')} v{skill.version}
-            </span>
-            <span>
-              {t('skills.owner')}: {skill.ownerName}
-            </span>
-          </div>
-          {skill.tags.length > 0 ? (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              {skill.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground"
-                >
-                  {tag}
+  return (
+    <>
+      <div className="flex flex-col lg:flex-row lg:items-start lg:gap-10">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h1 className="text-xl font-semibold sm:text-2xl">{skill.name}</h1>
+              {skill.visibility === 'team' ? (
+                <span className="inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] leading-none text-muted-foreground">
+                  {t('skills.teamBadge')}
                 </span>
-              ))}
+              ) : null}
+              <SkillSourceBadge source={skill.source} />
+            </div>
+            {skill.canManage ? (
+              <MineSkillMenu
+                moreLabel={t('chat.moreActions')}
+                editLabel={t('skills.edit')}
+                shareLabel={t('skills.share')}
+                deleteLabel={t('skills.delete')}
+                onEdit={() => setEditing(true)}
+                onShare={() => setSharing(true)}
+                onDelete={() => setConfirmDelete(true)}
+              />
+            ) : null}
+          </div>
+          {confirmDelete ? (
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+              <p className="text-xs text-destructive">{t('skills.deleteConfirmHint')}</p>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={deleting}
+                onClick={() => void deleteSkill()}
+              >
+                {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
+                {t('skills.deleteConfirm')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={deleting}
+                onClick={() => setConfirmDelete(false)}
+              >
+                {t('skills.cancel')}
+              </Button>
             </div>
           ) : null}
-          <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
-            <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            <span>{t('skills.warning')}</span>
+          {actionError !== '' ? (
+            <p className="mt-2 text-right text-xs text-destructive">{actionError}</p>
+          ) : null}
+          {notice !== '' ? (
+            <p className="mt-2 flex items-center justify-end gap-1 text-xs text-green-600 dark:text-green-400">
+              <Check className="size-3.5" />
+              {notice}
+            </p>
+          ) : null}
+
+          <div className="mt-3 min-w-0">
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              {skill.description}
+            </p>
+            {skill.tags.length > 0 ? (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                {skill.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] text-muted-foreground"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+            <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              <span className="font-mono">{skill.slug}</span>
+              <span>
+                {t('skills.version')} v{skill.version}
+              </span>
+              <span>
+                {t('skills.owner')}: {skill.ownerName}
+              </span>
+            </div>
+            <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              <ShieldAlert className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+              <span>{t('skills.warning')}</span>
+            </div>
           </div>
 
+          <section className="mt-6 min-w-0">
+            <div className="flex items-center gap-5 border-b">
+              <span className="relative -mb-px border-b-2 border-foreground pb-2 pt-1 text-sm font-medium text-foreground">
+                {t('skills.tab.overview')}
+              </span>
+            </div>
+          </section>
+          <section className="mt-6 min-w-0">
+            <Markdown content={skill.instructions} className="text-sm [&>*:first-child]:mt-0" />
+          </section>
         </div>
 
-        <aside className="flex flex-col gap-4 lg:col-start-2 lg:row-start-2 lg:self-start">
-          {skill.canManage ? (
-            <section className="rounded-2xl border bg-card p-5">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setEditing(true)}
-                >
-                  <Pencil className="size-4" />
-                  {t('skills.edit')}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setSharing(true)}
-                >
-                  <Share2 className="size-4" />
-                  {t('skills.share')}
-                </Button>
-                {confirmDelete ? (
-                  <>
+        {sidePanels ? (
+          <aside className="mt-6 flex w-full flex-col gap-4 lg:mt-0 lg:w-[340px] lg:shrink-0">
+            {skill.canManage ? (
+              <section className="rounded-2xl border bg-card p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="flex items-center gap-2 text-sm font-medium">
+                    <Users className="size-4" aria-hidden="true" />
+                    {t('skills.myAgents')}
+                  </h3>
+                  {agents.length > 0 ? (
                     <Button
                       type="button"
-                      variant="destructive"
+                      variant="outline"
                       size="sm"
-                      disabled={deleting}
-                      onClick={() => void deleteSkill()}
+                      disabled={agentsSaving}
+                      onClick={() => void saveAgentPresets()}
                     >
-                      {deleting ? (
+                      {agentsSaving ? <Loader2 className="size-4 animate-spin" /> : null}
+                      {t('skills.applyAgents')}
+                    </Button>
+                  ) : null}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('skills.myAgentsHint')}
+                </p>
+                <div className="mt-3">
+                  <AgentPicker
+                    agents={agents}
+                    selectedIds={agentSelection}
+                    onToggle={toggleAgent}
+                  />
+                </div>
+              </section>
+            ) : null}
+
+            {skill.canPublish ? (
+              <section className="rounded-2xl border bg-card p-5">
+                <h3 className="flex items-center gap-2 text-sm font-medium">
+                  <Globe className="size-4" aria-hidden="true" />
+                  {t('skills.publish')}
+                </h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('skills.publishHint')}
+                </p>
+                {skill.visibility !== 'team' ? (
+                  <div className="mt-3 rounded-xl bg-muted/60 p-3">
+                    <p className="text-xs text-muted-foreground">
+                      {t('skills.publishNeedsTeam')}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      disabled={visibilitySaving}
+                      onClick={() => void makeTeamVisible()}
+                    >
+                      {visibilitySaving ? (
                         <Loader2 className="size-4 animate-spin" />
                       ) : (
-                        <Trash2 className="size-4" />
+                        <Users className="size-4" />
                       )}
-                      {t('skills.deleteConfirm')}
+                      {t('skills.setTeamFirst')}
                     </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      disabled={deleting}
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      {t('skills.cancel')}
-                    </Button>
-                  </>
+                  </div>
                 ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setConfirmDelete(true)}
-                  >
-                    <Trash2 className="size-4" />
-                    {t('skills.delete')}
-                  </Button>
+                  <div className="mt-3 space-y-3">
+                    <AgentPicker
+                      agents={agents}
+                      selectedIds={publishedSelection}
+                      onToggle={togglePublished}
+                    />
+                    {agents.length > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={publishSaving}
+                        onClick={() => void savePublish()}
+                      >
+                        {publishSaving ? (
+                          <Loader2 className="size-4 animate-spin" />
+                        ) : (
+                          <Globe className="size-4" />
+                        )}
+                        {t('skills.publish')}
+                      </Button>
+                    ) : null}
+                  </div>
                 )}
-              </div>
-              {confirmDelete ? (
-                <p className="mt-3 text-xs text-destructive">
-                  {t('skills.deleteConfirmHint')}
-                </p>
-              ) : null}
-            </section>
-          ) : null}
-        </aside>
-
-        <section className="min-w-0 lg:col-start-1 lg:row-start-3">
-          <h2 className="mb-2 text-sm font-medium">{t('skills.content')}</h2>
-          <div className="rounded-2xl border bg-card p-5">
-            <Markdown content={skill.instructions} className="text-sm [&>*:first-child]:mt-0" />
-          </div>
-        </section>
-      </div>
-
-      {actionError !== '' ? (
-        <p className="text-xs text-destructive">{actionError}</p>
-      ) : null}
-      {notice !== '' ? (
-        <p className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400">
-          <Check className="size-3.5" />
-          {notice}
-        </p>
-      ) : null}
-
-      {skill.canManage ? (
-        <section className="rounded-2xl border bg-card p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-medium">
-              <Users className="size-4" aria-hidden="true" />
-              {t('skills.myAgents')}
-            </h3>
-            {agents.length > 0 ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={agentsSaving}
-                onClick={() => void saveAgentPresets()}
-              >
-                {agentsSaving ? <Loader2 className="size-4 animate-spin" /> : null}
-                {t('skills.applyAgents')}
-              </Button>
+              </section>
             ) : null}
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t('skills.myAgentsHint')}
-          </p>
-          <div className="mt-3">
-            <AgentPicker
-              agents={agents}
-              selectedIds={agentSelection}
-              onToggle={toggleAgent}
-            />
-          </div>
-        </section>
-      ) : null}
-
-      {skill.canPublish ? (
-        <section className="rounded-2xl border bg-card p-5">
-          <h3 className="flex items-center gap-2 text-sm font-medium">
-            <Globe className="size-4" aria-hidden="true" />
-            {t('skills.publish')}
-          </h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {t('skills.publishHint')}
-          </p>
-          {skill.visibility !== 'team' ? (
-            <div className="mt-3 rounded-xl bg-muted/60 p-3">
-              <p className="text-xs text-muted-foreground">
-                {t('skills.publishNeedsTeam')}
-              </p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-2"
-                disabled={visibilitySaving}
-                onClick={() => void makeTeamVisible()}
-              >
-                {visibilitySaving ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Users className="size-4" />
-                )}
-                {t('skills.setTeamFirst')}
-              </Button>
-            </div>
-          ) : (
-            <div className="mt-3 space-y-3">
-              <AgentPicker
-                agents={agents}
-                selectedIds={publishedSelection}
-                onToggle={togglePublished}
-              />
-              {agents.length > 0 ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={publishSaving}
-                  onClick={() => void savePublish()}
-                >
-                  {publishSaving ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Globe className="size-4" />
-                  )}
-                  {t('skills.publish')}
-                </Button>
-              ) : null}
-            </div>
-          )}
-        </section>
-      ) : null}
+          </aside>
+        ) : (
+          <aside className="hidden lg:block lg:w-[340px] lg:shrink-0" aria-hidden="true" />
+        )}
+      </div>
 
       {sharing ? (
         <SkillShareDialog
@@ -460,6 +438,102 @@ export function SkillDetailPanel({
             flash(t('skills.shareSaved'));
           }}
         />
+      ) : null}
+    </>
+  );
+}
+
+function MineSkillMenu({
+  moreLabel,
+  editLabel,
+  shareLabel,
+  deleteLabel,
+  onEdit,
+  onShare,
+  onDelete,
+}: {
+  moreLabel: string;
+  editLabel: string;
+  shareLabel: string;
+  deleteLabel: string;
+  onEdit: () => void;
+  onShare: () => void;
+  onDelete: () => void;
+}): ReactElement {
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent): void {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    function onKeyDown(event: KeyboardEvent): void {
+      if (event.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={rootRef} className="relative shrink-0">
+      <Button
+        type="button"
+        variant="outline"
+        size="icon"
+        aria-label={moreLabel}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <EllipsisVertical className="size-4" />
+      </Button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute right-0 top-full z-30 mt-1 min-w-36 rounded-xl border bg-popover p-1 text-popover-foreground shadow-md"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent"
+            onClick={() => {
+              setOpen(false);
+              onEdit();
+            }}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+            {editLabel}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm hover:bg-accent"
+            onClick={() => {
+              setOpen(false);
+              onShare();
+            }}
+          >
+            <Share2 className="size-4" aria-hidden="true" />
+            {shareLabel}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm text-destructive hover:bg-destructive/10"
+            onClick={() => {
+              setOpen(false);
+              onDelete();
+            }}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+            {deleteLabel}
+          </button>
+        </div>
       ) : null}
     </div>
   );

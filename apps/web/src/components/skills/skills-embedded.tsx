@@ -103,6 +103,17 @@ export function SkillsEmbedded({
     document.title = `${t('skills.title')} - oteam`;
   }, [route, t]);
 
+  // Old detail links rewrite to the canonical path (`/skills/me/$id`, `/skills/team/$source/$id`).
+  useEffect(() => {
+    if (route.kind === 'team' && route.teamKey === null) return;
+    if (route.kind !== 'team' && route.kind !== 'mine') return;
+    if (!window.location.pathname.startsWith('/skills')) return;
+    const href = skillsRouteHref(route);
+    const current = `${window.location.pathname}${window.location.search}`;
+    if (current === href) return;
+    window.history.replaceState({ skillsView: true }, '', href);
+  }, [route]);
+
   // Browser back/forward between embedded /skills URLs.
   useEffect(() => {
     const onPopState = (): void => {

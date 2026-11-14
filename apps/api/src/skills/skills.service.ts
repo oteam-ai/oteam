@@ -68,6 +68,8 @@ export interface RemoteSkillPayload {
   /** Stable remote identity used as `catalogId` for the installed row. */
   ref: string;
   name: string;
+  /** Remote icon URL, or null when the source has none. */
+  iconUrl: string | null;
   description: string;
   instructions: string;
   tags: string[];
@@ -267,7 +269,7 @@ export class SkillsService {
 
     const rows = await this.prisma.skill.findMany({
       where,
-      orderBy: [{ updatedAt: 'desc' }, { name: 'asc' }],
+      orderBy: [{ createdAt: 'desc' }, { name: 'asc' }],
       include: {
         owner: { select: { name: true } },
         shares: { select: { userId: true } },
@@ -745,6 +747,7 @@ export class SkillsService {
         ownerId: userId,
         slug,
         name,
+        iconUrl: payload.iconUrl,
         description,
         instructions,
         source: payload.source,
@@ -773,8 +776,8 @@ export class SkillsService {
       summaries.push(summary);
     }
     summaries.sort((left, right) => {
-      const byInstalls = right.installCount - left.installCount;
-      if (byInstalls !== 0) return byInstalls;
+      const byTime = right.updatedAt.localeCompare(left.updatedAt);
+      if (byTime !== 0) return byTime;
       return left.name.localeCompare(right.name);
     });
     return summaries;
@@ -824,6 +827,7 @@ export class SkillsService {
           ownerId: userId,
           slug,
           name: representative.name,
+          iconUrl: representative.iconUrl,
           description: representative.description,
           instructions: representative.instructions,
           source,
@@ -911,16 +915,22 @@ export class SkillsService {
       });
     }
     const representative = group.representative;
+    // Newest install in the group; the list sorts by this time descending.
+    const latest = group.members.reduce(
+      (best, member) => (member.createdAt > best ? member.createdAt : best),
+      representative.createdAt,
+    );
     return {
       key: group.key,
       name: representative.name,
+      iconUrl: representative.iconUrl,
       description: representative.description,
       source: this.asSkillSource(representative.source),
       ref: representative.catalogId,
       installers,
       installCount: installers.length,
       mySkillId,
-      updatedAt: representative.updatedAt.toISOString(),
+      updatedAt: latest.toISOString(),
     };
   }
 
@@ -1112,6 +1122,7 @@ export class SkillsService {
       id: row.id,
       slug: row.slug,
       name: row.name,
+      iconUrl: row.iconUrl,
       description: row.description,
       source: this.asSkillSource(row.source),
       catalogId: row.catalogId,

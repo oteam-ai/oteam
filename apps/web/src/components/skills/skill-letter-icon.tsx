@@ -1,4 +1,6 @@
-import type { ReactElement } from 'react';
+'use client';
+
+import { useState, type ReactElement } from 'react';
 import { cn } from '@/lib/utils';
 
 /** Saturated backgrounds with enough contrast for a white initial. */
@@ -15,8 +17,8 @@ const LETTER_COLORS = [
   '#475569',
 ] as const;
 
-/** Stable palette index so the same skill keeps the same color across renders. */
-function colorFor(seed: string): string {
+/** Stable palette index so the same name keeps the same color across renders. */
+export function letterMarkColor(seed: string): string {
   let hash = 2166136261;
   for (const char of seed) {
     hash ^= char.codePointAt(0) ?? 0;
@@ -25,7 +27,7 @@ function colorFor(seed: string): string {
   return LETTER_COLORS[(hash >>> 0) % LETTER_COLORS.length] ?? LETTER_COLORS[0];
 }
 
-function initialOf(name: string): string {
+export function letterInitial(name: string): string {
   const first = Array.from(name.trim())[0];
   if (first === undefined) return '?';
   return first.toLocaleUpperCase();
@@ -52,9 +54,34 @@ export function SkillLetterIcon({
         'flex size-9 shrink-0 items-center justify-center rounded-lg text-sm font-medium text-white',
         className,
       )}
-      style={{ backgroundColor: colorFor(seed ?? name) }}
+      style={{ backgroundColor: letterMarkColor(seed ?? name) }}
     >
-      {initialOf(name)}
+      {letterInitial(name)}
     </span>
   );
+}
+
+/** Skill mark: the saved remote icon, or the letter fallback when it is missing. */
+export function SkillIcon({
+  name,
+  seed,
+  iconUrl,
+}: {
+  name: string;
+  seed?: string;
+  iconUrl?: string | null;
+}): ReactElement {
+  const [failed, setFailed] = useState(false);
+  if (iconUrl && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- remote skill icon
+      <img
+        src={iconUrl}
+        alt=""
+        className="size-9 shrink-0 rounded-lg border object-contain"
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+  return <SkillLetterIcon name={name} seed={seed} />;
 }

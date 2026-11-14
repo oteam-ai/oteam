@@ -200,6 +200,8 @@ export interface TeamSkillSummary {
   /** Group key: `skillhub:<ref>`, `skills-sh:<ref>`, `catalog:<id>` or `custom:<skillId>`. */
   key: string;
   name: string;
+  /** Remote icon captured at install time, when the source provided one. */
+  iconUrl: string | null;
   description: string;
   source: SkillSource;
   /** Remote/catalog identity, or null for user-authored skills. */
@@ -242,6 +244,8 @@ export interface SkillSummary {
   id: string;
   slug: string;
   name: string;
+  /** Remote icon captured at install time, when the source provided one. */
+  iconUrl: string | null;
   description: string;
   source: SkillSource;
   catalogId: string | null;

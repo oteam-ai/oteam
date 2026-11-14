@@ -35,7 +35,7 @@ import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/messages';
 import { cn } from '@/lib/utils';
 import { SkillSourceBadge } from './skill-source-badge';
-import { skillsListPath } from './skills-route';
+import { mineSkillPath, skillsListPath } from './skills-route';
 import { SkillsPageHeader } from './skills-page-header';
 import {
   errorMessage,
@@ -647,7 +647,7 @@ export function MarketSkillDetailPage({
               <div className="flex flex-col">
                 {installedId !== null ? (
                   <Link
-                    href={`/skills/mine/${encodeURIComponent(installedId)}`}
+                    href={mineSkillPath(installedId)}
                     className={cn(
                       buttonVariants({ size: 'default' }),
                       'w-full justify-center gap-2 rounded-xl',

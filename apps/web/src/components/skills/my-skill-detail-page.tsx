@@ -20,7 +20,7 @@ export interface MySkillDetailPageProps {
   listHref?: string;
 }
 
-/** /skills/mine/[id] — full detail and management of one installed skill. */
+/** /skills/me/[id] — full detail and management of one installed skill. */
 export function MySkillDetailPage({
   skillId,
   onDeleted,
