@@ -628,6 +628,7 @@ export class SkillsService {
     userId: string,
     agentId: string,
     requestedSkillIds: string[],
+    excludedSkillIds: string[] = [],
   ): Promise<ResolvedSkill[]> {
     const requestedIds = [...new Set(requestedSkillIds)].slice(
       0,
@@ -667,6 +668,11 @@ export class SkillsService {
       if (this.isAccessible(publication.skill, userId)) {
         candidates.set(publication.skill.id, publication.skill);
       }
+    }
+
+    // The composer can uncheck preset / published skills for this turn.
+    for (const excludedId of excludedSkillIds) {
+      candidates.delete(excludedId);
     }
 
     const ordered = [...candidates.values()]

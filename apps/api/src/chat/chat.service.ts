@@ -58,7 +58,12 @@ export class ChatService {
 
     let skills: ResolvedSkill[] = [];
     try {
-      skills = await this.skills.resolveForTurn(userId, agent.id, dto.skillIds ?? []);
+      skills = await this.skills.resolveForTurn(
+        userId,
+        agent.id,
+        dto.skillIds ?? [],
+        dto.excludedSkillIds ?? [],
+      );
     } catch (err) {
       console.warn(
         '[chat] failed to resolve skills:',

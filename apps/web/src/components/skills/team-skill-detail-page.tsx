@@ -9,6 +9,7 @@ import { Markdown } from '@/components/chat/markdown';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/auth';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { InstallerAvatars } from './installer-avatars';
@@ -99,6 +100,7 @@ export function TeamSkillDetailPage({
       const skill = await api.installTeamSkill(teamKey);
       setMySkillId(skill.id);
       setInstalled(true);
+      notifySkillsUpdated();
     } catch (err) {
       setInstallError(errorMessage(err, t('skills.installFailed')));
     } finally {

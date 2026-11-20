@@ -16,6 +16,7 @@ import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/auth';
+import { SKILLS_UPDATED_EVENT } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { MarketSkillCard } from './market-skill-card';
@@ -428,6 +429,17 @@ export function SkillsPage({
 
   const handleInstalled = useCallback((skill: Skill): void => {
     setMine((prev) => [skill, ...prev.filter((item) => item.id !== skill.id)]);
+  }, []);
+
+  // Installs on detail pages don't go through handleInstalled; refetch both
+  // library tabs so their counts and installed markers stay correct.
+  useEffect(() => {
+    const handler = (): void => {
+      setMineNonce((value) => value + 1);
+      setTeamNonce((value) => value + 1);
+    };
+    window.addEventListener(SKILLS_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(SKILLS_UPDATED_EVENT, handler);
   }, []);
 
   const handleCreated = useCallback((skill: Skill): void => {

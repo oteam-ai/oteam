@@ -31,6 +31,7 @@ import { Markdown } from '@/components/chat/markdown';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { api } from '@/lib/api';
 import { getToken } from '@/lib/auth';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/messages';
 import { cn } from '@/lib/utils';
@@ -299,6 +300,7 @@ export function MarketSkillDetailPage({
       const skill = await api.installMarketSkill(source, skillRef);
       setInstalledId(skill.id);
       setInstalled(true);
+      notifySkillsUpdated();
     } catch (err) {
       setInstallError(errorMessage(err, t('skills.installFailed')));
     } finally {

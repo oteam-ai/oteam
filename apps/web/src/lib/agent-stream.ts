@@ -27,6 +27,8 @@ export interface AgentTurnRequest {
   workspaceId?: string;
   /** Skills selected in the composer for this turn. */
   skillIds?: string[];
+  /** Preset / published skills the user unchecked in the composer for this turn. */
+  excludedSkillIds?: string[];
   message: string;
   history: { role: string; content: string }[];
   apiUrl: string;
@@ -71,6 +73,7 @@ export async function* streamAgentTurn(
         permission: opts.permission,
         workspaceId: opts.workspaceId,
         skillIds: opts.skillIds,
+        excludedSkillIds: opts.excludedSkillIds,
         message: opts.message,
         history: opts.history,
       }),

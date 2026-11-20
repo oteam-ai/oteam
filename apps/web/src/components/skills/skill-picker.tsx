@@ -13,6 +13,9 @@ export interface SkillPickerProps {
   /** 手动为本 agent 勾选的 skill id。 */
   value: string[];
   onChange: (skillIds: string[]) => void;
+  /** 本 agent 预设/发布技能中被手动取消勾选的 skill id。 */
+  excluded: string[];
+  onExcludedChange: (skillIds: string[]) => void;
   /** 打开技能管理弹窗。 */
   onManage: () => void;
   disabled?: boolean;
@@ -29,15 +32,18 @@ function isAutomatic(skill: SkillSummary, agentId: string): boolean {
 
 /**
  * Composer skill selector. Skills published to the agent globally or enabled
- * as a personal preset are always on (read-only rows); every other accessible
- * skill can be toggled for the current agent. The selection is controlled by
- * the chat panel and persisted there, per agent.
+ * as a personal preset start checked but can be unchecked for the current
+ * agent; every other accessible skill toggles the same way. Both the manual
+ * selection and the preset exclusions are controlled by the chat panel and
+ * persisted there, per agent.
  */
 export function SkillPicker({
   skills,
   agentId,
   value,
   onChange,
+  excluded,
+  onExcludedChange,
   onManage,
   disabled = false,
   loadFailed = false,
@@ -82,15 +88,18 @@ export function SkillPicker({
     () => skills.filter((skill) => !isAutomatic(skill, agentId)),
     [skills, agentId],
   );
-  // Badge count: automatic and manual selections, de-duplicated, accessible only.
+  // Badge count: presets not unchecked plus manual selections, accessible only.
   const activeCount = useMemo(() => {
-    const ids = new Set(automaticSkills.map((skill) => skill.id));
+    const excludedSet = new Set(excluded);
+    const ids = new Set(
+      automaticSkills.filter((skill) => !excludedSet.has(skill.id)).map((skill) => skill.id),
+    );
     const accessible = new Set(skills.map((skill) => skill.id));
     for (const id of value) {
       if (accessible.has(id)) ids.add(id);
     }
     return ids.size;
-  }, [automaticSkills, skills, value]);
+  }, [automaticSkills, skills, value, excluded]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const matches = (skill: SkillSummary): boolean =>
@@ -107,6 +116,13 @@ export function SkillPicker({
       ? value.filter((id) => id !== skill.id)
       : [...value, skill.id];
     onChange(Array.from(new Set(next)));
+  }
+
+  function toggleExclusion(skill: SkillSummary): void {
+    const next = excluded.includes(skill.id)
+      ? excluded.filter((id) => id !== skill.id)
+      : [...excluded, skill.id];
+    onExcludedChange(Array.from(new Set(next)));
   }
 
   function close(): void {
@@ -174,8 +190,8 @@ export function SkillPicker({
                       <SkillOption
                         key={skill.id}
                         skill={skill}
-                        checked
-                        automatic
+                        checked={!excluded.includes(skill.id)}
+                        onToggle={() => toggleExclusion(skill)}
                         badge={
                           skill.publishedAgentIds.includes(agentId)
                             ? t('chat.skillsGlobal')
@@ -231,17 +247,15 @@ function SkillGroup({ title, children }: { title: string; children: React.ReactN
   );
 }
 
-/** One skill row: automatic rows are checked and read-only, others toggle. */
+/** One skill row: a toggleable checkbox with an optional preset badge. */
 function SkillOption({
   skill,
   checked,
-  automatic = false,
   badge,
   onToggle,
 }: {
   skill: SkillSummary;
   checked: boolean;
-  automatic?: boolean;
   badge?: string;
   onToggle?: () => void;
 }) {
@@ -250,16 +264,9 @@ function SkillOption({
       type="button"
       role="option"
       aria-selected={checked}
-      aria-disabled={automatic ? true : undefined}
-      disabled={automatic}
       onClick={onToggle}
       title={skill.description}
-      className={cn(
-        'flex min-h-[34px] w-full items-center gap-2 rounded-[12px] px-2 py-1.5 text-left text-[13px] leading-5 text-[#0F1115] transition-colors dark:text-[#F9FAFB]',
-        automatic
-          ? 'cursor-default'
-          : 'cursor-pointer hover:bg-[rgba(38,49,72,0.06)] dark:hover:bg-white/[0.08]',
-      )}
+      className="flex min-h-[34px] w-full cursor-pointer items-center gap-2 rounded-[12px] px-2 py-1.5 text-left text-[13px] leading-5 text-[#0F1115] transition-colors hover:bg-[rgba(38,49,72,0.06)] dark:text-[#F9FAFB] dark:hover:bg-white/[0.08]"
     >
       <span
         aria-hidden="true"

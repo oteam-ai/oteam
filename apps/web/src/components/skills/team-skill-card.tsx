@@ -6,6 +6,7 @@ import type { Skill, TeamSkillSummary } from '@oteam/shared';
 import { Check, Download, Loader2 } from 'lucide-react';
 import { Button, buttonVariants } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { InstallerAvatars } from './installer-avatars';
@@ -46,6 +47,7 @@ export function TeamSkillCard({
       const skill = await api.installTeamSkill(item.key);
       setMySkillId(skill.id);
       onInstalled?.(skill);
+      notifySkillsUpdated();
     } catch (err) {
       setError(errorMessage(err, t('skills.installFailed')));
     } finally {

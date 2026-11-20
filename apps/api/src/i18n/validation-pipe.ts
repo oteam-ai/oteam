@@ -41,6 +41,7 @@ const FIELD_KEYS: Record<string, MessageKey> = {
   tags: 'field.tags',
   instructions: 'field.instructions',
   skillIds: 'field.skillIds',
+  excludedSkillIds: 'field.skillIds',
   userIds: 'field.userIds',
   agentIds: 'field.agentIds',
   source: 'field.source',

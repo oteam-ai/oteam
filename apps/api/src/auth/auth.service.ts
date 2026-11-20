@@ -114,14 +114,17 @@ export class AuthService {
 
   private async createSession(userId: string): Promise<string> {
     const token = randomBytes(32).toString('hex');
-    const ttlDays = Number(this.config.get<string>('SESSION_TTL_DAYS') ?? 30);
-    const expiresAt = new Date(
-      Date.now() + ttlDays * 24 * 60 * 60 * 1000,
-    );
+    const expiresAt = new Date(Date.now() + this.sessionTtlMs);
     await this.prisma.session.create({
       data: { tokenHash: this.hashToken(token), userId, expiresAt },
     });
     return token;
+  }
+
+  /** Session lifetime; the browser cookie must match it to survive restarts. */
+  get sessionTtlMs(): number {
+    const ttlDays = Number(this.config.get<string>('SESSION_TTL_DAYS') ?? 30);
+    return ttlDays * 24 * 60 * 60 * 1000;
   }
 
   private hashToken(token: string): string {

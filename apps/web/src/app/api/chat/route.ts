@@ -37,6 +37,11 @@ export async function POST(req: Request) {
       .filter((id): id is string => typeof id === 'string' && id !== '')
       .slice(0, 32)
     : undefined;
+  const excludedSkillIds = Array.isArray(body.excludedSkillIds)
+    ? body.excludedSkillIds
+      .filter((id): id is string => typeof id === 'string' && id !== '')
+      .slice(0, 32)
+    : undefined;
   const token = typeof body.token === 'string' ? body.token : '';
   const locale = typeof body.locale === 'string' ? body.locale : 'en';
   const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -94,6 +99,7 @@ export async function POST(req: Request) {
             permission,
             workspaceId,
             skillIds,
+            excludedSkillIds,
             message: userText,
             history,
             apiUrl: API_URL,

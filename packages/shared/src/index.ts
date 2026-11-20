@@ -332,6 +332,11 @@ export interface ChatRequest {
    * Agent presets and globally published skills are merged server-side.
    */
   skillIds?: string[];
+  /**
+   * Agent preset / globally published skills the user unchecked in the composer
+   * for this turn. Subtracted from the server-side automatic merge.
+   */
+  excludedSkillIds?: string[];
   message: string;
   /** Optional prior turns sent by the client for context. */
   history?: { role: MessageRole; content: string }[];

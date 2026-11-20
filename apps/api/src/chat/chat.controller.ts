@@ -68,6 +68,13 @@ class ChatStreamDto {
   @IsString({ each: true })
   skillIds?: string[];
 
+  /** Preset / published skills the user unchecked in the composer for this turn. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  excludedSkillIds?: string[];
+
   @IsString()
   message!: string;
 
@@ -124,6 +131,7 @@ export class ChatController {
       model: dto.model,
       permission: dto.permission,
       skillIds: dto.skillIds,
+      excludedSkillIds: dto.excludedSkillIds,
       message: dto.message,
       history: (dto.history ?? []).map((h) => ({
         role: h.role as MessageRole,

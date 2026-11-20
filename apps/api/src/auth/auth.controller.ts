@@ -78,6 +78,7 @@ export class AuthController {
       httpOnly: true,
       sameSite: 'lax',
       path: '/',
+      maxAge: this.authService.sessionTtlMs,
     });
   }
 

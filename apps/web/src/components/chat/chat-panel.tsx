@@ -7,8 +7,8 @@ import {
   Settings, Sparkles, Square, X,
 } from 'lucide-react';
 import {
-  FormEvent, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState,
-  type ReactElement,
+  FormEvent, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef,
+  useState, type ReactElement,
 } from 'react';
 import type {
   Agent, Conversation, Message, ModelProviderConfig, SkillSummary, User, Workspace,
@@ -16,7 +16,7 @@ import type {
 import { OteamLockup } from '@/components/brand/oteam-lockup';
 import { OteamMark } from '@/components/brand/oteam-mark';
 import { Button } from '@/components/ui/button';
-import { AssistantTurn } from '@/components/chat/agent-trace';
+import { ConversationView, type ConversationViewApi } from '@/components/chat/conversation-view';
 import {
   ConversationActionsMenu,
   RenameConversationDialog,
@@ -24,7 +24,7 @@ import {
   type MenuAnchor,
 } from '@/components/chat/conversation-menu';
 import {
-  DshArchive, DshCheck, DshChevronDown, DshCopy, DshEllipsis, DshFolder, DshFolderOpen,
+  DshArchive, DshChevronDown, DshEllipsis, DshFolder, DshFolderOpen,
   DshNewChat, DshPinFill, DshPinOutline, DshProjectAdd, DshSearch, DshSliders,
   DshTriangleRight, DshUnarchive,
 } from '@/components/chat/dsh-icons';
@@ -46,7 +46,6 @@ import {
   writeStoredWorkspaceView,
   type WorkspaceViewOptions,
 } from '@/lib/workspace-view';
-import { Markdown } from '@/components/chat/markdown';
 import { FilePreviewPanel, type PreviewTarget } from '@/components/chat/file-preview';
 import { ModelPicker, type ModelOptionGroup } from '@/components/chat/model-picker';
 import { ToolApprovalCard, type ApprovalRequest } from '@/components/chat/tool-approval';
@@ -60,18 +59,12 @@ import { SkillsEmbedded } from '@/components/skills/skills-embedded';
 import { parseSkillsPath, type EmbeddedSkillsRoute } from '@/components/skills/skills-route';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
-import { viewFromHistoryMessage, viewFromParts } from '@/lib/agent-turn';
+import { SKILLS_UPDATED_EVENT } from '@/lib/skill-events';
 import { getToken } from '@/lib/auth';
 import { messageText } from '@/lib/message-text';
 import { copyText } from '@/lib/clipboard';
-import {
-  attachmentHttpUrl,
-  buildAttachmentTags,
-  formatAttachmentSize,
-  isImageAttachment,
-  parseMessageAttachments,
-} from '@/lib/attachments';
-import { formatMessageTime, markdownToPlainText } from '@/lib/message-meta';
+import { buildAttachmentTags, formatAttachmentSize, parseMessageAttachments } from '@/lib/attachments';
+import { markdownToPlainText } from '@/lib/message-meta';
 import { providerLogo } from '@/lib/model-presets';
 import { cn } from '@/lib/utils';
 import { useChatSocket } from '@/lib/use-chat-socket';
@@ -81,14 +74,32 @@ import { useI18n } from '@/i18n';
 const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
 const ATTACHMENT_MAX_COUNT = 5;
 
+/** Keep at most this many conversation columns mounted (LRU by lastUsed). */
+const ENTRY_CACHE_LIMIT = 10;
+const EMPTY_LIVE_ROWS: UIMessage[] = [];
+
+type ConversationEntry = {
+  uid: number;
+  convId: string | null;
+  history: Message[];
+  liveRows: UIMessage[];
+  workspaceId: string | null;
+  dirty: boolean;
+  lastUsed: number;
+  scrollY: number;
+  autoFollow: boolean;
+};
+
 /** localStorage key: per-agent manually selected skill ids. */
 const AGENT_SKILLS_STORAGE_KEY = 'oteam_agent_skills';
+/** localStorage key: per-agent unchecked preset/published skill ids. */
+const AGENT_SKILL_EXCLUSIONS_STORAGE_KEY = 'oteam_agent_skill_exclusions';
 
-/** Read the persisted per-agent skill selection; corrupt storage reads as empty. */
-function readAgentSkillSelection(): Record<string, string[]> {
+/** Read a persisted per-agent skill id map; corrupt storage reads as empty. */
+function readAgentSkillIds(key: string): Record<string, string[]> {
   if (typeof window === 'undefined') return {};
   try {
-    const raw = window.localStorage.getItem(AGENT_SKILLS_STORAGE_KEY);
+    const raw = window.localStorage.getItem(key);
     if (raw === null || raw === '') return {};
     const parsed = JSON.parse(raw) as unknown;
     if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -105,10 +116,10 @@ function readAgentSkillSelection(): Record<string, string[]> {
   }
 }
 
-/** Persist the per-agent skill selection; storage failures are non-fatal. */
-function writeAgentSkillSelection(value: Record<string, string[]>): void {
+/** Persist a per-agent skill id map; storage failures are non-fatal. */
+function writeAgentSkillIds(key: string, value: Record<string, string[]>): void {
   try {
-    window.localStorage.setItem(AGENT_SKILLS_STORAGE_KEY, JSON.stringify(value));
+    window.localStorage.setItem(key, JSON.stringify(value));
   } catch {
     // Private-mode storage can throw; the in-memory selection still applies.
   }
@@ -252,11 +263,19 @@ export function ChatPanel({
   const [skillsLoadFailed, setSkillsLoadFailed] = useState(false);
   // Per-agent manual skill selection (composer), persisted in localStorage.
   const [skillSelection, setSkillSelection] = useState<Record<string, string[]>>(
-    readAgentSkillSelection,
+    () => readAgentSkillIds(AGENT_SKILLS_STORAGE_KEY),
   );
   const manualSkillIds = useMemo(
     () => skillSelection[agentId] ?? [],
     [skillSelection, agentId],
+  );
+  // Per-agent unchecked preset/published skills, persisted alongside the selection.
+  const [skillExclusions, setSkillExclusions] = useState<Record<string, string[]>>(
+    () => readAgentSkillIds(AGENT_SKILL_EXCLUSIONS_STORAGE_KEY),
+  );
+  const excludedSkillIds = useMemo(
+    () => skillExclusions[agentId] ?? [],
+    [skillExclusions, agentId],
   );
   // Live message timestamps: assigned lazily during render into a ref (state
   // here would re-render on every stream chunk and can trip React's nested
@@ -311,6 +330,8 @@ export function ChatPanel({
   // Latest manual skill ids; the transport body reads this at send time.
   const manualSkillIdsRef = useRef<string[]>(manualSkillIds);
   manualSkillIdsRef.current = manualSkillIds;
+  const excludedSkillIdsRef = useRef<string[]>(excludedSkillIds);
+  excludedSkillIdsRef.current = excludedSkillIds;
   agentIdRef.current = agentId;
   workspaceRef.current = activeWorkspaceId;
   viewOptionsRef.current = viewOptions;
@@ -378,6 +399,7 @@ export function ChatPanel({
             model: modelRef.current || undefined,
             permission: permissionRef.current,
             skillIds: manualSkillIdsRef.current,
+            excludedSkillIds: excludedSkillIdsRef.current,
             workspaceId: workspaceRef.current ?? undefined,
             token: getToken() ?? '',
             locale: localeRef.current,
@@ -402,6 +424,96 @@ export function ChatPanel({
     });
   }, [messages, conversationId, liveMessagesOwnerId]);
   const liveMessagesVisible = visibleMessages.length > 0 || liveMessagesOwnerId === null;
+
+  // Keep-mounted conversation cache: creation order is the render order (stable
+  // keys preserve internal scroll/state); lastUsed only drives eviction.
+  const [entries, setEntries] = useState<ConversationEntry[]>([]);
+  const entriesRef = useRef(entries);
+  entriesRef.current = entries;
+  const uidRef = useRef(0);
+  const pendingScrollRestoreRef = useRef<
+    { mode: 'restore'; y: number; autoFollow: boolean } | { mode: 'bottom' } | null
+  >(null);
+  const activeRootRef = useRef<HTMLDivElement | null>(null);
+  const viewApiRef = useRef<ConversationViewApi | null>(null);
+  const registerActiveRoot = useCallback((element: HTMLDivElement | null) => {
+    activeRootRef.current = element;
+  }, []);
+
+  function createEntry(convId: string | null, history: Message[]): ConversationEntry {
+    uidRef.current += 1;
+    return {
+      uid: uidRef.current,
+      convId,
+      history,
+      liveRows: EMPTY_LIVE_ROWS,
+      workspaceId: attachmentWorkspaceId,
+      dirty: false,
+      lastUsed: Date.now(),
+      scrollY: 0,
+      autoFollow: true,
+    };
+  }
+
+  function commitEntries(next: ConversationEntry[]): void {
+    const activeConvId = conversationIdRef.current;
+    let list = next;
+    while (list.length > ENTRY_CACHE_LIMIT) {
+      let oldest: ConversationEntry | null = null;
+      for (const entry of list) {
+        if (entry.convId === activeConvId) continue;
+        if (oldest === null || entry.lastUsed < oldest.lastUsed) oldest = entry;
+      }
+      if (oldest === null) break;
+      list = list.filter((entry) => entry !== oldest);
+    }
+    entriesRef.current = list;
+    setEntries(list);
+  }
+
+  function saveActiveEntry(): void {
+    const entry = entriesRef.current.find(
+      (item) => item.convId === conversationIdRef.current,
+    );
+    if (entry === undefined) return;
+    entry.scrollY = window.scrollY;
+    entry.autoFollow = autoFollowRef.current;
+    entry.lastUsed = Date.now();
+    const streamingHere =
+      streamingConversationIdRef.current !== null &&
+      streamingConversationIdRef.current === conversationIdRef.current;
+    if (streamingHere) {
+      entry.dirty = true;
+    } else if (visibleMessages.length > 0) {
+      entry.liveRows = visibleMessages;
+    }
+  }
+
+  function markEntryDirty(id: string): void {
+    const entry = entriesRef.current.find((item) => item.convId === id);
+    if (entry !== undefined && entry.convId !== conversationIdRef.current) {
+      entry.dirty = true;
+    }
+  }
+
+  /** Rename the draft entry to its settled conversation id without remounting. */
+  function adoptDraftEntry(settledId: string): void {
+    const list = entriesRef.current;
+    const draft = list.find((entry) => entry.convId === null);
+    const mine = draft ?? list.find((entry) => entry.convId === settledId);
+    if (mine === undefined) {
+      commitEntries([...list, createEntry(settledId, [])]);
+      return;
+    }
+    if (mine.convId === settledId) {
+      mine.lastUsed = Date.now();
+      return;
+    }
+    const stale = list.find((entry) => entry.convId === settledId);
+    mine.convId = settledId;
+    mine.lastUsed = Date.now();
+    commitEntries(stale === undefined ? list.slice() : list.filter((entry) => entry !== stale));
+  }
 
   const pendingApproval = useMemo<ApprovalRequest | null>(() => {
     const found = new Map<string, ApprovalRequest>();
@@ -581,6 +693,12 @@ export function ChatPanel({
     return () => window.removeEventListener(MODELS_UPDATED_EVENT, handler);
   }, [refreshProviders]);
 
+  useEffect(() => {
+    const handler = (): void => loadSkills();
+    window.addEventListener(SKILLS_UPDATED_EVENT, handler);
+    return () => window.removeEventListener(SKILLS_UPDATED_EVENT, handler);
+  }, [loadSkills]);
+
   const modelGroups = useMemo<ModelOptionGroup[]>(
     () =>
       providers
@@ -657,7 +775,17 @@ export function ChatPanel({
       [agentIdRef.current]: Array.from(new Set(ids.filter((id) => id !== ''))),
     };
     setSkillSelection(next);
-    writeAgentSkillSelection(next);
+    writeAgentSkillIds(AGENT_SKILLS_STORAGE_KEY, next);
+  }
+
+  /** Replace the current agent's unchecked preset skills and persist them. */
+  function updateSkillExclusions(ids: string[]): void {
+    const next = {
+      ...skillExclusions,
+      [agentIdRef.current]: Array.from(new Set(ids.filter((id) => id !== ''))),
+    };
+    setSkillExclusions(next);
+    writeAgentSkillIds(AGENT_SKILL_EXCLUSIONS_STORAGE_KEY, next);
   }
 
   // Auto-grow the draft area: reset to zero first so shrinking is measured too.
@@ -668,7 +796,7 @@ export function ChatPanel({
     element.style.height = `${element.scrollHeight}px`;
   }, [input]);
 
-  async function addFiles(list: FileList | null): Promise<void> {
+  async function addFiles(list: FileList | File[] | null): Promise<void> {
     if (list === null) return;
     const activeConversation = conversations.find(
       (conversation) => conversation.id === conversationIdRef.current,
@@ -787,6 +915,7 @@ export function ChatPanel({
       } else {
         markConversationUnread(messageConversationId);
       }
+      markEntryDirty(messageConversationId);
       return;
     }
     const finishedId = messageConversationId ?? streamingConversationIdRef.current;
@@ -803,6 +932,7 @@ export function ChatPanel({
       // Adopt the freshly created conversation unless the user picked another
       // one while the answer was streaming.
       setConversationId(settledId);
+      adoptDraftEntry(settledId);
       selectedId = settledId;
     }
     if (settledId !== null) {
@@ -815,6 +945,7 @@ export function ChatPanel({
         setMessages([]);
         setLiveMessagesOwnerId(null);
         markConversationUnread(settledId);
+        markEntryDirty(settledId);
       }
     } else if (selectedId === null && !wasNewChat) {
       // An older conversation finished in the background while the hero is
@@ -906,26 +1037,72 @@ export function ChatPanel({
   }
 
   async function selectConversation(id: string): Promise<void> {
+    saveActiveEntry();
     closeSkills();
     const streamingId = streamingConversationIdRef.current;
     setConversationId(id);
     setMessages([]);
-    setHistory([]);
     // Keep ownership with a background answer if the user opens another
     // conversation; otherwise the live array now belongs to `id`.
     setLiveMessagesOwnerId(streamingId !== null && streamingId !== id ? streamingId : id);
     clearConversationUnread(id);
+    anchorElementsRef.current.clear();
+    setActiveQuestionId(null);
+    let entry = entriesRef.current.find((item) => item.convId === id);
+    const streamingHere = streamingId === id;
+    if (entry !== undefined && !entry.dirty && !streamingHere) {
+      entry.lastUsed = Date.now();
+      pendingScrollRestoreRef.current = {
+        mode: 'restore',
+        y: entry.scrollY,
+        autoFollow: entry.autoFollow,
+      };
+      setHistory(entry.history);
+      setEntries(entriesRef.current.slice());
+      return;
+    }
+    if (entry === undefined) {
+      entry = createEntry(id, []);
+      commitEntries([...entriesRef.current, entry]);
+    }
+    entry.dirty = false;
+    entry.lastUsed = Date.now();
+    pendingScrollRestoreRef.current = { mode: 'bottom' };
+    // Keep the previous content of this entry visible while fetching; the
+    // column is per-conversation so nothing can bleed across.
+    setHistory(entry.history);
+    setEntries(entriesRef.current.slice());
     const conversation = await api.conversation(id).catch(() => null);
-    setHistory(conversation?.messages ?? []);
+    const target = entriesRef.current.find((item) => item.convId === id);
+    if (target === undefined) return;
+    target.history = conversation?.messages ?? [];
+    target.liveRows = EMPTY_LIVE_ROWS;
+    target.scrollY = 0;
+    target.autoFollow = true;
+    entriesRef.current = entriesRef.current.slice();
+    setEntries(entriesRef.current);
+    if (conversationIdRef.current === id) {
+      pendingScrollRestoreRef.current = { mode: 'bottom' };
+      setHistory(target.history);
+    }
   }
 
   function resetNewChatState(): void {
+    saveActiveEntry();
     closeSkills();
     setConversationId(null);
-    setHistory([]);
     setMessages([]);
     // A background answer from another conversation must stay hidden.
     setLiveMessagesOwnerId(streamingConversationIdRef.current);
+    let draft = entriesRef.current.find((entry) => entry.convId === null);
+    if (draft === undefined) {
+      draft = createEntry(null, []);
+      commitEntries([...entriesRef.current, draft]);
+    }
+    draft.lastUsed = Date.now();
+    pendingScrollRestoreRef.current = null;
+    setHistory(draft.history);
+    setEntries(entriesRef.current.slice());
   }
 
   function startNewChat(): void {
@@ -1150,15 +1327,10 @@ export function ChatPanel({
       if (!archiving || conversation.id !== conversationId) return;
       const next = list[0];
       if (next === undefined) {
-        setConversationId(null);
-        setHistory([]);
-        setMessages([]);
+        resetNewChatState();
         return;
       }
-      setConversationId(next.id);
-      setMessages([]);
-      const detail = await api.conversation(next.id).catch(() => null);
-      setHistory(detail?.messages ?? []);
+      await selectConversation(next.id);
     } catch {
       setToast(t('chat.conversationActionFailed'));
     }
@@ -1168,9 +1340,17 @@ export function ChatPanel({
     try {
       const forked = await api.forkConversation(conversation.id);
       await reloadConversations();
+      saveActiveEntry();
+      const forkedMessages = forked.messages ?? [];
+      const entry = createEntry(forked.id, forkedMessages);
+      commitEntries([
+        ...entriesRef.current.filter((item) => item.convId !== forked.id),
+        entry,
+      ]);
       setConversationId(forked.id);
       setMessages([]);
-      setHistory(forked.messages ?? []);
+      setHistory(forkedMessages);
+      pendingScrollRestoreRef.current = { mode: 'bottom' };
     } catch {
       setToast(t('chat.conversationActionFailed'));
     }
@@ -1252,6 +1432,7 @@ export function ChatPanel({
         targetConversationId = draftId;
         conversationIdRef.current = draftId;
         setConversationId(draftId);
+        adoptDraftEntry(draftId);
       }
     }
     if (draftConversationIdRef.current === targetConversationId) {
@@ -1528,29 +1709,37 @@ export function ChatPanel({
         if (newest === null) return;
         setConversations(list);
         markConversationStreaming(newest);
-        if (conversationIdRef.current === null) setConversationId(newest);
+        if (conversationIdRef.current === null) {
+          setConversationId(newest);
+          adoptDraftEntry(newest);
+        }
       })
       .catch(() => undefined);
   }
 
-  function messageTime(messageId: string): string {
+  const messageTime = useCallback((messageId: string): string => {
     const existing = messageTimesRef.current[messageId];
     if (existing !== undefined) return existing;
     const iso = new Date().toISOString();
     messageTimesRef.current[messageId] = iso;
     return iso;
-  }
+  }, []);
 
   const renderedContentWidth =
     availableContentWidth > 0 ? Math.min(contentWidth, availableContentWidth) : contentWidth;
   const emptyState =
     conversationId === null && visibleMessages.length === 0 && history.length === 0;
+  const activeEntry = entries.find((entry) => entry.convId === conversationId) ?? null;
 
   // Question anchors power the right-edge preview rail: one marker per user
   // message, with the following assistant answer as the hover preview.
   // Deferred + cached: anchors are hover-only previews, so they may lag one
   // frame behind the stream instead of re-deriving every message per chunk.
   const deferredMessages = useDeferredValue(visibleMessages);
+  // On a cache hit the live array is empty; the snapshotted rows still power
+  // the rail so the last turn keeps its marker.
+  const anchorLiveRows =
+    visibleMessages.length > 0 ? deferredMessages : (activeEntry?.liveRows ?? EMPTY_LIVE_ROWS);
   const plainTextCacheRef = useRef(new Map<string, { content: string; plain: string }>());
   const questionAnchors = useMemo(() => {
     const cache = plainTextCacheRef.current;
@@ -1565,7 +1754,7 @@ export function ChatPanel({
     for (const message of history) {
       items.push({ id: message.id, role: message.role, text: message.content });
     }
-    for (const message of deferredMessages) {
+    for (const message of anchorLiveRows) {
       items.push({ id: message.id, role: message.role, text: messageText(message) });
     }
     const anchors: Array<{ id: string; question: string; answer: string }> = [];
@@ -1584,39 +1773,47 @@ export function ChatPanel({
       });
     }
     return anchors;
-  }, [history, deferredMessages]);
+  }, [history, anchorLiveRows]);
 
   const compactMarkerCount = questionAnchors.length;
   const markerHeight = compactMarkerCount > 64 ? 4 : compactMarkerCount > 24 ? 6 : 12;
   const markerGap = compactMarkerCount > 24 ? 2 : 7;
 
   function scrollToQuestion(messageId: string): void {
-    const target = document.querySelector<HTMLElement>(
-      `[data-message-anchor="${CSS.escape(messageId)}"]`,
-    );
-    if (target === null) return;
-    const headerHeight = headerRef.current?.offsetHeight ?? 0;
-    const top = target.getBoundingClientRect().top + window.scrollY - headerHeight - 16;
-    // Keep the clicked marker active through the programmatic smooth scroll;
-    // the next manual interaction re-enables position tracking.
-    suppressScrollTrackingRef.current = true;
-    autoFollowRef.current = false;
-    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
-    setActiveQuestionId(messageId);
-    setHighlightedMessageId(messageId);
-    window.setTimeout(() => {
-      setHighlightedMessageId((current) => (current === messageId ? null : current));
-    }, 1600);
+    const index = history.findIndex((message) => message.id === messageId);
+    if (index >= 0) viewApiRef.current?.ensureRendered(index);
+    // The target may live in a batch that is only now being rendered.
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        const target = activeRootRef.current?.querySelector<HTMLElement>(
+          `[data-message-anchor="${CSS.escape(messageId)}"]`,
+        );
+        if (target === null || target === undefined) return;
+        const headerHeight = headerRef.current?.offsetHeight ?? 0;
+        const top = target.getBoundingClientRect().top + window.scrollY - headerHeight - 16;
+        // Keep the clicked marker active through the programmatic smooth scroll;
+        // the next manual interaction re-enables position tracking.
+        suppressScrollTrackingRef.current = true;
+        autoFollowRef.current = false;
+        window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        setActiveQuestionId(messageId);
+        setHighlightedMessageId(messageId);
+        window.setTimeout(() => {
+          setHighlightedMessageId((current) => (current === messageId ? null : current));
+        }, 1600);
+      });
+    });
   }
 
   function anchorElement(id: string): HTMLElement | null {
     const cache = anchorElementsRef.current;
     const cached = cache.get(id);
     if (cached !== undefined && cached.isConnected) return cached;
-    const element = document.querySelector<HTMLElement>(
+    // Scope to the active column: display:none nodes report zero rects.
+    const element = activeRootRef.current?.querySelector<HTMLElement>(
       `[data-message-anchor="${CSS.escape(id)}"]`,
     );
-    if (element === null) {
+    if (element === null || element === undefined) {
       cache.delete(id);
       return null;
     }
@@ -1674,6 +1871,8 @@ export function ChatPanel({
           ? document.documentElement
           : event.target;
       if (!(element instanceof Element)) return;
+      // Programmatic restore/jump scrolls must not flash the custom scrollbar.
+      if (suppressScrollTrackingRef.current && element === document.documentElement) return;
       element.classList.add('oteam-scrolling');
       const existing = timers.get(element);
       if (existing !== undefined) window.clearTimeout(existing);
@@ -1732,16 +1931,32 @@ export function ChatPanel({
     };
   }, [emptyState]);
 
-  // Opening / switching a conversation starts at the newest message.
-  useEffect(() => {
-    if (emptyState) return undefined;
+  // Switching conversations restores the saved position on a cache hit, or
+  // jumps to the newest message after a fetch. Consumed once per transition.
+  useLayoutEffect(() => {
+    const pending = pendingScrollRestoreRef.current;
+    if (pending === null || emptyState) return undefined;
+    pendingScrollRestoreRef.current = null;
+    if (pending.mode === 'restore') {
+      autoFollowRef.current = pending.autoFollow;
+      suppressScrollTrackingRef.current = true;
+      setJumpToBottomVisible(false);
+      window.scrollTo(0, pending.y);
+      const frame = window.requestAnimationFrame(() => {
+        suppressScrollTrackingRef.current = false;
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
     autoFollowRef.current = true;
     setJumpToBottomVisible(false);
+    // Scroll synchronously so the position lands even when rAF is throttled
+    // (hidden tab); the double rAF refines it once padding/fonts settle.
+    scrollPageToBottom();
     const frame = window.requestAnimationFrame(() => {
       window.requestAnimationFrame(scrollPageToBottom);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [conversationId, history.length, emptyState]);
+  }, [conversationId, history, emptyState]);
 
   // Measure the fixed composer so the last message can clear it.
   useEffect(() => {
@@ -1801,19 +2016,20 @@ export function ChatPanel({
     [accessibleSkills, agentId],
   );
 
-  // Everything active for the next turn: automatic skills first, then the
-  // user's manual selection (accessible ids only), de-duplicated.
+  // Everything active for the next turn: automatic skills the user hasn't
+  // unchecked, then the manual selection (accessible ids only), de-duplicated.
   const activeSkillIds = useMemo(() => {
     const accessible = new Set(accessibleSkills.map((skill) => skill.id));
+    const excluded = new Set(excludedSkillIds);
     const ids: string[] = [];
     for (const id of autoSkillIds) {
-      if (!ids.includes(id)) ids.push(id);
+      if (!excluded.has(id) && !ids.includes(id)) ids.push(id);
     }
     for (const id of manualSkillIds) {
       if (accessible.has(id) && !ids.includes(id)) ids.push(id);
     }
     return ids;
-  }, [accessibleSkills, autoSkillIds, manualSkillIds]);
+  }, [accessibleSkills, autoSkillIds, manualSkillIds, excludedSkillIds]);
   const autoSkillIdSet = useMemo(() => new Set(autoSkillIds), [autoSkillIds]);
   const activeSkills = useMemo(
     () =>
@@ -2104,81 +2320,45 @@ export function ChatPanel({
         className="flex min-h-dvh min-w-0 flex-col transition-[margin] duration-200 ease-out"
         style={{ marginLeft: collapsed ? 56 : 256 }}
       >
-        {emptyState ? null : (
-          <header
-            ref={headerRef}
-            className="sticky top-0 z-20 flex shrink-0 items-center gap-2 border-b bg-background px-4 py-3"
-          >
-            <span className="font-medium">{selectedAgent?.name ?? t('chat.selectAgent')}</span>
-            <span className="text-sm text-muted-foreground">
-              {selectedAgent?.description}
-            </span>
-          </header>
-        )}
+        <header
+          ref={headerRef}
+          className="sticky top-0 z-20 flex shrink-0 items-center gap-2 border-b bg-background px-4 py-3"
+          style={{ display: emptyState ? 'none' : undefined }}
+        >
+          <span className="font-medium">{selectedAgent?.name ?? t('chat.selectAgent')}</span>
+          <span className="text-sm text-muted-foreground">
+            {selectedAgent?.description}
+          </span>
+        </header>
 
-        {emptyState ? null : (
         <div
           ref={messagesViewportRef}
           className="relative min-w-0 flex-1"
-          style={{ '--chat-content-width': `${contentWidth}px` } as React.CSSProperties}
+          style={{ '--chat-content-width': `${contentWidth}px`, display: emptyState ? 'none' : undefined } as React.CSSProperties}
         >
         <div className="px-4 pt-4" style={{ paddingBottom: Math.max(footerHeight, 96) + 56 }}>
-          <div
-            data-chat-content-width={contentWidth}
-            className="mx-auto w-full min-w-0 space-y-4"
-            style={{ maxWidth: contentWidth }}
-          >
-            {history.map((message) => (
-              message.role === 'assistant' ? (
-                <HistoryAssistant
-                  key={message.id}
-                  message={message}
-                  timestamp={message.createdAt}
-                  onFork={conversationId === null ? undefined : forkCurrent}
-                  workspaceId={attachmentWorkspaceId}
-                  onPreviewFile={setPreviewFile}
-                />
-              ) : (
-                <Bubble
-                  key={message.id}
-                  role={message.role}
-                  content={message.content}
-                  timestamp={message.createdAt}
-                  maxWidth={Math.round(contentWidth * 0.702)}
-                  anchorId={message.id}
-                  highlighted={highlightedMessageId === message.id}
-                  workspaceId={attachmentWorkspaceId}
-                />
-              )
-            ))}
-            {visibleMessages.map((message, index) => (
-              message.role === 'assistant' ? (
-                <LiveAssistant
-                  key={message.id}
-                  message={message}
-                  isStreaming={streaming && index === visibleMessages.length - 1}
-                  timestamp={messageTime(message.id)}
-                  onFork={conversationId === null ? undefined : forkCurrent}
-                  workspaceId={attachmentWorkspaceId}
-                  onPreviewFile={setPreviewFile}
-                />
-              ) : (
-                <Bubble
-                  key={message.id}
-                  role={message.role}
-                  content={messageText(message)}
-                  timestamp={messageTime(message.id)}
-                  maxWidth={Math.round(contentWidth * 0.702)}
-                  anchorId={message.id}
-                  highlighted={highlightedMessageId === message.id}
-                  workspaceId={attachmentWorkspaceId}
-                />
-              )
-            ))}
-            {liveMessagesVisible && error ? (
-              <p className="text-sm text-destructive">{error.message}</p>
-            ) : null}
-          </div>
+          {entries.map((entry) => {
+            const isActive = entry.convId === conversationId;
+            return (
+              <ConversationView
+                key={entry.uid}
+                history={entry.history}
+                liveRows={entry.liveRows}
+                liveMessages={isActive && visibleMessages.length > 0 ? visibleMessages : null}
+                isActive={isActive}
+                isStreamingTail={isActive && streaming}
+                contentWidth={contentWidth}
+                workspaceId={isActive ? attachmentWorkspaceId : entry.workspaceId}
+                highlightedMessageId={isActive ? highlightedMessageId : null}
+                errorMessage={isActive && liveMessagesVisible && error ? error.message : null}
+                onFork={entry.convId === null ? undefined : forkCurrent}
+                onPreviewFile={setPreviewFile}
+                messageTime={messageTime}
+                registerActiveRoot={registerActiveRoot}
+                apiRef={viewApiRef}
+              />
+            );
+          })}
         </div>
         <ContentResizeHandle
           side="left"
@@ -2259,7 +2439,6 @@ export function ChatPanel({
           </nav>
         ) : null}
         </div>
-        )}
 
         {!emptyState && jumpToBottomVisible ? (
           <button
@@ -2399,21 +2578,21 @@ export function ChatPanel({
                         >
                           <Sparkles className="size-3 shrink-0" strokeWidth={1.8} />
                           <span className="max-w-[160px] truncate">{skill.name}</span>
-                          {automatic ? null : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                updateManualSkills(
-                                  manualSkillIds.filter((id) => id !== skill.id),
-                                )
-                              }
-                              aria-label={`${t('chat.skills')} ${skill.name}`}
-                              title={`${t('chat.skills')} ${skill.name}`}
-                              className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
-                            >
-                              <X className="size-2.5" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              automatic
+                                ? updateSkillExclusions([...excludedSkillIds, skill.id])
+                                : updateManualSkills(
+                                    manualSkillIds.filter((id) => id !== skill.id),
+                                  )
+                            }
+                            aria-label={`${t('chat.skills')} ${skill.name}`}
+                            title={`${t('chat.skills')} ${skill.name}`}
+                            className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                          >
+                            <X className="size-2.5" />
+                          </button>
                         </span>
                       );
                     })}
@@ -2423,6 +2602,18 @@ export function ChatPanel({
                   ref={textareaRef}
                   value={input}
                   onChange={(event) => setInput(event.target.value)}
+                  onPaste={(event) => {
+                    // Ctrl+V / Cmd+V both surface here as a native paste event.
+                    const clipboard = event.clipboardData;
+                    if (clipboard === null) return;
+                    const images = Array.from(clipboard.items)
+                      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                      .map((item) => item.getAsFile())
+                      .filter((file): file is File => file !== null);
+                    if (images.length === 0) return;
+                    event.preventDefault();
+                    void addFiles(images);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
                       event.preventDefault();
@@ -2463,6 +2654,8 @@ export function ChatPanel({
                     agentId={agentId}
                     value={manualSkillIds}
                     onChange={updateManualSkills}
+                    excluded={excludedSkillIds}
+                    onExcludedChange={updateSkillExclusions}
                     onManage={openSkills}
                     loadFailed={skillsLoadFailed}
                   />
@@ -2754,158 +2947,3 @@ function WorkspaceHeaderButton({
     </button>
   );
 }
-
-type AssistantRowProps = {
-  timestamp?: string;
-  onFork?: () => void;
-  workspaceId?: string | null;
-  onPreviewFile?: (target: PreviewTarget) => void;
-};
-
-// Memoized rows: the view object is rebuilt only when the message itself
-// changes, so stream deltas never re-parse history traces.
-const HistoryAssistant = memo(function HistoryAssistant({
-  message,
-  ...rest
-}: AssistantRowProps & { message: Message }) {
-  const view = useMemo(() => viewFromHistoryMessage(message), [message]);
-  return <AssistantTurn view={view} {...rest} />;
-});
-
-const LiveAssistant = memo(function LiveAssistant({
-  message,
-  isStreaming,
-  ...rest
-}: AssistantRowProps & { message: UIMessage; isStreaming: boolean }) {
-  const parts = message.parts;
-  const view = useMemo(
-    () => viewFromParts(parts ?? [], isStreaming),
-    [parts, isStreaming],
-  );
-  return <AssistantTurn view={view} {...rest} />;
-});
-
-const Bubble = memo(function Bubble({
-  role,
-  content,
-  timestamp,
-  maxWidth,
-  anchorId,
-  highlighted,
-  workspaceId,
-}: {
-  role: string;
-  content: string;
-  timestamp?: string;
-  maxWidth?: number;
-  anchorId?: string;
-  highlighted?: boolean;
-  workspaceId?: string | null;
-}) {
-  const { t, locale } = useI18n();
-  const [copied, setCopied] = useState(false);
-  // DSH message content: user text sits in a soft blue 20px bubble capped at
-  // min(70.2% of the content column, 82%) with time + copy underneath;
-  // assistant prose is plain markdown.
-  if (role !== 'user') {
-    return (
-      <div className="oteam-message min-w-0 max-w-full">
-        <Markdown content={content} />
-      </div>
-    );
-  }
-  const parsed = parseMessageAttachments(content);
-  const displayText = parsed.text;
-  const attachments = parsed.attachments.map((attachment) => ({
-    ...attachment,
-    url: attachmentHttpUrl(attachment, workspaceId ?? null),
-  }));
-  const time = formatMessageTime(timestamp, locale);
-
-  function copy(): void {
-    void copyText(displayText).then((copied) => {
-      if (!copied) return;
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    });
-  }
-
-  return (
-    <div
-      className="oteam-message flex scroll-mt-4 flex-col items-end"
-      data-message-anchor={anchorId}
-    >
-      {attachments.length > 0 ? (
-        <div className="mb-1.5 flex max-w-full flex-wrap justify-end gap-2">
-          {attachments.map((attachment, index) => {
-            const image = isImageAttachment(attachment);
-            const card = (
-              <>
-                {image && attachment.url !== null ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={attachment.url}
-                    alt={attachment.name}
-                    loading="lazy"
-                    className="size-24 rounded-xl object-cover"
-                  />
-                ) : (
-                  <span className="flex max-w-[240px] items-center gap-2 rounded-xl border border-black/[0.06] bg-card px-2.5 py-2 text-left dark:border-white/10 dark:bg-[#2C2C2E]">
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-[#F2F3F5] text-[#61666B] dark:bg-[#353638] dark:text-[#CFD3D6]">
-                      <FileText className="size-4" strokeWidth={1.5} />
-                    </span>
-                    <span className="flex min-w-0 flex-col">
-                      <span className="max-w-[170px] truncate text-[12px] leading-4 text-[#0F1115] dark:text-[#F9FAFB]">
-                        {attachment.name}
-                      </span>
-                      <span className="mt-0.5 text-[11px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">
-                        {formatAttachmentSize(attachment.size)}
-                      </span>
-                    </span>
-                  </span>
-                )}
-              </>
-            );
-            return attachment.url === null ? (
-              <span key={`${attachment.name}-${index}`}>{card}</span>
-            ) : (
-              <a
-                key={`${attachment.name}-${index}`}
-                href={attachment.url}
-                target="_blank"
-                rel="noreferrer"
-                title={attachment.name}
-                className="cursor-pointer transition-opacity hover:opacity-90"
-              >
-                {card}
-              </a>
-            );
-          })}
-        </div>
-      ) : null}
-      {displayText !== '' ? (
-        <div
-          className={cn(
-            'whitespace-pre-wrap break-words rounded-[20px] bg-[#EDF3FE] px-4 py-[10px] text-sm leading-[22px] text-[#0F1115] transition-shadow duration-300 dark:bg-[#2C2C2E] dark:text-[#F9FAFB]',
-            highlighted && 'ring-2 ring-[#4176E6]/50',
-          )}
-          style={{ maxWidth: maxWidth === undefined ? '82%' : `min(82%, ${maxWidth}px)` }}
-        >
-          {displayText}
-        </div>
-      ) : null}
-      <div className="mt-1 flex items-center gap-2 text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
-        {time !== '' ? <span>{time}</span> : null}
-        <button
-          type="button"
-          onClick={copy}
-          aria-label={copied ? t('chat.copiedMessage') : t('chat.copyMessage')}
-          title={copied ? t('chat.copiedMessage') : t('chat.copyMessage')}
-          className="flex cursor-pointer items-center text-[#81858C] transition-colors hover:text-[#0F1115] dark:text-[#ADB2B8] dark:hover:text-[#F9FAFB]"
-        >
-          {copied ? <DshCheck size={14} /> : <DshCopy size={14} />}
-        </button>
-      </div>
-    </div>
-  );
-});

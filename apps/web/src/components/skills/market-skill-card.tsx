@@ -5,6 +5,7 @@ import Link from 'next/link';
 import type { MarketSkillSummary, Skill } from '@oteam/shared';
 import { Check, Download, Loader2 } from 'lucide-react';
 import { api } from '@/lib/api';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { SkillLetterIcon } from './skill-letter-icon';
 import { mineSkillPath } from './skills-route';
@@ -63,6 +64,7 @@ export function MarketSkillCard({
       const skill = await api.installMarketSkill(item.source, item.ref);
       setInstalledId(skill.id);
       onInstalled?.(skill);
+      notifySkillsUpdated();
     } catch (err) {
       setError(errorMessage(err, t('skills.installFailed')));
     } finally {

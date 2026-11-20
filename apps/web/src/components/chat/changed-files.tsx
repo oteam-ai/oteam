@@ -55,7 +55,7 @@ export function ChangedFiles({
   if (files.length === 0 || workspaceId === null) return null;
 
   return (
-    <div className="mt-3 flex flex-wrap gap-2" data-changed-files>
+    <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2" data-changed-files>
       {files.map((file) => {
         const extension = extensionOf(file.name);
         const tile = tileStyle(extension);
@@ -67,7 +67,7 @@ export function ChangedFiles({
             onClick={() => onPreview({ workspaceId, path: file.path, name: file.name })}
             aria-label={t('chat.files.openPreview', { name: file.name })}
             title={file.path}
-            className="group flex w-[366px] max-w-full cursor-pointer items-center gap-3 rounded-2xl border border-black/[0.05] bg-[#F7F8F9] p-3 text-left transition-colors hover:bg-[#F1F3F5] dark:border-white/[0.06] dark:bg-[#252527] dark:hover:bg-[#2C2C2E]"
+            className="group flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-black/[0.05] bg-[#F7F8F9] p-3 text-left transition-colors hover:bg-[#F1F3F5] dark:border-white/[0.06] dark:bg-[#252527] dark:hover:bg-[#2C2C2E]"
           >
             <span className={`grid size-11 shrink-0 place-items-center rounded-xl text-[11px] font-semibold ${tile.className}`}>
               {tile.label}
