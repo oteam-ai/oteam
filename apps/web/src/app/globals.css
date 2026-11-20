@@ -143,6 +143,13 @@
   background-color: var(--oteam-scrollbar-thumb);
 }
 
+/* Chat messages: skip render/layout for offscreen rows in long conversations.
+   `auto` remembers the last real size so scroll position stays stable. */
+.oteam-message {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 400px;
+}
+
 @font-face {
   font-family: 'Xu Jinglei';
   font-style: normal;

@@ -1,13 +1,14 @@
 'use client';
 
 import { Chat, useChat } from '@ai-sdk/react';
-import { DefaultChatTransport } from 'ai';
+import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
   ArrowUp, ChevronDown, CirclePlus, FileText, Loader2, MessageSquare, PanelLeft, Plus,
   Settings, Sparkles, Square, X,
 } from 'lucide-react';
 import {
-  FormEvent, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactElement,
+  FormEvent, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState,
+  type ReactElement,
 } from 'react';
 import type {
   Agent, Conversation, Message, ModelProviderConfig, SkillSummary, User, Workspace,
@@ -280,6 +281,7 @@ export function ChatPanel({
   const mainRef = useRef<HTMLElement>(null);
   const autoFollowRef = useRef(true);
   const questionAnchorsRef = useRef<Array<{ id: string; question: string; answer: string }>>([]);
+  const anchorElementsRef = useRef(new Map<string, HTMLElement>());
   const [footerHeight, setFooterHeight] = useState(0);
   const [jumpToBottomVisible, setJumpToBottomVisible] = useState(false);
   const [mainBounds, setMainBounds] = useState({ x: 0, width: 0 });
@@ -296,7 +298,7 @@ export function ChatPanel({
   contentWidthRef.current = contentWidth;
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const { events } = useChatSocket(conversationId);
+  const { eventCount } = useChatSocket(conversationId);
 
   const agentIdRef = useRef(agentId);
   const conversationIdRef = useRef(conversationId);
@@ -387,6 +389,7 @@ export function ChatPanel({
 
   const { messages, status, error, stop, sendMessage, setMessages } = useChat({
     chat,
+    experimental_throttle: 50,
   });
 
   const streaming = status === 'streaming' || status === 'submitted';
@@ -1179,6 +1182,11 @@ export function ChatPanel({
     if (target !== undefined) void forkConversation(target);
   }
 
+  // Stable identity for memoized message rows; the ref always sees fresh state.
+  const forkCurrentRef = useRef(forkCurrentConversation);
+  forkCurrentRef.current = forkCurrentConversation;
+  const forkCurrent = useCallback(() => forkCurrentRef.current(), []);
+
   async function saveRename(title: string): Promise<void> {
     const target = renameTarget;
     if (target === null) return;
@@ -1540,12 +1548,24 @@ export function ChatPanel({
 
   // Question anchors power the right-edge preview rail: one marker per user
   // message, with the following assistant answer as the hover preview.
+  // Deferred + cached: anchors are hover-only previews, so they may lag one
+  // frame behind the stream instead of re-deriving every message per chunk.
+  const deferredMessages = useDeferredValue(visibleMessages);
+  const plainTextCacheRef = useRef(new Map<string, { content: string; plain: string }>());
   const questionAnchors = useMemo(() => {
+    const cache = plainTextCacheRef.current;
+    const toPlain = (id: string, content: string): string => {
+      const hit = cache.get(id);
+      if (hit !== undefined && hit.content === content) return hit.plain;
+      const plain = markdownToPlainText(content);
+      cache.set(id, { content, plain });
+      return plain;
+    };
     const items: Array<{ id: string; role: string; text: string }> = [];
     for (const message of history) {
       items.push({ id: message.id, role: message.role, text: message.content });
     }
-    for (const message of visibleMessages) {
+    for (const message of deferredMessages) {
       items.push({ id: message.id, role: message.role, text: messageText(message) });
     }
     const anchors: Array<{ id: string; question: string; answer: string }> = [];
@@ -1556,15 +1576,15 @@ export function ChatPanel({
       const question = item.role === 'user' ? parseMessageAttachments(item.text).text : item.text;
       anchors.push({
         id: item.id,
-        question: markdownToPlainText(question).slice(0, 240),
+        question: toPlain(item.id, question).slice(0, 240),
         answer:
           next !== undefined && next.role === 'assistant'
-            ? markdownToPlainText(next.text).slice(0, 300)
+            ? toPlain(next.id, next.text).slice(0, 300)
             : '',
       });
     }
     return anchors;
-  }, [history, visibleMessages]);
+  }, [history, deferredMessages]);
 
   const compactMarkerCount = questionAnchors.length;
   const markerHeight = compactMarkerCount > 64 ? 4 : compactMarkerCount > 24 ? 6 : 12;
@@ -1589,15 +1609,28 @@ export function ChatPanel({
     }, 1600);
   }
 
+  function anchorElement(id: string): HTMLElement | null {
+    const cache = anchorElementsRef.current;
+    const cached = cache.get(id);
+    if (cached !== undefined && cached.isConnected) return cached;
+    const element = document.querySelector<HTMLElement>(
+      `[data-message-anchor="${CSS.escape(id)}"]`,
+    );
+    if (element === null) {
+      cache.delete(id);
+      return null;
+    }
+    cache.set(id, element);
+    return element;
+  }
+
   function trackQuestionScroll(): void {
     if (suppressScrollTrackingRef.current) return;
     const headerHeight = headerRef.current?.offsetHeight ?? 0;
     const readTop = headerHeight + 80;
     let current: string | null = null;
     for (const anchor of questionAnchorsRef.current) {
-      const element = document.querySelector<HTMLElement>(
-        `[data-message-anchor="${CSS.escape(anchor.id)}"]`,
-      );
+      const element = anchorElement(anchor.id);
       if (element === null) continue;
       if (element.getBoundingClientRect().top <= readTop) current = anchor.id;
     }
@@ -1661,23 +1694,27 @@ export function ChatPanel({
 
   // The browser window owns the scrollbar: keep the marker rail and reading
   // position in sync, and pause auto-follow when the user scrolls up.
+  // Scroll events coalesce into one rAF so layout is read at most once a frame.
   useEffect(() => {
     if (emptyState) return undefined;
-    const updateJumpButton = (): void => {
-      const remaining =
-        document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
-      setJumpToBottomVisible(remaining > 160);
+    let frame: number | null = null;
+    const remainingToBottom = (): number =>
+      document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+    const update = (): void => {
+      frame = null;
+      trackQuestionScroll();
+      setJumpToBottomVisible(remainingToBottom() > 160);
     };
     const onScroll = (): void => {
-      trackQuestionScroll();
-      updateJumpButton();
+      if (frame === null) frame = window.requestAnimationFrame(update);
     };
     const onManual = (): void => {
       suppressScrollTrackingRef.current = false;
+      if (frame !== null) window.cancelAnimationFrame(frame);
       // Re-evaluate after the browser applies this wheel/touch scroll.
-      window.requestAnimationFrame(() => {
-        const remaining =
-          document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+      frame = window.requestAnimationFrame(() => {
+        frame = null;
+        const remaining = remainingToBottom();
         autoFollowRef.current = remaining < 160;
         setJumpToBottomVisible(remaining > 160);
       });
@@ -1687,6 +1724,7 @@ export function ChatPanel({
     window.addEventListener('touchmove', onManual, { passive: true });
     window.addEventListener('pointerdown', onManual, { passive: true });
     return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('wheel', onManual);
       window.removeEventListener('touchmove', onManual);
@@ -2092,11 +2130,11 @@ export function ChatPanel({
           >
             {history.map((message) => (
               message.role === 'assistant' ? (
-                <AssistantTurn
+                <HistoryAssistant
                   key={message.id}
-                  view={viewFromHistoryMessage(message)}
+                  message={message}
                   timestamp={message.createdAt}
-                  onFork={conversationId === null ? undefined : forkCurrentConversation}
+                  onFork={conversationId === null ? undefined : forkCurrent}
                   workspaceId={attachmentWorkspaceId}
                   onPreviewFile={setPreviewFile}
                 />
@@ -2115,14 +2153,12 @@ export function ChatPanel({
             ))}
             {visibleMessages.map((message, index) => (
               message.role === 'assistant' ? (
-                <AssistantTurn
+                <LiveAssistant
                   key={message.id}
-                  view={viewFromParts(
-                    message.parts ?? [],
-                    streaming && index === visibleMessages.length - 1,
-                  )}
+                  message={message}
+                  isStreaming={streaming && index === visibleMessages.length - 1}
                   timestamp={messageTime(message.id)}
-                  onFork={conversationId === null ? undefined : forkCurrentConversation}
+                  onFork={conversationId === null ? undefined : forkCurrent}
                   workspaceId={attachmentWorkspaceId}
                   onPreviewFile={setPreviewFile}
                 />
@@ -2465,7 +2501,7 @@ export function ChatPanel({
               <p className="mt-1 text-right text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
                 {streaming
                   ? t('chat.generating')
-                  : t('chat.recentEvents', { count: events.length })}
+                  : t('chat.recentEvents', { count: eventCount })}
               </p>
             )}
           </div>
@@ -2719,6 +2755,36 @@ function WorkspaceHeaderButton({
   );
 }
 
+type AssistantRowProps = {
+  timestamp?: string;
+  onFork?: () => void;
+  workspaceId?: string | null;
+  onPreviewFile?: (target: PreviewTarget) => void;
+};
+
+// Memoized rows: the view object is rebuilt only when the message itself
+// changes, so stream deltas never re-parse history traces.
+const HistoryAssistant = memo(function HistoryAssistant({
+  message,
+  ...rest
+}: AssistantRowProps & { message: Message }) {
+  const view = useMemo(() => viewFromHistoryMessage(message), [message]);
+  return <AssistantTurn view={view} {...rest} />;
+});
+
+const LiveAssistant = memo(function LiveAssistant({
+  message,
+  isStreaming,
+  ...rest
+}: AssistantRowProps & { message: UIMessage; isStreaming: boolean }) {
+  const parts = message.parts;
+  const view = useMemo(
+    () => viewFromParts(parts ?? [], isStreaming),
+    [parts, isStreaming],
+  );
+  return <AssistantTurn view={view} {...rest} />;
+});
+
 const Bubble = memo(function Bubble({
   role,
   content,
@@ -2743,7 +2809,7 @@ const Bubble = memo(function Bubble({
   // assistant prose is plain markdown.
   if (role !== 'user') {
     return (
-      <div className="min-w-0 max-w-full">
+      <div className="oteam-message min-w-0 max-w-full">
         <Markdown content={content} />
       </div>
     );
@@ -2766,7 +2832,7 @@ const Bubble = memo(function Bubble({
 
   return (
     <div
-      className="flex scroll-mt-4 flex-col items-end"
+      className="oteam-message flex scroll-mt-4 flex-col items-end"
       data-message-anchor={anchorId}
     >
       {attachments.length > 0 ? (

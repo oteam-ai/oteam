@@ -3,7 +3,7 @@
 import {
   Brain, CheckCircle2, ChevronDown, Clock, Loader2, Sparkles, Wrench, XCircle,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { AgentToolView, AgentTurnSummary, AssistantTurnView } from '@/lib/agent-turn';
 import { formatDuration } from '@/lib/format-duration';
 import { copyText } from '@/lib/clipboard';
@@ -12,11 +12,11 @@ import type { PreviewTarget } from '@/components/chat/file-preview';
 import { formatMessageTime, formatTokenUsage } from '@/lib/message-meta';
 import { DshBranch, DshCheck, DshCopy, DshDatabase } from '@/components/chat/dsh-icons';
 import { cn } from '@/lib/utils';
-import { Markdown } from '@/components/chat/markdown';
+import { Markdown, StreamingMarkdown } from '@/components/chat/markdown';
 import { useI18n } from '@/i18n';
 
 /** Render one assistant turn: thinking block, tool chain, answer and timings. */
-export function AssistantTurn({
+export const AssistantTurn = memo(function AssistantTurn({
   view,
   timestamp,
   onFork,
@@ -34,7 +34,7 @@ export function AssistantTurn({
   const showReasoning = view.reasoning !== '' || view.streaming;
 
   return (
-    <div className="flex justify-start">
+    <div className="oteam-message flex justify-start">
       <div className="flex w-full min-w-0 max-w-full flex-col gap-1">
         {showReasoning ? (
           <ReasoningBlock
@@ -46,7 +46,11 @@ export function AssistantTurn({
         {view.toolViews.length > 0 ? <ToolChain tools={view.toolViews} /> : null}
         {hasAnswer ? (
           <div className="mt-3 min-w-0 max-w-full self-start">
-            <Markdown content={view.text} />
+            {view.streaming ? (
+              <StreamingMarkdown content={view.text} />
+            ) : (
+              <Markdown content={view.text} />
+            )}
           </div>
         ) : null}
         {!hasAnswer && view.streaming && view.reasoning === '' && view.toolViews.length === 0 ? (
@@ -89,7 +93,7 @@ export function AssistantTurn({
       </div>
     </div>
   );
-}
+});
 
 /** DSH answer footnote: copy, fork, token usage and the message time. */
 function AssistantActions({

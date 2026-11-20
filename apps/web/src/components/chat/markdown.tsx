@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, type ReactNode, useState } from 'react';
+import { memo, useRef, type ReactNode, useState } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -111,20 +111,26 @@ function normalizeDisplayMath(content: string): string {
 // the memo below) keep finished messages from re-parsing on each stream delta.
 const REMARK_PLUGINS = [remarkGfm, remarkMath];
 const REHYPE_PLUGINS = [rehypeKatex, rehypeHighlight];
+// Streaming tail: skip KaTeX + syntax highlighting while text is still arriving;
+// the full render after the stream restores them in one pass.
+const REMARK_PLUGINS_LITE = [remarkGfm];
+const REHYPE_PLUGINS_LITE: [] = [];
 
 /** DSH-styled markdown body used for assistant answers. */
 export const Markdown = memo(function Markdown({
   content,
   className,
+  lite,
 }: {
   content: string;
   className?: string;
+  lite?: boolean;
 }) {
   return (
     <div className={cn(css.markdown, className)}>
       <ReactMarkdown
-        remarkPlugins={REMARK_PLUGINS}
-        rehypePlugins={REHYPE_PLUGINS}
+        remarkPlugins={lite ? REMARK_PLUGINS_LITE : REMARK_PLUGINS}
+        rehypePlugins={lite ? REHYPE_PLUGINS_LITE : REHYPE_PLUGINS}
         components={components}
       >
         {normalizeDisplayMath(content)}
@@ -132,3 +138,123 @@ export const Markdown = memo(function Markdown({
     </div>
   );
 });
+
+type BlockSplitState = {
+  source: string;
+  blocks: string[];
+  blockStart: number;
+  pos: number;
+  fence: { char: string; len: number } | null;
+  inMath: boolean;
+  prevLine: string;
+};
+
+const LIST_ITEM_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const PREV_LIST_ITEM_RE = /^\s*(?:[-*+]|\d{1,9}[.)])[ \t]/;
+
+function nextNonBlankLine(
+  source: string,
+  from: number,
+): { line: string; terminated: boolean } | null {
+  let start = from;
+  while (start < source.length) {
+    const nl = source.indexOf('\n', start);
+    const end = nl === -1 ? source.length : nl;
+    const line = source.slice(start, end);
+    if (line.trim() !== '') return { line, terminated: nl !== -1 };
+    if (nl === -1) return null;
+    start = end + 1;
+  }
+  return null;
+}
+
+// Advance the block scanner over complete lines only. A split point is a blank
+// line outside code fences and $$ math blocks; list/quote/indent continuations
+// are kept together so blocks stay semantically intact. Incremental while the
+// normalized source only grows (math promotion can rewrite it, hence the
+// startsWith guard in the component).
+function advanceSplit(state: BlockSplitState, source: string): void {
+  let lineStart = state.pos;
+  while (lineStart < source.length) {
+    const nl = source.indexOf('\n', lineStart);
+    if (nl === -1) break;
+    const line = source.slice(lineStart, nl);
+    const trimmed = line.trim();
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (state.fence === null) {
+      if (marker !== undefined) {
+        state.fence = { char: marker.charAt(0), len: marker.length };
+      } else if (trimmed === '$$') {
+        state.inMath = !state.inMath;
+      }
+    } else if (
+      marker !== undefined &&
+      marker.charAt(0) === state.fence.char &&
+      marker.length >= state.fence.len &&
+      line.slice(line.indexOf(marker) + marker.length).trim() === ''
+    ) {
+      state.fence = null;
+    }
+    if (trimmed === '' && state.fence === null && !state.inMath) {
+      const next = nextNonBlankLine(source, nl + 1);
+      // End-of-content is not a boundary: more text may still arrive and
+      // continue a list/quote. Stop here and revisit once the next line
+      // completes; consuming the blank line would lose the split forever.
+      if (next === null || !next.terminated) break;
+      const nextLine = next.line;
+      const safe =
+        !/^ {2,}/.test(nextLine) &&
+        !/^\t/.test(nextLine) &&
+        !/^ {0,3}>/.test(nextLine) &&
+        !(LIST_ITEM_RE.test(nextLine) && PREV_LIST_ITEM_RE.test(state.prevLine));
+      if (safe) {
+        const block = source.slice(state.blockStart, lineStart);
+        if (block.trim() !== '') state.blocks.push(block);
+        state.blockStart = nl + 1;
+      }
+    }
+    if (trimmed !== '') state.prevLine = line;
+    lineStart = nl + 1;
+  }
+  state.pos = lineStart;
+  state.source = source;
+}
+
+/**
+ * Streaming answer body: finalized blocks render once with full fidelity
+ * (memoized Markdown islands), only the active tail re-parses per delta —
+ * O(n) total instead of re-parsing the whole answer on every chunk.
+ */
+export function StreamingMarkdown({
+  content,
+  className,
+}: {
+  content: string;
+  className?: string;
+}) {
+  const stateRef = useRef<BlockSplitState | null>(null);
+  const normalized = normalizeDisplayMath(content);
+  let state = stateRef.current;
+  if (state === null || !normalized.startsWith(state.source)) {
+    state = {
+      source: '',
+      blocks: [],
+      blockStart: 0,
+      pos: 0,
+      fence: null,
+      inMath: false,
+      prevLine: '',
+    };
+    stateRef.current = state;
+  }
+  advanceSplit(state, normalized);
+  const tail = normalized.slice(state.blockStart);
+  return (
+    <div className={cn(css.markdown, css.streaming, className)}>
+      {state.blocks.map((block, index) => (
+        <Markdown key={index} content={block} />
+      ))}
+      {tail.trim() !== '' ? <Markdown content={tail} lite /> : null}
+    </div>
+  );
+}

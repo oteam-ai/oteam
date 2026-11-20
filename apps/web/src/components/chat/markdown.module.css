@@ -214,6 +214,13 @@
   margin-bottom: 0 !important;
 }
 
+/* Streaming answers render as separate .markdown islands per finalized block;
+ * the first/last-child resets inside each island would glue blocks together,
+ * so restore a uniform block rhythm between islands. */
+.streaming > .markdown + .markdown {
+  margin-top: 16px;
+}
+
 /* DSH table: max-content width in a horizontal scroller; 13/22 cells, 10/16
  * padding, hairline row rules, first/last cell padding removed at the edges. */
 .tableScroll {
