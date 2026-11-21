@@ -110,6 +110,8 @@ test('validateSkillFields reports each invalid field', () => {
     }),
     'instructionsTooLong',
   );
+  assert.equal(validateSkillFields({ ...valid, instructions: '' }), 'instructionsEmpty');
+  assert.equal(validateSkillFields({ ...valid, instructions: '   \n ' }), 'instructionsEmpty');
   assert.equal(
     validateSkillFields({
       ...valid,

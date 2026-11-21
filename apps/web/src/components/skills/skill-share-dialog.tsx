@@ -15,6 +15,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -95,6 +96,7 @@ export function SkillShareDialog({
         updated = await api.skill(skill.id);
       }
       onSaved(updated);
+      notifySkillsUpdated();
     } catch (err) {
       setError(errorMessage(err, t('skills.shareFailed')));
     } finally {

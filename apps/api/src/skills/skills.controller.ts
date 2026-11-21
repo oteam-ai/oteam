@@ -11,14 +11,18 @@ import {
   Query,
   Res,
   StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import type { RequestUser } from '../auth/current-user.decorator';
 import { CurrentUser } from '../auth/current-user.decorator';
 import {
   CreateSkillDto,
+  CreateSkillPackageDto,
   InstallMarketDto,
   InstallTeamDto,
   ListSkillsQueryDto,
@@ -33,6 +37,7 @@ import {
   UpdateSkillDto,
 } from './dto';
 import { MarketService } from './market/market.service';
+import { PACKAGE_MAX_ARCHIVE_BYTES } from './market/zip';
 import { SkillsService } from './skills.service';
 
 @Controller('skills')
@@ -169,6 +174,30 @@ export class SkillsController {
   }
 
   /** Creates a user-authored skill. */
+  /** Parses an uploaded .zip into a create-form preview (strict spec check). */
+  @Post('package/parse')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: PACKAGE_MAX_ARCHIVE_BYTES } }),
+  )
+  parsePackage(
+    @UploadedFile() file: { buffer: Buffer; originalname?: string } | undefined,
+  ) {
+    return this.skillsService.parseUploadedPackage(file?.buffer, file?.originalname);
+  }
+
+  /** Creates a skill from an uploaded .zip plus the reviewed form fields. */
+  @Post('package')
+  @UseInterceptors(
+    FileInterceptor('file', { limits: { fileSize: PACKAGE_MAX_ARCHIVE_BYTES } }),
+  )
+  createFromPackage(
+    @CurrentUser() user: RequestUser,
+    @Body() dto: CreateSkillPackageDto,
+    @UploadedFile() file: { buffer: Buffer } | undefined,
+  ) {
+    return this.skillsService.createFromPackage(user.id, dto, file?.buffer);
+  }
+
   @Post()
   create(@CurrentUser() user: RequestUser, @Body() dto: CreateSkillDto) {
     return this.skillsService.create(user.id, dto);

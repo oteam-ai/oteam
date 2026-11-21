@@ -66,8 +66,19 @@ export type MessageKey =
   | 'skill.slugTaken'
   | 'skill.invalidSlug'
   | 'skill.invalidDescription'
+  | 'skill.instructionsEmpty'
   | 'skill.instructionsTooLong'
   | 'skill.tagsTooLong'
+  | 'skill.invalidTags'
+  | 'skill.packageMissing'
+  | 'skill.packageInvalidZip'
+  | 'skill.packageNoSkillMd'
+  | 'skill.packageUnsafePath'
+  | 'skill.packageTooManyFiles'
+  | 'skill.packageTooLarge'
+  | 'skill.packageUncompressedTooLarge'
+  | 'skill.packageName'
+  | 'skill.packageDescription'
   | 'skill.createFailed'
   | 'skill.updateFailed'
   | 'skill.deleteFailed'
@@ -87,6 +98,7 @@ export type MessageKey =
   | 'skill.marketUnavailable'
   | 'skill.marketNotFound'
   | 'skill.marketInstallFailed'
+  | 'skill.skillsShInstallFailed'
   | 'skill.teamNotFound'
   | 'skill.teamInstallFailed'
   | 'field.source'
@@ -167,8 +179,23 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'skill.slugTaken': 'a skill with this slug already exists',
     'skill.invalidSlug': 'skill slug is invalid',
     'skill.invalidDescription': 'skill description is invalid',
-    'skill.instructionsTooLong': 'skill instructions are too long',
+    'skill.instructionsEmpty':
+      'skill instructions are empty: SKILL.md must have a body after the frontmatter',
+    'skill.instructionsTooLong':
+      'skill instructions are too long: the SKILL.md body (after frontmatter) is {chars} chars / {kib} KiB; the limit is {maxChars} chars / {maxKib} KiB',
     'skill.tagsTooLong': 'too many tags or a tag is too long',
+    'skill.invalidTags': 'tags must be a JSON array of strings',
+    'skill.packageMissing': 'choose a .zip skill package first',
+    'skill.packageInvalidZip': 'cannot read the zip archive',
+    'skill.packageNoSkillMd': 'the zip must contain a SKILL.md at the package root',
+    'skill.packageUnsafePath': 'the zip contains an unsafe path: {path}',
+    'skill.packageTooManyFiles': 'the zip exceeds the 1000-file limit',
+    'skill.packageTooLarge': 'the zip exceeds the 8 MiB archive limit',
+    'skill.packageUncompressedTooLarge': 'the zip exceeds the 25 MiB uncompressed limit',
+    'skill.packageName':
+      'SKILL.md frontmatter name is required (1-64 chars; non-English names are allowed)',
+    'skill.packageDescription':
+      'SKILL.md frontmatter description is required (1-1024 chars)',
     'skill.createFailed': 'failed to create skill: {message}',
     'skill.updateFailed': 'failed to update skill: {message}',
     'skill.deleteFailed': 'failed to delete skill: {message}',
@@ -188,6 +215,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'skill.marketUnavailable': 'skill market is unavailable, please try again later',
     'skill.marketNotFound': 'skill not found in the market',
     'skill.marketInstallFailed': 'failed to install skill from the market: {message}',
+    'skill.skillsShInstallFailed': 'skills CLI install failed: {message}',
     'skill.teamNotFound': 'team skill not found',
     'skill.teamInstallFailed': 'failed to install team skill: {message}',
     'field.source': 'source',
@@ -262,8 +290,22 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'skill.slugTaken': '同名 slug 的技能已存在',
     'skill.invalidSlug': '技能 slug 无效',
     'skill.invalidDescription': '技能描述无效',
-    'skill.instructionsTooLong': '技能指令过长',
+    'skill.instructionsEmpty': '技能指令为空：SKILL.md 的 frontmatter 之后必须包含正文',
+    'skill.instructionsTooLong':
+      '技能指令过长：SKILL.md 正文（frontmatter 之后）为 {chars} 字符 / {kib} KiB，上限为 {maxChars} 字符 / {maxKib} KiB',
     'skill.tagsTooLong': '技能标签数量或长度超出限制',
+    'skill.invalidTags': '标签须为字符串 JSON 数组',
+    'skill.packageMissing': '请先选择 .zip 技能包',
+    'skill.packageInvalidZip': '无法读取 zip 压缩包',
+    'skill.packageNoSkillMd': '压缩包必须包含包根目录的 SKILL.md',
+    'skill.packageUnsafePath': '压缩包包含不安全路径：{path}',
+    'skill.packageTooManyFiles': '压缩包超过 1000 个文件上限',
+    'skill.packageTooLarge': '压缩包超过 8 MiB 上限',
+    'skill.packageUncompressedTooLarge': '压缩包解压后超过 25 MiB 上限',
+    'skill.packageName':
+      'SKILL.md frontmatter 的 name 必填（1-64 字符，允许非英文名称）',
+    'skill.packageDescription':
+      'SKILL.md frontmatter 的 description 必填（1-1024 字符）',
     'skill.createFailed': '创建技能失败：{message}',
     'skill.updateFailed': '更新技能失败：{message}',
     'skill.deleteFailed': '删除技能失败：{message}',
@@ -283,6 +325,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'skill.marketUnavailable': '技能市场暂不可用，请稍后重试',
     'skill.marketNotFound': '技能市场中不存在该技能',
     'skill.marketInstallFailed': '从技能市场安装失败：{message}',
+    'skill.skillsShInstallFailed': 'skills 命令行安装失败：{message}',
     'skill.teamNotFound': '团队技能不存在',
     'skill.teamInstallFailed': '安装团队技能失败：{message}',
     'field.source': '来源',

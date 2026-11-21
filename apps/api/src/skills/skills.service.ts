@@ -4,6 +4,7 @@ import {
   Injectable,
   InternalServerErrorException,
   NotFoundException,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Skill as SkillRow } from '@prisma/client';
@@ -19,20 +20,34 @@ import type {
 } from '@oteam/shared';
 import { existsSync } from 'node:fs';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { getSkillsHome } from '../config/paths';
+import { migrateSkillsHome } from '../config/skills-migration';
 import { I18nService } from '../i18n/i18n.service';
 import type { MessageKey } from '../i18n/messages';
 import { PrismaService } from '../prisma/prisma.service';
 import { CATALOG, findCatalogSkill } from './catalog';
-import { CreateSkillDto, UpdateSkillDto } from './dto';
+import { CreateSkillDto, CreateSkillPackageDto, UpdateSkillDto } from './dto';
+import { readSkillPackageDir } from './market/skills-sh-installer';
+import {
+  extractSkillPackage,
+  readZipEntries,
+  PACKAGE_MAX_ARCHIVE_BYTES,
+  type SkillPackageFile,
+} from './market/zip';
 import {
   buildSkillMarkdown,
+  deriveSkillSlug,
   isPathInside,
   isValidSkillSlug,
   normalizeSkillDescription,
   normalizeSkillSlug,
+  parseSkillMarkdown,
   validateSkillFields,
+  validateSkillPackageSpec,
+  SKILL_INSTRUCTIONS_MAX_BYTES,
+  SKILL_INSTRUCTIONS_MAX_CHARS,
+  type ParsedSkillMarkdown,
   type SkillFieldError,
 } from './skill-content';
 
@@ -56,10 +71,19 @@ export interface ResolvedSkill {
   id: string;
   name: string;
   description: string;
-  /** Absolute skill directory (`$OTEAM_HOME/skills/<ownerId>/<slug>`). */
+  /** Absolute skill directory (`$OTEAM_USER_HOME/.skills/<slug>`). */
   dir: string;
   /** Complete SKILL.md content (frontmatter + instructions). */
   content: string;
+}
+
+/** Form preview parsed from an uploaded .zip skill package. */
+export interface SkillPackagePreview {
+  name: string;
+  slug: string;
+  description: string;
+  instructions: string;
+  files: { relPath: string; bytes: number }[];
 }
 
 /** Payload for installing a skill fetched from a remote market entry. */
@@ -74,6 +98,8 @@ export interface RemoteSkillPayload {
   instructions: string;
   tags: string[];
   version: string | null;
+  /** Auxiliary package files (references, scripts, ...) written next to SKILL.md. */
+  packageFiles?: SkillPackageFile[];
 }
 
 /** Installed skill row with the owner fields needed by the team library. */
@@ -92,6 +118,7 @@ interface TeamGroup {
 const SKILL_FIELD_ERROR_KEYS: Record<SkillFieldError, MessageKey> = {
   invalidSlug: 'skill.invalidSlug',
   invalidDescription: 'skill.invalidDescription',
+  instructionsEmpty: 'skill.instructionsEmpty',
   instructionsTooLong: 'skill.instructionsTooLong',
   tagsTooLong: 'skill.tagsTooLong',
 };
@@ -117,7 +144,8 @@ function errorMessage(err: unknown): string {
  *
  * Installed skills live in SQLite (`Skill`, `SkillShare`, `AgentSkillBinding`,
  * `AgentSkill`) and their renderable instruction body is mirrored to
- * `$OTEAM_HOME/skills/<ownerId>/<slug>/SKILL.md`.
+ * `$OTEAM_USER_HOME/.skills/<slug>/SKILL.md` (`$OTEAM_HOME/<userId>/.skills`),
+ * alongside any auxiliary package files installed from a remote market.
  *
  * Access rules: a skill is readable by its owner, by any authenticated user when
  * `visibility === 'team'`, and by explicitly shared users. Read access failures
@@ -125,11 +153,16 @@ function errorMessage(err: unknown): string {
  * by a non-owner are 403.
  */
 @Injectable()
-export class SkillsService {
+export class SkillsService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly i18n: I18nService,
   ) {}
+
+  /** Moves legacy `$OTEAM_HOME/skills` directories into the current root. */
+  async onModuleInit(): Promise<void> {
+    await migrateSkillsHome();
+  }
 
   /** Built-in catalog, localized, flagged with the current user's installs. */
   async listCatalog(userId: string): Promise<SkillCatalogEntry[]> {
@@ -313,7 +346,122 @@ export class SkillsService {
   }
 
   /** Creates a user-authored skill and writes its SKILL.md atomically. */
-  async create(userId: string, dto: CreateSkillDto): Promise<SkillDto> {
+  /** Parses and strictly spec-checks an uploaded .zip into a form preview. */
+  async parseUploadedPackage(
+    zip: Buffer | undefined,
+    filename?: string,
+  ): Promise<SkillPackagePreview> {
+    if (zip === undefined) {
+      throw new BadRequestException(this.i18n.t('skill.packageMissing'));
+    }
+    const { parsed, files, slug } = this.readUploadedPackage(zip, filename);
+    return {
+      name: parsed.name,
+      slug,
+      description: normalizeSkillDescription(parsed.description),
+      instructions: parsed.instructions,
+      files: files.map((file) => ({
+        relPath: file.relPath,
+        bytes: file.data.length,
+      })),
+    };
+  }
+
+  /**
+   * Extracts an uploaded package and enforces the Agent Skills spec plus the
+   * product field limits; every failure is a 400 with a localized reason. The
+   * display name may be non-English; `slug` is an ASCII suggestion derived from
+   * the name or the archive filename and finalized by the create form.
+   */
+  private readUploadedPackage(
+    zip: Buffer,
+    filename?: string,
+  ): {
+    parsed: ParsedSkillMarkdown;
+    files: SkillPackageFile[];
+    slug: string;
+  } {
+    if (zip.length > PACKAGE_MAX_ARCHIVE_BYTES) {
+      throw new BadRequestException(this.i18n.t('skill.packageTooLarge'));
+    }
+    if (readZipEntries(zip).length === 0) {
+      throw new BadRequestException(this.i18n.t('skill.packageInvalidZip'));
+    }
+    let files: SkillPackageFile[];
+    try {
+      files = extractSkillPackage(zip);
+    } catch (err) {
+      const message = errorMessage(err);
+      if (message.includes('unsafe path')) {
+        throw new BadRequestException(
+          this.i18n.t('skill.packageUnsafePath', {
+            path: message.slice(message.indexOf(': ') + 2),
+          }),
+        );
+      }
+      if (message.includes('1000-file')) {
+        throw new BadRequestException(this.i18n.t('skill.packageTooManyFiles'));
+      }
+      if (message.includes('25 MiB')) {
+        throw new BadRequestException(
+          this.i18n.t('skill.packageUncompressedTooLarge'),
+        );
+      }
+      throw new BadRequestException(this.i18n.t('skill.packageNoSkillMd'));
+    }
+    const markdown = files.find((file) => file.relPath === SKILL_FILE_NAME);
+    const parsed = parseSkillMarkdown(markdown?.data.toString('utf8') ?? '');
+    const specError = validateSkillPackageSpec(parsed);
+    if (specError !== null) {
+      throw new BadRequestException(
+        this.i18n.t(
+          specError === 'packageName'
+            ? 'skill.packageName'
+            : 'skill.packageDescription',
+        ),
+      );
+    }
+    const slug = deriveSkillSlug(parsed.name, filename);
+    this.assertSkillFields(slug, parsed.description, parsed.instructions, []);
+    return { parsed, files, slug };
+  }
+
+  /** Creates a skill from an uploaded package plus the reviewed form fields. */
+  async createFromPackage(
+    userId: string,
+    dto: CreateSkillPackageDto,
+    zip: Buffer | undefined,
+  ): Promise<SkillDto> {
+    if (zip === undefined) {
+      throw new BadRequestException(this.i18n.t('skill.packageMissing'));
+    }
+    let tags: string[] = [];
+    if (dto.tags !== undefined && dto.tags !== '') {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(dto.tags);
+      } catch {
+        throw new BadRequestException(this.i18n.t('skill.invalidTags'));
+      }
+      if (
+        !Array.isArray(parsed) ||
+        parsed.some((tag) => typeof tag !== 'string')
+      ) {
+        throw new BadRequestException(this.i18n.t('skill.invalidTags'));
+      }
+      tags = parsed;
+    }
+    return this.create(userId, { ...dto, tags }, zip);
+  }
+
+  async create(
+    userId: string,
+    dto: CreateSkillDto,
+    packageZip?: Buffer,
+  ): Promise<SkillDto> {
+    const packageFiles = packageZip
+      ? this.readUploadedPackage(packageZip).files
+      : undefined;
     const slug = normalizeSkillSlug(dto.slug);
     if (!isValidSkillSlug(slug)) {
       throw new BadRequestException(this.i18n.t('skill.invalidSlug'));
@@ -349,6 +497,7 @@ export class SkillsService {
       },
       buildSkillMarkdown(slug, description, instructions),
       'skill.slugTaken',
+      packageFiles,
     );
     return this.get(userId, row.id);
   }
@@ -471,7 +620,7 @@ export class SkillsService {
     }
 
     const dir = this.skillDir(row.ownerId, row.slug);
-    if (!isPathInside(getSkillsHome(), dir)) {
+    if (!isPathInside(getSkillsHome(row.ownerId), dir)) {
       console.warn(`[skills] refusing to remove path outside skills home: ${dir}`);
       return { ok: true };
     }
@@ -764,6 +913,7 @@ export class SkillsService {
       },
       buildSkillMarkdown(slug, description, instructions),
       'skill.slugTaken',
+      payload.packageFiles,
     );
     return this.get(userId, row.id);
   }
@@ -822,6 +972,19 @@ export class SkillsService {
 
     const representative = group.representative;
     const source = this.asSkillSource(representative.source);
+    // Carry the representative's installed package files (references, scripts)
+    // over to the new install; a missing source dir falls back to SKILL.md only.
+    let packageFiles: SkillPackageFile[] | undefined;
+    const sourceDir = this.skillDir(representative.ownerId, representative.slug);
+    try {
+      if (existsSync(join(sourceDir, SKILL_FILE_NAME))) {
+        packageFiles = await readSkillPackageDir(sourceDir);
+      }
+    } catch (err) {
+      console.warn(
+        `[skills] team install could not read package files from ${sourceDir}: ${errorMessage(err)}`,
+      );
+    }
     try {
       const slug = await this.uniqueSlugFor(
         userId,
@@ -848,6 +1011,7 @@ export class SkillsService {
           representative.instructions,
         ),
         'skill.slugTaken',
+        packageFiles,
       );
       return this.get(userId, row.id);
     } catch (err) {
@@ -950,19 +1114,22 @@ export class SkillsService {
 
   /** Absolute directory of one installed skill. */
   private skillDir(ownerId: string, slug: string): string {
-    return join(getSkillsHome(), ownerId, slug);
+    return join(getSkillsHome(ownerId), slug);
   }
 
   /**
-   * Creates the skill directory, writes the temp SKILL.md, inserts the row and
-   * atomically renames the temp file. Every failure path cleans up both the
-   * temp file and any directory created by this call.
+   * Creates the skill directory, writes any auxiliary package files and the
+   * temp SKILL.md, inserts the row and atomically renames the temp file. Every
+   * failure path cleans up both the temp file and any directory created by
+   * this call. The canonical SKILL.md always comes from `content`; a packaged
+   * SKILL.md is never copied verbatim.
    */
   private async createSkillRow(
     userId: string,
     data: Prisma.SkillUncheckedCreateInput,
     content: string,
     conflictKey: MessageKey,
+    packageFiles?: SkillPackageFile[],
   ): Promise<SkillRow> {
     const dir = this.skillDir(userId, data.slug);
     const file = join(dir, SKILL_FILE_NAME);
@@ -979,6 +1146,20 @@ export class SkillsService {
 
     try {
       await mkdir(dir, { recursive: true });
+      for (const packageFile of packageFiles ?? []) {
+        if (
+          packageFile.relPath === SKILL_FILE_NAME ||
+          packageFile.relPath === SKILL_TMP_FILENAME
+        ) {
+          continue;
+        }
+        const target = join(dir, packageFile.relPath);
+        if (!isPathInside(dir, target)) {
+          throw new Error(`unsafe package file path: ${packageFile.relPath}`);
+        }
+        await mkdir(dirname(target), { recursive: true });
+        await writeFile(target, packageFile.data);
+      }
       await writeFile(tmp, content, 'utf8');
     } catch (err) {
       await rm(tmp, { force: true }).catch(() => undefined);
@@ -1069,6 +1250,17 @@ export class SkillsService {
   ): void {
     const error = validateSkillFields({ slug, description, instructions, tags });
     if (error === null) return;
+    if (error === 'instructionsTooLong') {
+      const body = instructions.trim();
+      throw new BadRequestException(
+        this.i18n.t('skill.instructionsTooLong', {
+          chars: body.length,
+          kib: (Buffer.byteLength(body, 'utf8') / 1024).toFixed(1),
+          maxChars: SKILL_INSTRUCTIONS_MAX_CHARS,
+          maxKib: SKILL_INSTRUCTIONS_MAX_BYTES / 1024,
+        }),
+      );
+    }
     throw new BadRequestException(this.i18n.t(SKILL_FIELD_ERROR_KEYS[error]));
   }
 

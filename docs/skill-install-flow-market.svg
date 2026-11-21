@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg id="market-root" class="diagram" viewBox="0 0 1280 648" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="skill-install-market-title skill-install-market-desc">
+          <title id="skill-install-market-title">市场安装流程</title>
+          <desc id="skill-install-market-desc">泳道图：用户点击安装后，前端调用市场安装接口，后端鉴权查重，从 SkillHub 下载最新版本 zip 或经 npx skills add 暂存 skills.sh 完整技能包，解压校验后原子写入 SQLite Skill 行与 $OTEAM_USER_HOME/.skills 下的完整包目录，成功后按钮变为已安装并联动刷新三处界面；已安装、拉取失败与写入失败分别以 400、502、500 终止。</desc>
+          <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+SC:wght@400;500;600&amp;family=Noto+Serif+SC:wght@400&amp;display=swap');
+      #market-root { --color-paper:   #f7f6f3;
+      --color-ink:     #11151c;
+      --color-muted:   #475066;
+      --color-soft:    #5d6678;
+      --color-rule:    rgba(17,21,28,0.12);
+      --color-accent:  #d22b31;
+      --color-link:    #1d5fd6;
+      --font-sans:     'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif SC', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #market-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #market-root .brandline { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+      #market-root .brandline svg { width: 28px; height: 28px; flex: none; }
+      #market-root .subtitle { font-size: 0.95rem; line-height: 1.65; color: var(--color-muted); max-width: 62ch; }
+      #market-root .subtitle code, #market-root .caption code { font-family: var(--font-mono); font-size: 0.85em; color: var(--color-ink); }
+      #market-root .section { margin-top: 2.75rem; }
+      #market-root .section-head { display: flex; align-items: flex-end; justify-content: space-between;
+      gap: 1rem; flex-wrap: wrap; margin-bottom: 1rem; }
+      #market-root .section-head h2 { font-size: 1.05rem; font-weight: 600; margin: 0.3rem 0 0.25rem; }
+      #market-root .endpoint { font-family: var(--font-mono); font-size: 0.72rem; color: var(--color-soft); letter-spacing: 0.02em; }
+      #market-root .actions { display: flex; gap: 0.5rem; flex: none; }
+      #market-root .actions a { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em;
+      color: var(--color-muted); background: #ffffff;
+      border: 1px solid var(--color-rule); border-radius: 6px;
+      padding: 0.45rem 0.9rem; cursor: pointer; text-decoration: none;
+      transition: border-color 0.15s ease, color 0.15s ease, transform 0.1s ease; }
+      #market-root .actions a:hover { border-color: var(--color-ink); color: var(--color-ink); }
+      #market-root .actions a:active { transform: translateY(1px); border-color: var(--color-accent); color: var(--color-accent); }
+      #market-root .actions a:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+      #market-root .diagram-container { width: 100%; overflow-x: auto; scrollbar-color: rgba(17,21,28,0.25) rgba(17,21,28,0.05); }
+      #market-root .diagram-container::-webkit-scrollbar { height: 10px; }
+      #market-root .diagram-container::-webkit-scrollbar-track { background: rgba(17,21,28,0.05); border-radius: 5px; }
+      #market-root .diagram-container::-webkit-scrollbar-thumb { background: rgba(17,21,28,0.22); border-radius: 5px; }
+      #market-root .diagram-container::-webkit-scrollbar-thumb:hover { background: rgba(210,43,49,0.5); }
+      #market-root.diagram { width: 100%; min-width: 1280px; display: block; }
+      @media print {
+#market-root .diagram-container { overflow-x: visible; }
+      #market-root.diagram { min-width: 0; }
+      #market-root .actions { display: none; }
+}
+      #market-root .caption { font-size: 0.8125rem; color: var(--color-soft); margin-top: 1rem; line-height: 1.7; max-width: 90ch; }
+      #market-root .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.875rem; padding-bottom: 0.875rem; border-bottom: 1px solid rgba(17,21,28,0.08); }
+      #market-root .card-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+      #market-root .card-dot.coral { background: var(--color-accent); }
+      #market-root .card-dot.link { background: var(--color-link); }
+      #market-root .card-dot.muted { background: var(--color-muted); }</style>
+            <marker id="market-m-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#475066"/></marker>
+            <marker id="market-m-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#d22b31"/></marker>
+            <marker id="market-m-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#1d5fd6"/></marker>
+          </defs>
+
+          <rect width="100%" height="100%" fill="#f7f6f3"/>
+
+          <!-- Lane dividers -->
+          <line x1="40" y1="72" x2="1240" y2="72" stroke="#11151c" stroke-width="1" stroke-opacity="0.22"/>
+          <line x1="40" y1="168" x2="1240" y2="168" stroke="#11151c" stroke-width="1" stroke-opacity="0.10"/>
+          <line x1="40" y1="264" x2="1240" y2="264" stroke="#11151c" stroke-width="1" stroke-opacity="0.10"/>
+          <line x1="40" y1="360" x2="1240" y2="360" stroke="#11151c" stroke-width="1" stroke-opacity="0.10"/>
+          <line x1="40" y1="456" x2="1240" y2="456" stroke="#11151c" stroke-width="1" stroke-opacity="0.10"/>
+          <line x1="40" y1="552" x2="1240" y2="552" stroke="#11151c" stroke-width="1" stroke-opacity="0.22"/>
+          <line x1="160" y1="72" x2="160" y2="552" stroke="#11151c" stroke-width="1" stroke-opacity="0.22"/>
+
+          <!-- Lane labels -->
+          <text x="60" y="118" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">用户</text>
+          <text x="60" y="132" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">USER</text>
+          <text x="60" y="214" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">前端</text>
+          <text x="60" y="228" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">WEB</text>
+          <text x="60" y="310" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">后端</text>
+          <text x="60" y="324" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">API</text>
+          <text x="60" y="406" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">外部市场</text>
+          <text x="60" y="420" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">MARKET</text>
+          <text x="60" y="502" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">存储</text>
+          <text x="60" y="516" fill="#5d6678" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">STORE</text>
+
+          <!-- ===== Arrows (before nodes) ===== -->
+          <!-- 1 · 点击 → 请求 -->
+          <path d="M 250,152 V 208 Q 250,216 258,216 H 350" fill="none" stroke="#475066" stroke-width="1.2" marker-end="url(#market-m-arrow)"/>
+          <!-- 2 · 请求 → 鉴权查重 (HTTP) -->
+          <path d="M 430,248 V 304 Q 430,312 438,312 H 530" fill="none" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#market-m-arrow-link)"/>
+          <rect x="464" y="292" width="40" height="12" rx="2" fill="#f7f6f3"/>
+          <text x="484" y="301" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">POST</text>
+          <!-- 3 · 鉴权查重 → 外部获取 (coral handoff) -->
+          <path d="M 610,344 V 400 Q 610,408 618,408 H 710" fill="none" stroke="#d22b31" stroke-width="1.4" marker-end="url(#market-m-arrow-accent)"/>
+          <rect x="642" y="388" width="44" height="12" rx="2" fill="#f7f6f3"/>
+          <text x="664" y="397" fill="#d22b31" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FETCH</text>
+          <!-- 4 · 外部获取 → 解析校验 -->
+          <path d="M 800,376 V 344" fill="none" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#market-m-arrow-link)"/>
+          <rect x="808" y="354" width="56" height="12" rx="2" fill="#f7f6f3"/>
+          <text x="836" y="363" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PKG FILES</text>
+          <!-- 5 · 解析校验 → 原子写入 -->
+          <path d="M 880,312 H 910" fill="none" stroke="#475066" stroke-width="1.2" marker-end="url(#market-m-arrow)"/>
+          <!-- 6 · 原子写入 → 存储 -->
+          <path d="M 990,344 V 472" fill="none" stroke="#475066" stroke-width="1.2" marker-end="url(#market-m-arrow)"/>
+          <!-- 7 · 原子写入 → 已安装 (dashed return) -->
+          <path d="M 990,280 V 252" fill="none" stroke="#475066" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#market-m-arrow)"/>
+          <rect x="998" y="258" width="56" height="12" rx="2" fill="#f7f6f3"/>
+          <text x="1026" y="267" fill="#5d6678" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">SKILLDTO</text>
+          <!-- 8 · 鉴权查重 → 失败 (400 已安装, dashed) -->
+          <path d="M 610,280 V 172 Q 610,164 618,164 H 1152 Q 1160,164 1160,172 V 184" fill="none" stroke="#475066" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#market-m-arrow)"/>
+          <rect x="840" y="142" width="80" height="16" rx="2" fill="#f7f6f3"/>
+          <text x="880" y="154" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">400 已安装</text>
+          <!-- 9 · 外部获取 → 失败 (502, dashed, hop over 写入→存储) -->
+          <path d="M 890,408 H 982 A 8,8 0 0 1 998,408 H 1180 Q 1188,408 1188,400 V 248" fill="none" stroke="#475066" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#market-m-arrow)"/>
+          <rect x="1004" y="386" width="104" height="16" rx="2" fill="#f7f6f3"/>
+          <text x="1056" y="398" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">502 拉取失败</text>
+          <!-- 10 · 原子写入 → 失败 (500 回滚, dashed) -->
+          <path d="M 1070,312 H 1152 Q 1160,312 1160,304 V 248" fill="none" stroke="#475066" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#market-m-arrow)"/>
+          <rect x="1084" y="270" width="68" height="16" rx="2" fill="#f7f6f3"/>
+          <text x="1118" y="282" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">500 回滚</text>
+
+          <!-- ===== Nodes ===== -->
+          <!-- 用户 · 点击安装 -->
+          <rect x="180" y="88" width="140" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="180" y="88" width="140" height="64" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+          <rect x="188" y="94" width="24" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="200" y="103" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">UI</text>
+          <text x="250" y="122" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">点击「安装」</text>
+          <text x="250" y="138" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">card · detail page</text>
+
+          <!-- 前端 · 发送安装请求 -->
+          <rect x="350" y="184" width="160" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="350" y="184" width="160" height="64" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+          <rect x="358" y="190" width="28" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="372" y="199" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">API</text>
+          <text x="430" y="218" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">发送安装请求</text>
+          <text x="430" y="234" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">POST market/install</text>
+
+          <!-- 后端 · 鉴权与查重 -->
+          <rect x="530" y="280" width="160" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="530" y="280" width="160" height="64" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+          <rect x="538" y="286" width="36" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="556" y="295" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">GUARD</text>
+          <text x="610" y="314" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">鉴权与查重</text>
+          <text x="610" y="330" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">AuthGuard · DTO · dedupe</text>
+
+          <!-- 外部市场 · 拉取完整技能包 -->
+          <rect x="710" y="376" width="180" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="710" y="376" width="180" height="64" rx="6" fill="#11151c" stroke="#11151c" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+          <rect x="718" y="382" width="40" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.30"/>
+          <text x="738" y="391" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.65">REMOTE</text>
+          <text x="800" y="410" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">拉取完整技能包</text>
+          <text x="800" y="426" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">zip 下载 · npx 暂存</text>
+
+          <!-- 后端 · 解析与校验 -->
+          <rect x="720" y="280" width="160" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="720" y="280" width="160" height="64" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+          <rect x="728" y="286" width="36" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="746" y="295" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">PARSE</text>
+          <text x="800" y="314" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">解压与校验</text>
+          <text x="800" y="330" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">extractSkillPackage</text>
+
+          <!-- 后端 · 原子写入 (focal) -->
+          <rect x="910" y="280" width="160" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="910" y="280" width="160" height="64" rx="6" fill="#d22b31" stroke="#d22b31" stroke-width="1" fill-opacity="0.08"/>
+          <rect x="918" y="286" width="36" height="12" rx="2" fill="none" stroke="#d22b31" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="936" y="295" fill="#d22b31" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">WRITE</text>
+          <text x="990" y="314" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">原子写入</text>
+          <text x="990" y="330" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">createSkillRow</text>
+
+          <!-- 存储 · Skill 行 + 完整技能包 -->
+          <rect x="900" y="472" width="180" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="900" y="472" width="180" height="64" rx="6" fill="#11151c" stroke="#475066" stroke-width="1" fill-opacity="0.05"/>
+          <rect x="918" y="478" width="36" height="12" rx="2" fill="none" stroke="#475066" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="936" y="487" fill="#475066" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">STORE</text>
+          <text x="990" y="506" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">Skill 行 + 完整技能包</text>
+          <text x="990" y="522" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">$OTEAM_USER_HOME/.skills/&lt;slug&gt;</text>
+
+          <!-- 前端 · 已安装 + 联动刷新 -->
+          <rect x="910" y="176" width="160" height="76" rx="6" fill="#f7f6f3"/>
+          <rect x="910" y="176" width="160" height="76" rx="6" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+          <rect x="918" y="182" width="36" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.40"/>
+          <text x="936" y="191" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.80">EVENT</text>
+          <text x="990" y="208" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">已安装 + 联动刷新</text>
+          <text x="990" y="224" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">notifySkillsUpdated()</text>
+          <text x="990" y="238" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">chat · mine · team</text>
+
+          <!-- 前端 · 安装失败 (optional dashed) -->
+          <rect x="1100" y="184" width="140" height="64" rx="6" fill="#f7f6f3"/>
+          <rect x="1100" y="184" width="140" height="64" rx="6" fill="#11151c" stroke="#11151c" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.20"/>
+          <rect x="1108" y="190" width="36" height="12" rx="2" fill="none" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.25"/>
+          <text x="1126" y="199" fill="#11151c" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em" fill-opacity="0.55">ERROR</text>
+          <text x="1170" y="218" fill="#11151c" font-size="12" font-weight="600" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif" text-anchor="middle">安装失败</text>
+          <text x="1170" y="234" fill="#475066" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">400 · 502 · 500</text>
+
+          <!-- ===== Legend ===== -->
+          <line x1="40" y1="584" x2="1240" y2="584" stroke="#11151c" stroke-width="0.8" stroke-opacity="0.12"/>
+          <text x="40" y="612" fill="#475066" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">LEGEND</text>
+
+          <rect x="120" y="600" width="16" height="16" rx="3" fill="#ffffff" stroke="#11151c" stroke-width="1"/>
+          <text x="144" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">步骤</text>
+
+          <rect x="200" y="600" width="16" height="16" rx="3" fill="#d22b31" stroke="#d22b31" stroke-width="1" fill-opacity="0.08"/>
+          <text x="224" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">焦点</text>
+
+          <rect x="280" y="600" width="16" height="16" rx="3" fill="#11151c" stroke="#11151c" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+          <text x="304" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">外部系统</text>
+
+          <rect x="384" y="600" width="16" height="16" rx="3" fill="#11151c" stroke="#475066" stroke-width="1" fill-opacity="0.05"/>
+          <text x="408" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">存储</text>
+
+          <line x1="464" y1="608" x2="500" y2="608" stroke="#1d5fd6" stroke-width="1.2" marker-end="url(#market-m-arrow-link)"/>
+          <text x="508" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">HTTP 调用</text>
+
+          <line x1="606" y1="608" x2="642" y2="608" stroke="#d22b31" stroke-width="1.4" marker-end="url(#market-m-arrow-accent)"/>
+          <text x="650" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">关键交接</text>
+
+          <line x1="730" y1="608" x2="766" y2="608" stroke="#475066" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#market-m-arrow)"/>
+          <text x="774" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">返回 · 失败</text>
+
+          <rect x="876" y="600" width="16" height="16" rx="3" fill="#11151c" stroke="#11151c" stroke-width="1" stroke-dasharray="4,3" fill-opacity="0.02" stroke-opacity="0.20"/>
+          <text x="900" y="613" fill="#475066" font-size="12" font-weight="500" font-family="'Geist', 'Noto Sans SC', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif">失败终点</text>
+        </svg>

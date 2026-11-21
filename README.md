@@ -93,10 +93,10 @@ CLI agent 需要在运行后端的机器上安装对应命令，且具备相应�
 - **团队技能**：任何团队成员安装过的技能都会出现在这里（私有自定义技能除外），展示安装人数与已安装同事的头像；可直接查看详情并为自安装一份。
 - **我的**：我安装/创建的所有技能，支持新建、编辑、删除、分享给同事、我的智能体预设、全局发布，以及复制技能指令。
 - **详情**：在内容区切换为详情视图（顶部仅保留「返回技能列表」，不重复显示标题），布局参照 SkillHub：左侧为名称/描述/标签与 `SKILL.md` 内容预览，右侧为安装卡片（市场/团队技能展示来源、作者、安装量与安装按钮）。地址栏同步为详情路由——市场技能为 `/skills/skillhub/<owner>/<slug>`（如 `/skills/skillhub/ake/dev-god`，skills.sh 同理），我的技能为 `/skills/mine/<id>`，可直接访问/刷新/前进后退；浏览器标题显示「技能名称 - oteam」，列表页为「技能 - oteam」；我的技能展示完整管理操作（编辑/删除/分享/智能体预设/全局发布/在聊天中使用）；按 Esc 或点击左侧会话可回到聊天。
-- **安装与使用**：技能内容写入 `$OTEAM_HOME/skills/<ownerId>/<slug>/SKILL.md`，并在 `Skill` 表登记（市场技能用 `source+catalogId` 记录远程身份，支持团队聚合）。每个技能可启用给多个 agent——①「我的智能体预设」只对当前用户生效；②「全局发布」对该 agent 的所有使用者生效（要求团队可见，由所有者或管理员操作）。聊天输入框旁的选择器可针对本轮临时勾选技能，随 `ChatRequest.skillIds` 发送。
+- **安装与使用**：技能统一安装到每用户主目录 `$OTEAM_USER_HOME/.skills/<slug>/`（即 `$OTEAM_HOME/<userId>/.skills/<slug>/`，`OTEAM_HOME` 可整体重定向），落盘为**完整技能包**（`SKILL.md` + scripts/references 等辅助文件）；目录名只保留技能名，不带作者/版本号，同名自动加 `-2` 后缀。技能同时在 `Skill` 表登记（市场技能用 `source+catalogId` 记录远程身份，支持团队聚合）；数据库仍是指令的唯一事实源——每轮对话从 DB 重建内容，编辑技能会同步重写磁盘 `SKILL.md`。旧版 `$OTEAM_HOME/skills/` 下的技能在后端启动时自动迁移到新目录。每个技能可启用给多个 agent——①「我的智能体预设」只对当前用户生效；②「全局发布」对该 agent 的所有使用者生效（要求团队可见，由所有者或管理员操作）。聊天输入框旁的选择器可针对本轮临时勾选技能，随 `ChatRequest.skillIds` 发送。新建技能默认上传 `.zip` 技能包：后端按 Agent Skills 规范严格校验（包根 `SKILL.md`、frontmatter `name`/`description` 必填、name 为 kebab-case ≤64 字符、描述 ≤1024、指令 ≤20000 字符/64KiB、zip ≤8MiB、解压 ≤25MiB/1000 文件、拒绝路径穿越），解析后预填表单供确认修改，也可切换手动表单填写。
 - **Agent 集成**：pi 适配器通过 `DefaultResourceLoader.additionalSkillPaths` 原生加载技能（系统提示中展示 name/description，模型按需读取 `SKILL.md`）；CLI 适配器（codex/opencode）通过提示词注入技能指令。若 pi SDK 不支持资源加载器则自动降级为提示词注入。
 
-远程市场为服务端代理抓取（SkillHub API / skills.sh），带 5–10 分钟内存缓存、10s 超时与 2MB/8MB 大小上限，只访问固定白名单域名。**skills.sh 官方 API**（`https://www.skills.sh/docs/api`，需要 Vercel OIDC token）通过 `SKILLS_SH_API_TOKEN` 或 `VERCEL_OIDC_TOKEN` 环境变量启用：配置后英文市场使用官方 `/api/v1/skills`（列表/搜索/详情与 `SKILL.md` 快照），未配置或 API 不可用时自动回退到公开搜索/榜单 + GitHub raw。相关数据表：`Skill`、`SkillShare`、`AgentSkillBinding`（个人预设）、`AgentSkill`（全局发布）。升级后需重新执行 `pnpm db:push`（仅新增表）。
+远程市场为服务端代理抓取（SkillHub API / skills.sh），带 5–10 分钟内存缓存、10s 超时与 2MB/8MB 大小上限，只访问固定白名单域名。**市场安装拉取完整技能包**：SkillHub 走官方下载接口获取最新版本 zip 并安全解压（压缩包 ≤8MiB，解压后 ≤25MiB / 1000 文件，拒绝路径穿越条目）；skills.sh 在后端机器上执行 `npx skills add <owner>/<repo> --skill <id>`（需 Node ≥22.20 与 git，失败直接报错、不回退 HTTP）；团队安装复制同事的完整包目录（源目录缺失时回退仅 `SKILL.md`）。**skills.sh 官方 API**（`https://www.skills.sh/docs/api`，需要 Vercel OIDC token）通过 `SKILLS_SH_API_TOKEN` 或 `VERCEL_OIDC_TOKEN` 环境变量启用：配置后英文市场使用官方 `/api/v1/skills`（列表/搜索/详情与 `SKILL.md` 快照），未配置或 API 不可用时自动回退到公开搜索/榜单 + GitHub raw。相关数据表：`Skill`、`SkillShare`、`AgentSkillBinding`（个人预设）、`AgentSkill`（全局发布）。升级后需重新执行 `pnpm db:push`（仅新增表）。
 
 ## 连接 skills.sh 市场（可选）
 
@@ -144,5 +144,5 @@ GITHUB_TOKEN=<your-github-token> pnpm skills:connect
 - 历史会话目前加载为新会话顶部的静态消息，尚未完全并入 `useChat` 的流式状态。
 - WebSocket 连接尚未做 token 鉴权，生产环境需在握手阶段校验。
 - CLI 适配器未做超时/取消/流式 JSON 解析，需按具体 agent 的输出协议细化。
-- 技能为指令型资源：暂不支持从远程市场/URL 导入、多文件技能包（scripts/references/assets）、版本升级与审核流；技能内的命令执行沿用 agent 现有权限模式与审批门。
+- 技能指令以数据库为准：市场安装与多文件技能包（scripts/references/assets）已支持，暂不支持任意 URL 导入、版本升级与审核流；技能内的命令执行沿用 agent 现有权限模式与审批门。
 - 聊天界面当前没有 agent 切换器（默认使用 pi）；技能与 agent 的绑定/发布对任何被使用的 agent 生效，切换到 codex/opencode 需通过 API 或后续新增的 agent 选择器。

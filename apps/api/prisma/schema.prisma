@@ -112,7 +112,7 @@ model ModelProvider {
 
 /// A skill installed by one user from the built-in catalog or authored
 /// manually. The instruction body is stored here; the generated SKILL.md file
-/// lives at `$OTEAM_HOME/skills/<ownerId>/<slug>/SKILL.md`.
+/// lives at `$OTEAM_USER_HOME/.skills/<slug>/SKILL.md` (`$OTEAM_HOME/<userId>/.skills`).
 model Skill {
   id           String   @id @default(cuid())
   ownerId      String

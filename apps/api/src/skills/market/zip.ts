@@ -161,3 +161,75 @@ export function extractSkillMarkdown(zip: Buffer): string | null {
   const markdown = candidates[0].data.toString('utf8');
   return markdown.trim().length > 0 ? markdown : null;
 }
+
+/** One file of a skill package, relative to the installed skill directory. */
+export interface SkillPackageFile {
+  relPath: string;
+  data: Buffer;
+}
+
+/** Maximum number of files in one installed skill package. */
+export const PACKAGE_MAX_FILES = 1000;
+
+/** Maximum uploaded/downloaded archive size (8 MiB). */
+export const PACKAGE_MAX_ARCHIVE_BYTES = 8 * 1024 * 1024;
+
+/** Maximum total uncompressed size of one skill package (25 MiB). */
+export const PACKAGE_MAX_BYTES = 25 * 1024 * 1024;
+
+/** True when `relPath` is a safe relative file path inside a skill directory. */
+export function isSafePackageRelPath(relPath: string): boolean {
+  if (relPath.length === 0 || relPath.startsWith('/') || relPath.includes('\\')) {
+    return false;
+  }
+  if (/[\u0000-\u001f]/.test(relPath)) return false;
+  return relPath
+    .split('/')
+    .every(
+      (segment) =>
+        segment.length > 0 &&
+        segment !== '.' &&
+        segment !== '..' &&
+        !/^[A-Za-z]:$/.test(segment),
+    );
+}
+
+/**
+ * Extracts the complete skill package from an archive. The wrapper folder of
+ * the shallowest `SKILL.md` (root level, `<name>/`, `<author>-<name>-<ver>/`,
+ * ...) is stripped so files land directly in the skill directory, whose name
+ * never carries an author or version. Entries outside that wrapper, unsafe
+ * paths (zip slip) and archives beyond the file/byte limits are rejected.
+ */
+export function extractSkillPackage(zip: Buffer): SkillPackageFile[] {
+  const entries = readZipEntries(zip).filter((entry) => !entry.name.endsWith('/'));
+  const candidates = entries.filter(
+    (entry) => entry.name === 'SKILL.md' || entry.name.endsWith('/SKILL.md'),
+  );
+  if (candidates.length === 0) {
+    throw new Error('skill archive does not contain SKILL.md');
+  }
+  candidates.sort((left, right) => left.name.length - right.name.length);
+  const markdownName = candidates[0].name;
+  const prefix = markdownName.slice(0, markdownName.length - 'SKILL.md'.length);
+
+  const files: SkillPackageFile[] = [];
+  let totalBytes = 0;
+  for (const entry of entries) {
+    if (prefix !== '' && !entry.name.startsWith(prefix)) continue;
+    const relPath = entry.name.slice(prefix.length);
+    if (relPath.length === 0) continue;
+    if (!isSafePackageRelPath(relPath)) {
+      throw new Error(`skill archive entry has an unsafe path: ${relPath}`);
+    }
+    totalBytes += entry.data.length;
+    if (totalBytes > PACKAGE_MAX_BYTES) {
+      throw new Error('skill archive exceeds the 25 MiB uncompressed limit');
+    }
+    if (files.length >= PACKAGE_MAX_FILES) {
+      throw new Error('skill archive exceeds the 1000-file limit');
+    }
+    files.push({ relPath, data: entry.data });
+  }
+  return files;
+}

@@ -14,12 +14,12 @@ const CODE_EXTENSIONS = new Set([
   'less', 'vue', 'svelte',
 ]);
 
-function extensionOf(name: string): string {
+export function extensionOf(name: string): string {
   const index = name.lastIndexOf('.');
   return index <= 0 ? '' : name.slice(index + 1).toLowerCase();
 }
 
-function tileStyle(extension: string): { label: string; className: string } {
+export function tileStyle(extension: string): { label: string; className: string } {
   if (IMAGE_EXTENSIONS.has(extension)) {
     return { label: extension.toUpperCase().slice(0, 4), className: 'bg-[#EEE8FF] text-[#7C4DFF] dark:bg-[#3A3157] dark:text-[#C4B5FD]' };
   }

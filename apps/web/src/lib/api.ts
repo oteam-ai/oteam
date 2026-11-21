@@ -30,12 +30,23 @@ function acceptLanguage(): string {
   return window.localStorage.getItem('oteam_locale') === 'en' ? 'en' : 'zh-CN';
 }
 
+/** Form preview parsed server-side from an uploaded .zip skill package. */
+export interface SkillPackagePreview {
+  name: string;
+  slug: string;
+  description: string;
+  instructions: string;
+  files: { relPath: string; bytes: number }[];
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getToken();
   const res = await fetch(`${BASE}/api${path}`, {
     ...init,
     headers: {
-      'Content-Type': 'application/json',
+      ...(init.body instanceof FormData
+        ? {}
+        : { 'Content-Type': 'application/json' }),
       'Accept-Language': acceptLanguage(),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(init.headers ?? {}),
@@ -221,6 +232,35 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(data),
     }),
+  createSkillWithPackage: (
+    data: {
+      name: string;
+      slug: string;
+      description: string;
+      instructions: string;
+      tags: string[];
+      visibility: SkillVisibility;
+    },
+    file: File,
+  ) => {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('name', data.name);
+    form.append('slug', data.slug);
+    form.append('description', data.description);
+    form.append('instructions', data.instructions);
+    form.append('tags', JSON.stringify(data.tags));
+    form.append('visibility', data.visibility);
+    return request<Skill>('/skills/package', { method: 'POST', body: form });
+  },
+  parseSkillPackage: (file: File) => {
+    const form = new FormData();
+    form.append('file', file);
+    return request<SkillPackagePreview>('/skills/package/parse', {
+      method: 'POST',
+      body: form,
+    });
+  },
   updateSkill: (
     id: string,
     data: {

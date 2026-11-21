@@ -3,7 +3,7 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
-  ArrowUp, ChevronDown, CirclePlus, FileText, Loader2, MessageSquare, PanelLeft, Plus,
+  ArrowUp, ChevronDown, CirclePlus, Loader2, MessageSquare, PanelLeft, Plus,
   Settings, Sparkles, Square, X,
 } from 'lucide-react';
 import {
@@ -47,6 +47,7 @@ import {
   type WorkspaceViewOptions,
 } from '@/lib/workspace-view';
 import { FilePreviewPanel, type PreviewTarget } from '@/components/chat/file-preview';
+import { extensionOf, tileStyle } from '@/components/chat/changed-files';
 import { ModelPicker, type ModelOptionGroup } from '@/components/chat/model-picker';
 import { ToolApprovalCard, type ApprovalRequest } from '@/components/chat/tool-approval';
 import {
@@ -2516,49 +2517,52 @@ export function ChatPanel({
               <div className="px-[14px] pt-2">
                 {files.length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-2 pb-0.5" data-attachment-preview>
-                    {files.map((file) => (
-                      <div
-                        key={file.id}
-                        className="group relative flex min-w-0 max-w-[260px] items-center gap-2 rounded-xl border border-black/[0.06] bg-[#F7F8F9] p-1.5 pr-2 dark:border-white/10 dark:bg-[#353638]"
-                      >
-                        {file.previewUrl !== undefined ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={file.previewUrl}
-                            alt={file.name}
-                            className="size-11 shrink-0 rounded-lg object-cover"
-                          />
-                        ) : (
-                          <span className="grid size-11 shrink-0 place-items-center rounded-lg bg-white text-[#61666B] dark:bg-[#2C2C2E] dark:text-[#CFD3D6]">
-                            <FileText className="size-5" strokeWidth={1.5} />
-                          </span>
-                        )}
-                        <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="block truncate text-[12px] font-medium leading-4 text-[#0F1115] dark:text-[#F9FAFB]">
-                            {file.name}
-                          </span>
-                          <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">
-                            {file.uploading ? (
-                              <>
-                                <Loader2 className="size-3 animate-spin" />
-                                {t('chat.uploading')}
-                              </>
-                            ) : (
-                              formatAttachmentSize(file.size)
-                            )}
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeFile(file.id)}
-                          aria-label={t('chat.removeAttachment')}
-                          title={t('chat.removeAttachment')}
-                          className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                    {files.map((file) => {
+                      const tile = tileStyle(extensionOf(file.name));
+                      return (
+                        <div
+                          key={file.id}
+                          className="group relative flex min-w-0 max-w-[260px] items-center gap-2 rounded-xl border border-black/[0.06] bg-[#F7F8F9] p-1.5 pr-2 dark:border-white/10 dark:bg-[#353638]"
                         >
-                          <X className="size-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          {file.previewUrl !== undefined ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={file.previewUrl}
+                              alt={file.name}
+                              className="size-11 shrink-0 rounded-lg object-cover"
+                            />
+                          ) : (
+                            <span className={`grid size-11 shrink-0 place-items-center rounded-xl text-[11px] font-semibold ${tile.className}`}>
+                              {tile.label}
+                            </span>
+                          )}
+                          <span className="flex min-w-0 flex-1 flex-col">
+                            <span className="block truncate text-[12px] font-medium leading-4 text-[#0F1115] dark:text-[#F9FAFB]">
+                              {file.name}
+                            </span>
+                            <span className="mt-0.5 flex items-center gap-1 text-[11px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">
+                              {file.uploading ? (
+                                <>
+                                  <Loader2 className="size-3 animate-spin" />
+                                  {t('chat.uploading')}
+                                </>
+                              ) : (
+                                formatAttachmentSize(file.size)
+                              )}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeFile(file.id)}
+                            aria-label={t('chat.removeAttachment')}
+                            title={t('chat.removeAttachment')}
+                            className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/10"
+                          >
+                            <X className="size-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 ) : null}
                 {activeSkills.length > 0 ? (
@@ -2606,13 +2610,13 @@ export function ChatPanel({
                     // Ctrl+V / Cmd+V both surface here as a native paste event.
                     const clipboard = event.clipboardData;
                     if (clipboard === null) return;
-                    const images = Array.from(clipboard.items)
-                      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                    const pastedFiles = Array.from(clipboard.items)
+                      .filter((item) => item.kind === 'file')
                       .map((item) => item.getAsFile())
                       .filter((file): file is File => file !== null);
-                    if (images.length === 0) return;
+                    if (pastedFiles.length === 0) return;
                     event.preventDefault();
-                    void addFiles(images);
+                    void addFiles(pastedFiles);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {

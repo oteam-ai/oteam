@@ -16,6 +16,7 @@ import {
 import { Markdown } from '@/components/chat/markdown';
 import { Button } from '@/components/ui/button';
 import { api } from '@/lib/api';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { SkillForm } from './skill-form';
@@ -157,6 +158,7 @@ export function SkillDetailPanel({
     try {
       const updated = await api.setSkillAgents(skill.id, agentSelection);
       onSkillUpdated(updated);
+      notifySkillsUpdated();
       flash(t('skills.agentsSaved'));
     } catch (err) {
       setActionError(errorMessage(err, t('skills.saveFailed')));
@@ -171,6 +173,7 @@ export function SkillDetailPanel({
     try {
       const updated = await api.setSkillPublish(skill.id, publishedSelection);
       onSkillUpdated(updated);
+      notifySkillsUpdated();
       flash(t('skills.publishSaved'));
     } catch (err) {
       setActionError(errorMessage(err, t('skills.saveFailed')));
@@ -185,6 +188,7 @@ export function SkillDetailPanel({
     try {
       const updated = await api.updateSkill(skill.id, { visibility: 'team' });
       onSkillUpdated(updated);
+      notifySkillsUpdated();
       flash(t('skills.updatedToast'));
     } catch (err) {
       setActionError(errorMessage(err, t('skills.saveFailed')));
@@ -199,6 +203,7 @@ export function SkillDetailPanel({
     try {
       await api.deleteSkill(skill.id);
       onDeleted();
+      notifySkillsUpdated();
     } catch (err) {
       setActionError(errorMessage(err, t('skills.deleteFailed')));
     } finally {

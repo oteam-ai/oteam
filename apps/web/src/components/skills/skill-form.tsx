@@ -2,12 +2,13 @@
 
 import { useState, type FormEvent, type ReactElement } from 'react';
 import type { Skill, SkillVisibility } from '@oteam/shared';
-import { Loader2, Lock, Users } from 'lucide-react';
+import { FileArchive, Loader2, Lock, PenLine, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { api } from '@/lib/api';
+import { api, type SkillPackagePreview } from '@/lib/api';
+import { notifySkillsUpdated } from '@/lib/skill-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
@@ -22,6 +23,10 @@ export interface SkillFormProps {
 
 const MAX_TAGS = 8;
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/** Hairline field border that never thickens on focus (no ring), matching the app's search input. */
+const FIELD_CLASS =
+  'border-[0.5px] border-[#D9DCE1] shadow-none focus-visible:border-[#B9BEC4] focus-visible:ring-0 dark:border-[#43454A] dark:focus-visible:border-[#5A5D63]';
 
 /**
  * Suggest a kebab-case identifier from the display name. Non-ASCII letters and
@@ -54,6 +59,11 @@ function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error && err.message !== '' ? err.message : fallback;
 }
 
+function formatBytes(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MiB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+}
+
 /** Create / edit form for an installed skill. Rendered inline in the skills dialog. */
 export function SkillForm({
   mode,
@@ -76,6 +86,10 @@ export function SkillForm({
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [inputMode, setInputMode] = useState<'zip' | 'manual'>('zip');
+  const [pkgFile, setPkgFile] = useState<File | null>(null);
+  const [pkgPreview, setPkgPreview] = useState<SkillPackagePreview | null>(null);
+  const [parsing, setParsing] = useState(false);
 
   const suggestedSlug = slugify(name);
   const showSlugHint = !editing && name.trim() !== '' && suggestedSlug === '';
@@ -90,6 +104,30 @@ export function SkillForm({
   function handleSlugChange(value: string): void {
     setSlugTouched(true);
     setSlug(value.toLowerCase());
+  }
+
+  async function handlePackageFile(file: File | undefined): Promise<void> {
+    if (file === undefined || parsing) return;
+    setParsing(true);
+    setError('');
+    try {
+      const preview = await api.parseSkillPackage(file);
+      setPkgFile(file);
+      setPkgPreview(preview);
+      setName(preview.name);
+      setSlug(preview.slug);
+      setSlugTouched(true);
+      setDescription(preview.description);
+      setInstructions(preview.instructions);
+    } catch (err) {
+      setPkgFile(null);
+      setPkgPreview(null);
+      const message = errorMessage(err, t('skills.saveFailed'));
+      setError(message);
+      onError?.(message);
+    } finally {
+      setParsing(false);
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -107,6 +145,10 @@ export function SkillForm({
         setError(t('skills.slugInvalid'));
         return;
       }
+      if (inputMode === 'zip' && pkgFile === null) {
+        setError(t('skills.zipRequired'));
+        return;
+      }
     }
 
     setSaving(true);
@@ -122,15 +164,28 @@ export function SkillForm({
               tags,
               visibility,
             })
-          : await api.createSkill({
-              name: trimmedName,
-              slug: trimmedSlug,
-              description: description.trim(),
-              instructions,
-              tags,
-              visibility,
-            });
+          : inputMode === 'zip' && pkgFile !== null
+            ? await api.createSkillWithPackage(
+                {
+                  name: trimmedName,
+                  slug: trimmedSlug,
+                  description: description.trim(),
+                  instructions,
+                  tags,
+                  visibility,
+                },
+                pkgFile,
+              )
+            : await api.createSkill({
+                name: trimmedName,
+                slug: trimmedSlug,
+                description: description.trim(),
+                instructions,
+                tags,
+                visibility,
+              });
       onSaved(saved);
+      notifySkillsUpdated();
     } catch (err) {
       const message = errorMessage(err, t('skills.saveFailed'));
       setError(message);
@@ -153,10 +208,91 @@ export function SkillForm({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
         <div className="space-y-4">
+          {!editing ? (
+            <div
+              className="grid grid-cols-2 gap-2"
+              role="radiogroup"
+              aria-label={t('skills.inputMode')}
+            >
+              {(['zip', 'manual'] as const).map((option) => {
+                const active = inputMode === option;
+                const Icon = option === 'zip' ? FileArchive : PenLine;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setInputMode(option)}
+                    className={cn(
+                      'flex items-center gap-2 rounded-xl border-[0.5px] px-3 py-2.5 text-sm transition-colors',
+                      active
+                        ? 'border-transparent bg-[var(--oteam-nav-hover)] text-foreground'
+                        : 'bg-background text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground',
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    <span>
+                      {option === 'zip'
+                        ? t('skills.modeZip')
+                        : t('skills.modeManual')}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {!editing && inputMode === 'zip' ? (
+            <div className="space-y-1.5">
+              <Label>{t('skills.zipLabel')}</Label>
+              <label
+                className={cn(
+                  'flex cursor-pointer flex-col items-center gap-2 rounded-xl border-[0.5px] border-dashed px-4 py-6 text-center text-sm text-muted-foreground transition-colors hover:bg-[var(--oteam-nav-hover)]',
+                  parsing && 'pointer-events-none opacity-60',
+                )}
+              >
+                <input
+                  type="file"
+                  accept=".zip,application/zip"
+                  className="hidden"
+                  onChange={(event) => {
+                    void handlePackageFile(event.target.files?.[0]);
+                    event.target.value = '';
+                  }}
+                />
+                {parsing ? (
+                  <Loader2 className="size-5 animate-spin" />
+                ) : (
+                  <FileArchive className="size-5" />
+                )}
+                <span>
+                  {parsing
+                    ? t('skills.zipParsing')
+                    : (pkgFile?.name ?? t('skills.zipDrop'))}
+                </span>
+                <span className="text-xs">{t('skills.zipHint')}</span>
+              </label>
+              {pkgPreview ? (
+                <p className="text-xs text-muted-foreground">
+                  {t('skills.packageSummary', {
+                    files: pkgPreview.files.length,
+                    size: formatBytes(
+                      pkgPreview.files.reduce((sum, file) => sum + file.bytes, 0),
+                    ),
+                  })}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {editing || inputMode === 'manual' || pkgPreview !== null ? (
+          <>
           <div className="space-y-1.5">
             <Label htmlFor="skill-name">{t('skills.name')}</Label>
             <Input
               id="skill-name"
+              className={FIELD_CLASS}
               value={name}
               onChange={(event) => handleNameChange(event.target.value)}
               placeholder={t('skills.namePlaceholder')}
@@ -179,7 +315,7 @@ export function SkillForm({
               maxLength={64}
               autoComplete="off"
               spellCheck={false}
-              className={cn('font-mono', editing && 'bg-muted/60 text-muted-foreground')}
+              className={cn(FIELD_CLASS, 'font-mono', editing && 'bg-muted/60 text-muted-foreground')}
             />
             {showSlugHint ? (
               <p className="text-xs text-amber-600">{t('skills.slugHint')}</p>
@@ -190,6 +326,7 @@ export function SkillForm({
             <Label htmlFor="skill-description">{t('skills.description')}</Label>
             <Textarea
               id="skill-description"
+              className={FIELD_CLASS}
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               placeholder={t('skills.descriptionPlaceholder')}
@@ -208,7 +345,7 @@ export function SkillForm({
               rows={10}
               maxLength={20000}
               spellCheck={false}
-              className="min-h-[220px] font-mono text-xs leading-relaxed"
+              className={cn(FIELD_CLASS, 'min-h-[220px] font-mono text-xs leading-relaxed')}
             />
           </div>
 
@@ -216,6 +353,7 @@ export function SkillForm({
             <Label htmlFor="skill-tags">{t('skills.tags')}</Label>
             <Input
               id="skill-tags"
+              className={FIELD_CLASS}
               value={tagsText}
               onChange={(event) => setTagsText(event.target.value)}
               placeholder={t('skills.tagsPlaceholder')}
@@ -242,7 +380,7 @@ export function SkillForm({
                     aria-checked={active}
                     onClick={() => setVisibility(option)}
                     className={cn(
-                      'flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm transition-colors',
+                      'flex items-center gap-2 rounded-xl border-[0.5px] px-3 py-2.5 text-sm transition-colors',
                       active
                         ? 'border-transparent bg-[var(--oteam-nav-hover)] text-foreground'
                         : 'bg-background text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground',
@@ -256,6 +394,8 @@ export function SkillForm({
             </div>
             <p className="text-xs text-muted-foreground">{t('skills.visibilityHint')}</p>
           </div>
+          </>
+          ) : null}
         </div>
       </div>
 
@@ -265,7 +405,13 @@ export function SkillForm({
           <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
             {t('skills.cancel')}
           </Button>
-          <Button type="submit" disabled={saving}>
+          <Button
+            type="submit"
+            disabled={
+              saving ||
+              (!editing && inputMode === 'zip' && (pkgPreview === null || parsing))
+            }
+          >
             {saving ? (
               <>
                 <Loader2 className="size-4 animate-spin" />

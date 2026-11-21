@@ -9,13 +9,46 @@
 // echo CLI agent (`cat`) so agent prompts can be inspected without a model, then
 // verifies browse/install/create/use/share/publish/delete end to end.
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const API = (process.env.API_URL ?? 'http://127.0.0.1:5091').replace(/\/+$/, '');
-const OTEAM_HOME = process.env.OTEAM_HOME ?? '';
-const SKILLS_HOME = OTEAM_HOME === '' ? '' : join(OTEAM_HOME, 'skills');
+const OTEAM_HOME = process.env.OTEAM_HOME ?? join(homedir(), '.oteam');
+const skillsHome = (userId) => join(OTEAM_HOME, userId, '.skills');
 const RUN_ID = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Builds a minimal ZIP (stored method, local headers) for upload tests. */
+function makeZip(entries) {
+  const chunks = [];
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const body = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+    const header = Buffer.alloc(30);
+    header.writeUInt32LE(0x04034b50, 0);
+    header.writeUInt16LE(20, 4);
+    header.writeUInt16LE(0, 6);
+    header.writeUInt16LE(0, 8);
+    header.writeUInt32LE(0, 14);
+    header.writeUInt32LE(body.length, 18);
+    header.writeUInt32LE(body.length, 22);
+    header.writeUInt16LE(nameBuf.length, 26);
+    header.writeUInt16LE(0, 28);
+    chunks.push(header, nameBuf, body);
+  }
+  return Buffer.concat(chunks);
+}
+
+function zipForm(entries, fields = {}) {
+  const form = new FormData();
+  form.append(
+    'file',
+    new Blob([makeZip(entries)], { type: 'application/zip' }),
+    'package.zip',
+  );
+  for (const [key, value] of Object.entries(fields)) form.append(key, value);
+  return form;
+}
 
 let passed = 0;
 function pass(name) {
@@ -32,11 +65,16 @@ async function request(path, { method = 'GET', token, body, locale } = {}) {
   const response = await fetch(`${API}/api${path}`, {
     method,
     headers: {
-      'Content-Type': 'application/json',
+      ...(body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
       ...(locale === undefined ? {} : { 'Accept-Language': locale }),
       ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }),
     },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body:
+      body === undefined
+        ? undefined
+        : body instanceof FormData
+          ? body
+          : JSON.stringify(body),
   });
   const text = await response.text();
   let json;
@@ -153,11 +191,9 @@ async function main() {
   assert.match(created.body.content, /name: "e2e-skill-/);
   pass('create custom skill');
 
-  if (SKILLS_HOME !== '') {
-    const dir = join(SKILLS_HOME, a.user.id, slug);
-    assert.ok(existsSync(join(dir, 'SKILL.md')), `SKILL.md missing at ${dir}`);
-    pass('custom skill is written to the skills home');
-  }
+  const dir = join(skillsHome(a.user.id), slug);
+  assert.ok(existsSync(join(dir, 'SKILL.md')), `SKILL.md missing at ${dir}`);
+  pass('custom skill is written to the skills home');
 
   const badSlug = await request('/skills', {
     method: 'POST',
@@ -373,6 +409,149 @@ async function main() {
   assert.ok(teamWithCustom.body.some((item) => item.key === `custom:${skillId}`));
   pass('team-visible custom skills appear in the team library');
 
+  // ---- uploaded .zip package (strict Agent Skills spec) ------------------
+  const zipEntries = [
+    {
+      name: 'zip-demo/SKILL.md',
+      data: '---\nname: "zip-demo"\ndescription: "from zip"\n---\n\nzip body\n',
+    },
+    { name: 'zip-demo/references/a.md', data: 'alpha' },
+  ];
+  const preview = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm(zipEntries),
+  });
+  assert.equal(preview.status, 201, JSON.stringify(preview.body));
+  assert.equal(preview.body.name, 'zip-demo');
+  assert.equal(preview.body.slug, 'zip-demo');
+  assert.equal(preview.body.instructions, 'zip body');
+  assert.equal(preview.body.files.length, 2);
+  pass('parse-package previews name/slug/instructions and file list');
+
+  const zipCreate = await request('/skills/package', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm(zipEntries, {
+      name: 'Zip Demo',
+      slug: 'zip-demo',
+      description: 'from zip',
+      instructions: 'zip body',
+      tags: JSON.stringify(['zip']),
+      visibility: 'private',
+    }),
+  });
+  assert.equal(zipCreate.status, 201, JSON.stringify(zipCreate.body));
+  assert.equal(zipCreate.body.slug, 'zip-demo');
+  const zipDir = join(skillsHome(a.user.id), 'zip-demo');
+  assert.ok(existsSync(join(zipDir, 'SKILL.md')));
+  assert.equal(readFileSync(join(zipDir, 'references', 'a.md'), 'utf8'), 'alpha');
+  pass('create with .zip writes the full package into the skills home');
+
+  const noMd = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm([{ name: 'readme.txt', data: 'no skill md' }]),
+  });
+  assert.equal(noMd.status, 400);
+  const badName = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm([
+      { name: 'SKILL.md', data: '---\nname: ""\ndescription: "d"\n---\n\nbody\n' },
+    ]),
+  });
+  assert.equal(badName.status, 400);
+  const noDesc = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm([{ name: 'SKILL.md', data: '---\nname: "ok"\n---\n\nbody\n' }]),
+  });
+  assert.equal(noDesc.status, 400);
+  pass('zip without SKILL.md / invalid name / missing description are 400');
+
+  const oversizedBody = 'x'.repeat(20_001);
+  const bigZip = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    locale: 'zh-CN',
+    body: zipForm([
+      {
+        name: 'SKILL.md',
+        data: `---\nname: "big-skill"\ndescription: "d"\n---\n\n${oversizedBody}\n`,
+      },
+    ]),
+  });
+  assert.equal(bigZip.status, 400);
+  assert.ok(
+    bigZip.body.message.includes('20001') &&
+      bigZip.body.message.includes('20000') &&
+      bigZip.body.message.includes('SKILL.md'),
+    `oversized zip message should name location, measured chars and limit: ${bigZip.body.message}`,
+  );
+  pass('oversized zip body reports a detailed location/size message');
+
+  const emptyBody = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    locale: 'zh-CN',
+    body: zipForm([
+      { name: 'SKILL.md', data: '---\nname: "empty-skill"\ndescription: "d"\n---\n\n' },
+    ]),
+  });
+  assert.equal(emptyBody.status, 400);
+  assert.ok(
+    emptyBody.body.message.includes('为空'),
+    `empty zip body should report instructionsEmpty: ${emptyBody.body.message}`,
+  );
+  pass('empty zip body reports instructionsEmpty');
+
+  const cjkEntries = [
+    { name: 'SKILL.md', data: '---\nname: "法律"\ndescription: "法律专家"\n---\n\nlegal body\n' },
+  ];
+  const cjkPreview = await request('/skills/package/parse', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm(cjkEntries),
+  });
+  assert.equal(cjkPreview.status, 201, JSON.stringify(cjkPreview.body));
+  assert.equal(cjkPreview.body.name, '法律');
+  assert.ok(
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(cjkPreview.body.slug),
+    `non-English name should still suggest an ASCII slug: ${cjkPreview.body.slug}`,
+  );
+  pass('non-English name parses and gets an ASCII slug suggestion');
+
+  const cjkSlug = `legal-cjk-${RUN_ID}`;
+  const cjkCreate = await request('/skills/package', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm(cjkEntries, {
+      name: '法律',
+      slug: cjkSlug,
+      description: '法律专家',
+      instructions: 'legal body',
+    }),
+  });
+  assert.equal(cjkCreate.status, 201, JSON.stringify(cjkCreate.body));
+  assert.equal(cjkCreate.body.name, '法律');
+  assert.equal(cjkCreate.body.slug, cjkSlug);
+  assert.ok(existsSync(join(skillsHome(a.user.id), cjkSlug, 'SKILL.md')));
+  pass('non-English name creates a skill under its ASCII slug');
+
+  const zipDup = await request('/skills/package', {
+    method: 'POST',
+    token: a.token,
+    body: zipForm(zipEntries, {
+      name: 'Zip Demo',
+      slug: 'zip-demo',
+      description: 'from zip',
+      instructions: 'zip body',
+    }),
+  });
+  assert.equal(zipDup.status, 400);
+  pass('duplicate slug via .zip create is rejected');
+
   // ---- remote market (network; enabled with E2E_MARKET=1) ----------------
   if (process.env.E2E_MARKET === '1') {
     const zhMarket = await request('/skills/market?limit=5', {
@@ -413,7 +592,18 @@ async function main() {
       zhMarketAfter.body.items.find((item) => item.ref === zhItem.ref)?.localSkillId,
       zhInstall.body.id,
     );
+    const zhDir = join(skillsHome(b.user.id), zhInstall.body.slug);
+    assert.ok(existsSync(join(zhDir, 'SKILL.md')), `SKILL.md missing at ${zhDir}`);
+    assert.equal(zhInstall.body.slug, zhItem.ref.split('/').pop());
+    const zhFiles = readdirSync(zhDir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort();
+    if ((zhDetail.body.files ?? []).length > 1) {
+      assert.ok(zhFiles.length > 1, `skillhub aux files missing in ${zhDir}`);
+    }
     pass('market (zh) installs a SkillHub skill and marks it installed');
+    pass('skillhub install extracts the full package into <skills-home>/<userId>/<slug>');
 
     const enMarket = await request('/skills/market?limit=5', {
       token: b.token,
@@ -446,7 +636,32 @@ async function main() {
       body: { source: 'skills-sh', ref: enItem.ref },
     });
     assert.equal(enDup.status, 400);
+    const enDir = join(skillsHome(b.user.id), enInstall.body.slug);
+    assert.ok(existsSync(join(enDir, 'SKILL.md')), `SKILL.md missing at ${enDir}`);
     pass('market (en) installs a skills.sh skill and rejects duplicates');
+    pass('skills.sh install via npx lands in <skills-home>/<userId>/<slug>');
+
+    const aTeamInstall = await request('/skills/team/install', {
+      method: 'POST',
+      token: a.token,
+      body: { key: `skillhub:${zhItem.ref}` },
+    });
+    assert.equal(aTeamInstall.status, 201, JSON.stringify(aTeamInstall.body));
+    const aDir = join(skillsHome(a.user.id), aTeamInstall.body.slug);
+    const aFiles = readdirSync(aDir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => entry.name)
+      .sort();
+    assert.deepEqual(aFiles, zhFiles);
+    pass('team install copies the colleague package files');
+
+    const badRef = await request('/skills/market/install', {
+      method: 'POST',
+      token: b.token,
+      body: { source: 'skills-sh', ref: 'not-a-valid-ref' },
+    });
+    assert.equal(badRef.status, 404, JSON.stringify(badRef.body));
+    pass('malformed skills.sh ref is rejected without installing');
   }
 
   // ---- delete ------------------------------------------------------------
@@ -457,9 +672,7 @@ async function main() {
   assert.equal(deleted.status, 200, JSON.stringify(deleted.body));
   const gone = await request(`/skills/${encodeURIComponent(skillId)}`, { token: a.token });
   assert.equal(gone.status, 404);
-  if (SKILLS_HOME !== '') {
-    assert.ok(!existsSync(join(SKILLS_HOME, a.user.id, slug)));
-  }
+  assert.ok(!existsSync(join(skillsHome(a.user.id), slug)));
   pass('delete removes the skill row and its directory');
 
   console.log(`\nAll ${passed} skill E2E checks passed.`);

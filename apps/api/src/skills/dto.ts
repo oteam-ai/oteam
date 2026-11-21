@@ -77,6 +77,39 @@ export class CreateSkillDto {
   visibility?: 'private' | 'team';
 }
 
+/**
+ * Multipart companion of {@link CreateSkillDto}: form fields arrive as text,
+ * so tags travel as a JSON-encoded array string next to the uploaded zip.
+ */
+export class CreateSkillPackageDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(SKILL_NAME_MAX_CHARS)
+  name!: string;
+
+  @IsString()
+  @Matches(SKILL_SLUG_PATTERN)
+  @MaxLength(64)
+  slug!: string;
+
+  @IsString()
+  @MaxLength(SKILL_DESCRIPTION_MAX_CHARS)
+  description!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(SKILL_INSTRUCTIONS_MAX_CHARS)
+  instructions!: string;
+
+  @IsOptional()
+  @IsString()
+  tags?: string;
+
+  @IsOptional()
+  @IsIn([...SKILL_VISIBILITIES])
+  visibility?: 'private' | 'team';
+}
+
 /** Payload for editing a skill; the slug cannot be changed. */
 export class UpdateSkillDto {
   @IsOptional()

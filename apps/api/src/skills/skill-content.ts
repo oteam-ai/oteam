@@ -62,6 +62,21 @@ export function isValidSkillSlug(slug: string): boolean {
   );
 }
 
+/**
+ * Suggests an ASCII slug for an uploaded package whose display `name` may be
+ * non-English (e.g. CJK). Prefers the name itself when it normalizes to a valid
+ * slug, then a fallback seed such as the archive filename, and finally a generic
+ * placeholder the user can edit in the create form. The slug is always valid;
+ * the display name is kept separately and is never constrained to ASCII.
+ */
+export function deriveSkillSlug(name: string, fallback = ''): string {
+  const fromName = normalizeSkillSlug(name);
+  if (isValidSkillSlug(fromName)) return fromName;
+  const fromFallback = normalizeSkillSlug(fallback.replace(/\.zip$/i, ''));
+  if (isValidSkillSlug(fromFallback)) return fromFallback;
+  return 'imported-skill';
+}
+
 /** Collapses a description to one line and trims surrounding whitespace. */
 export function normalizeSkillDescription(input: string): string {
   return input.replace(/\r\n?/g, ' ').replace(/\n/g, ' ').trim();
@@ -197,8 +212,36 @@ export function parseSkillMarkdown(content: string): ParsedSkillMarkdown {
 export type SkillFieldError =
   | 'invalidSlug'
   | 'invalidDescription'
+  | 'instructionsEmpty'
   | 'instructionsTooLong'
   | 'tagsTooLong';
+
+/** A stable error code for a SKILL.md frontmatter that violates the spec. */
+export type SkillPackageSpecError = 'packageName' | 'packageDescription';
+
+/**
+ * Spec check of a parsed SKILL.md frontmatter: `name` is the display name and
+ * is required, at most 64 chars, and may be non-English (the ASCII slug is
+ * derived separately); `description` is required and at most 1024 chars once
+ * collapsed to a single line.
+ */
+export function validateSkillPackageSpec(parsed: {
+  name: string;
+  description: string;
+}): SkillPackageSpecError | null {
+  const name = parsed.name.trim();
+  if (name.length === 0 || name.length > SKILL_NAME_MAX_CHARS) {
+    return 'packageName';
+  }
+  const description = normalizeSkillDescription(parsed.description);
+  if (
+    description.length === 0 ||
+    description.length > SKILL_DESCRIPTION_MAX_CHARS
+  ) {
+    return 'packageDescription';
+  }
+  return null;
+}
 
 /**
  * Validates the user-editable skill fields. Returns `null` when everything is
@@ -222,8 +265,8 @@ export function validateSkillFields(input: {
   }
 
   const instructions = input.instructions.trim();
+  if (instructions.length === 0) return 'instructionsEmpty';
   if (
-    instructions.length === 0 ||
     instructions.length > SKILL_INSTRUCTIONS_MAX_CHARS ||
     Buffer.byteLength(instructions, 'utf8') > SKILL_INSTRUCTIONS_MAX_BYTES
   ) {

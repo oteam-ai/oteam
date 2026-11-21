@@ -25,10 +25,16 @@ export function getUserHome(userId: string): string {
 }
 
 /**
- * Root of the skill store: `$OTEAM_HOME/skills`. Each installed skill owns
- * `skills/<ownerId>/<slug>/SKILL.md`.
+ * Per-user skill store root: `$OTEAM_USER_HOME/.skills`, the user home being
+ * `$OTEAM_HOME/<userId>`. Each skill owns `<root>/<slug>/` holding SKILL.md
+ * plus the installed package files.
  */
-export function getSkillsHome(): string {
+export function getSkillsHome(userId: string): string {
+  return join(getUserHome(userId), '.skills');
+}
+
+/** Legacy skill root (`$OTEAM_HOME/skills`), read only by the startup migration. */
+export function getLegacySkillsHome(): string {
   return join(getOteamHome(), 'skills');
 }
 

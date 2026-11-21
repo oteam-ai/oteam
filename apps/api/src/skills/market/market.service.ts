@@ -30,7 +30,9 @@ import { RemoteSkillPayload, SkillsService } from '../skills.service';
 import { MarketNotFoundError, MarketUnavailableError } from './http';
 import type { MarketProvider } from './provider-contract';
 import { SkillhubProvider } from './skillhub.provider';
+import { stageSkillsShPackage } from './skills-sh-installer';
 import { SkillsShProvider } from './skills-sh.provider';
+import { extractSkillPackage } from './zip';
 
 /** Default number of market entries returned when the client does not ask. */
 const DEFAULT_MARKET_LIMIT = 20;
@@ -145,8 +147,10 @@ export class MarketService {
 
   /**
    * Installs one remote entry: fetches the detail, parses the SKILL.md
-   * frontmatter/instructions and lets {@link SkillsService} persist the row and
-   * file (which also applies the shared field validators).
+   * frontmatter/instructions, materializes the full skill package (SkillHub
+   * latest-version zip extracted safely; skills.sh staged by the official
+   * `npx skills add` CLI) and lets {@link SkillsService} persist the row and
+   * files (which also applies the shared field validators).
    */
   async install(
     userId: string,
@@ -187,6 +191,32 @@ export class MarketService {
       tags: detail.tags,
       version: detail.version,
     };
+
+    try {
+      if (source === 'skillhub') {
+        // Pin the exact latest version the detail reported, then extract the
+        // complete package (wrapper folder stripped, zip-slip guarded).
+        const archive = await this.skillhub.download(ref, detail.version);
+        payload.packageFiles = extractSkillPackage(archive.data);
+      } else {
+        const staged = await stageSkillsShPackage(ref);
+        try {
+          payload.packageFiles = staged.files;
+        } finally {
+          await staged.cleanup();
+        }
+      }
+    } catch (err) {
+      if (source === 'skills-sh') {
+        console.warn(
+          `[skills] skills-sh CLI install failed for ${ref}: ${errorMessage(err)}`,
+        );
+        throw new BadGatewayException(
+          this.i18n.t('skill.skillsShInstallFailed', { message: errorMessage(err) }),
+        );
+      }
+      throw this.marketError(err, 'install');
+    }
 
     try {
       return await this.skills.installRemoteSkill(userId, payload);
