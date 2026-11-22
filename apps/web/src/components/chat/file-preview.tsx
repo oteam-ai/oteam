@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { Download, ExternalLink, Loader2, X } from 'lucide-react';
 import { browserApiBase } from '@/lib/api-base';
 import { getToken } from '@/lib/auth';
+import { Markdown } from '@/components/chat/markdown';
+import { CodePreview, CODE_EXTENSIONS } from '@/components/chat/code-preview';
 import { useI18n } from '@/i18n';
 
 /** One workspace file opened from the answer's changed-file list. */
@@ -16,8 +18,8 @@ export interface PreviewTarget {
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico']);
 const OFFICE_EXTENSIONS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf']);
 const TEXT_EXTENSIONS = new Set([
-  'md', 'markdown', 'txt', 'text', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'ini', 'cfg',
-  'csv', 'tsv', 'log', 'xml', 'html', 'htm', 'css', 'scss', 'less', 'js', 'jsx', 'ts',
+  'txt', 'text', 'json', 'jsonc', 'yaml', 'yml', 'toml', 'ini', 'cfg',
+  'csv', 'tsv', 'log', 'xml', 'css', 'scss', 'less', 'js', 'jsx', 'ts',
   'tsx', 'mjs', 'cjs', 'vue', 'svelte', 'py', 'rb', 'go', 'rs', 'java', 'kt', 'c', 'h',
   'cpp', 'hpp', 'cs', 'php', 'sh', 'bash', 'zsh', 'sql', 'env', 'gitignore', 'dockerfile',
 ]);
@@ -49,7 +51,7 @@ function triggerDownload(url: string, name: string): void {
   anchor.remove();
 }
 
-/** Right-side preview drawer for images, PDFs, office documents and text files. */
+/** Right-side preview drawer for images, PDFs, office documents, rendered HTML/Markdown and text files. */
 export function FilePreviewPanel({
   target,
   onClose,
@@ -69,6 +71,9 @@ export function FilePreviewPanel({
   const extension = target === null ? '' : extensionOf(target.name);
   const isImage = target !== null && IMAGE_EXTENSIONS.has(extension);
   const isPdf = extension === 'pdf';
+  const isHtml = extension === 'html' || extension === 'htm';
+  const isMarkdown = extension === 'md' || extension === 'markdown';
+  const isCode = CODE_EXTENSIONS.has(extension);
   const isOffice = OFFICE_EXTENSIONS.has(extension);
   const isText = TEXT_EXTENSIONS.has(extension) || extension === '';
   const fileUrl = target === null ? '' : workspaceFileUrl(target.workspaceId, target.path);
@@ -88,10 +93,10 @@ export function FilePreviewPanel({
     let objectUrl: string | null = null;
     const fail = (error: unknown) => {
       if (error instanceof Error && error.name === 'AbortError') return;
-      if (isImage || isPdf || isOffice) setBlobFailed(true);
+      if (isImage || isPdf || isHtml || isOffice) setBlobFailed(true);
       else setTextFailed(true);
     };
-    if (isImage || isPdf || isOffice) {
+    if (isImage || isPdf || isHtml || isOffice) {
       setBlobLoading(true);
       fetch(isOffice ? previewUrl : fileUrl, {
         credentials: 'include',
@@ -109,7 +114,7 @@ export function FilePreviewPanel({
         })
         .catch(fail)
         .finally(() => setBlobLoading(false));
-    } else if (isText) {
+    } else if (isText || isMarkdown || isCode) {
       setTextLoading(true);
       fetch(fileUrl, {
         credentials: 'include',
@@ -129,7 +134,7 @@ export function FilePreviewPanel({
       controller.abort();
       if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
     };
-  }, [target, fileUrl, previewUrl, isImage, isPdf, isOffice, isText]);
+  }, [target, fileUrl, previewUrl, isImage, isPdf, isHtml, isMarkdown, isCode, isOffice, isText]);
 
   if (target === null) return null;
 
@@ -152,10 +157,10 @@ export function FilePreviewPanel({
     }
   };
 
-  const isBinary = isImage || isPdf || isOffice;
+  const isBinary = isImage || isPdf || isHtml || isOffice;
   const loading = isBinary
     ? blobLoading || (blobUrl === null && !blobFailed)
-    : isText && (textLoading || (textContent === null && !textFailed));
+    : (isText || isMarkdown || isCode) && (textLoading || (textContent === null && !textFailed));
   const failed = isBinary ? blobFailed : textFailed;
 
   return (
@@ -228,6 +233,37 @@ export function FilePreviewPanel({
             </div>
           ) : (isPdf || isOffice) && blobUrl !== null ? (
             <iframe src={blobUrl} title={target.name} className="h-full w-full border-0 bg-white" />
+          ) : isHtml && blobUrl !== null ? (
+            // Sandbox without allow-same-origin: rendered HTML runs in an opaque
+            // origin so its scripts cannot reach the app's token or storage.
+            <iframe
+              src={blobUrl}
+              title={target.name}
+              sandbox="allow-scripts allow-popups allow-forms allow-modals"
+              className="h-full w-full border-0 bg-white"
+            />
+          ) : isMarkdown && textContent !== null ? (
+            <div className="flex min-h-full flex-col">
+              <div className="mx-auto w-full max-w-[860px] flex-1 px-6 py-6 sm:px-8">
+                <Markdown content={textContent} />
+              </div>
+              {textTruncated ? (
+                <p className="shrink-0 border-t px-4 py-2 text-[11px] text-[#81858C] dark:text-[#ADB2B8]">
+                  {t('chat.preview.truncated')}
+                </p>
+              ) : null}
+            </div>
+          ) : isCode && textContent !== null ? (
+            <div className="flex h-full min-h-0 flex-col">
+              <div className="min-h-0 flex-1">
+                <CodePreview code={textContent} extension={extension} />
+              </div>
+              {textTruncated ? (
+                <p className="shrink-0 border-t px-4 py-2 text-[11px] text-[#81858C] dark:text-[#ADB2B8]">
+                  {t('chat.preview.truncated')}
+                </p>
+              ) : null}
+            </div>
           ) : isText ? (
             <div className="flex min-h-full flex-col">
               <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-[12px] leading-5 text-[#0F1115] dark:text-[#F9FAFB]">

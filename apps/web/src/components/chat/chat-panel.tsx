@@ -3,12 +3,12 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
-  ArrowUp, ChevronDown, CirclePlus, Loader2, MessageSquare, PanelLeft, Plus,
+  ArrowUp, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft, Plus,
   Settings, Sparkles, Square, X,
 } from 'lucide-react';
 import {
   FormEvent, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef,
-  useState, type ReactElement,
+  useState, type DragEvent as ReactDragEvent, type ReactElement,
 } from 'react';
 import type {
   Agent, Conversation, Message, ModelProviderConfig, SkillSummary, User, Workspace,
@@ -232,6 +232,8 @@ export function ChatPanel({
   const [decidedApprovals, setDecidedApprovals] = useState<string[]>([]);
   const [resolvingApproval, setResolvingApproval] = useState(false);
   const [files, setFiles] = useState<ComposerFile[]>([]);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
   const [conversationMenu, setConversationMenu] = useState<{
     conversation: Conversation;
     anchor: MenuAnchor;
@@ -866,6 +868,41 @@ export function ChatPanel({
       if (target?.previewUrl !== undefined) URL.revokeObjectURL(target.previewUrl);
       return current.filter((file) => file.id !== id);
     });
+  }
+
+  // Drag-and-drop upload onto the composer. A depth counter keeps the highlight
+  // steady while the pointer crosses child elements (dragenter/dragleave fire
+  // for each one), and only file drags are intercepted so text selection drags
+  // behave normally.
+  function isFileDrag(event: ReactDragEvent): boolean {
+    return Array.from(event.dataTransfer.types).includes('Files');
+  }
+
+  function onComposerDragEnter(event: ReactDragEvent): void {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  }
+
+  function onComposerDragOver(event: ReactDragEvent): void {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onComposerDragLeave(event: ReactDragEvent): void {
+    if (!isFileDrag(event)) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) setDragActive(false);
+  }
+
+  function onComposerDrop(event: ReactDragEvent): void {
+    if (!isFileDrag(event)) return;
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+    void addFiles(event.dataTransfer.files);
   }
 
   // The browser tab shows the active conversation title. While the skills view
@@ -2512,8 +2549,23 @@ export function ChatPanel({
             ) : null}
             <form
               onSubmit={onSubmit}
-              className="rounded-[28px] bg-card text-card-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.1),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)] dark:bg-[#2C2C2E] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)]"
+              onDragEnter={onComposerDragEnter}
+              onDragOver={onComposerDragOver}
+              onDragLeave={onComposerDragLeave}
+              onDrop={onComposerDrop}
+              className="relative rounded-[28px] bg-card text-card-foreground shadow-[0_0_0_0.5px_rgba(0,0,0,0.1),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)] dark:bg-[#2C2C2E] dark:shadow-[0_0_0_0.5px_rgba(255,255,255,0.12),0_4px_16px_rgba(0,0,0,0.03),0_0_24px_rgba(0,0,0,0.03)]"
             >
+              {dragActive ? (
+                <div
+                  data-drop-overlay
+                  className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 rounded-[28px] border-2 border-dashed border-[#4176E6] bg-[#4176E6]/[0.07] backdrop-blur-[1px] dark:border-[#7AAAFF] dark:bg-[#7AAAFF]/[0.12]"
+                >
+                  <CloudUpload className="size-7 text-[#4176E6] dark:text-[#7AAAFF]" strokeWidth={1.75} />
+                  <span className="text-[13px] font-medium text-[#4176E6] dark:text-[#7AAAFF]">
+                    {t('chat.dropToUpload')}
+                  </span>
+                </div>
+              ) : null}
               <div className="px-[14px] pt-2">
                 {files.length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-2 pb-0.5" data-attachment-preview>
