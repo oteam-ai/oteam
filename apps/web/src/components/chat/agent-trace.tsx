@@ -12,6 +12,7 @@ import type { PreviewTarget } from '@/components/chat/file-preview';
 import { formatMessageTime, formatTokenUsage } from '@/lib/message-meta';
 import { DshBranch, DshCheck, DshCopy, DshDatabase } from '@/components/chat/dsh-icons';
 import { cn } from '@/lib/utils';
+import { shortenDisplayPaths, useUserHome } from '@/lib/display-path';
 import { Markdown, StreamingMarkdown } from '@/components/chat/markdown';
 import { useI18n } from '@/i18n';
 
@@ -43,7 +44,9 @@ export const AssistantTurn = memo(function AssistantTurn({
             thinkingMs={view.summary?.thinkingMs}
           />
         ) : null}
-        {view.toolViews.length > 0 ? <ToolChain tools={view.toolViews} /> : null}
+        {view.toolViews.length > 0 ? (
+          <ToolChain tools={view.toolViews} streaming={view.streaming} />
+        ) : null}
         {hasAnswer ? (
           <div className="mt-3 min-w-0 max-w-full self-start">
             {view.streaming ? (
@@ -206,33 +209,80 @@ function ReasoningBlock({
   );
 }
 
-/** Ordered tool invocations with per-call duration and expandable details. */
-function ToolChain({ tools }: { tools: AgentToolView[] }) {
+/** Ordered tool invocations with per-call duration and expandable details.
+   While answering, only the latest three calls show by default and the earlier
+   ones fold behind a toggle; once the turn settles the full chain is listed.
+   The header folds the whole chain away on demand. */
+function ToolChain({ tools, streaming }: { tools: AgentToolView[]; streaming: boolean }) {
   const { t } = useI18n();
+  const [manual, setManual] = useState<boolean | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const expanded = manual ?? true;
+
+  useEffect(() => {
+    setManual(null);
+    setShowAll(false);
+  }, [streaming]);
+
+  const running = tools.some((tool) => tool.status === 'running');
+  const capped = streaming && !showAll && tools.length > 3;
+  const visibleTools = capped ? tools.slice(-3) : tools;
+
   return (
     <div className="min-w-0 max-w-full">
-      <p className="flex items-center gap-1.5 text-[13px] leading-6 text-[#81858C] dark:text-[#ADB2B8]">
+      <button
+        type="button"
+        onClick={() => setManual(!expanded)}
+        aria-expanded={expanded}
+        aria-label={expanded ? t('chat.tools.collapse') : t('chat.tools.expand')}
+        className="flex cursor-pointer items-center gap-1.5 text-[13px] leading-6 text-[#81858C] transition-colors hover:text-[#0F1115] dark:text-[#ADB2B8] dark:hover:text-[#F9FAFB]"
+      >
         <Wrench className="size-3.5 shrink-0" strokeWidth={1.6} />
-        {t('chat.tools.label')} · {tools.length}
-      </p>
-      <div className="space-y-0.5">
-        {tools.map((tool) => (
-          <ToolCard key={tool.id} tool={tool} />
-        ))}
-      </div>
+        <span>
+          {t('chat.tools.label')} · {tools.length}
+        </span>
+        {streaming && running ? (
+          <Loader2 className="size-3 shrink-0 animate-spin text-[#4176E6] dark:text-[#7AAAFF]" />
+        ) : null}
+        <ChevronDown
+          className={cn('size-3 shrink-0 transition-transform', expanded && 'rotate-180')}
+        />
+      </button>
+      {expanded ? (
+        <div className="mt-0.5 space-y-0.5">
+          {streaming && tools.length > 3 ? (
+            <button
+              type="button"
+              onClick={() => setShowAll((current) => !current)}
+              className="flex cursor-pointer items-center gap-1 rounded-md py-0.5 text-[11px] leading-4 text-[#81858C] transition-colors hover:text-[#0F1115] dark:text-[#ADB2B8] dark:hover:text-[#F9FAFB]"
+            >
+              <ChevronDown
+                className={cn('size-3 shrink-0 transition-transform', !showAll && 'rotate-180')}
+              />
+              {showAll
+                ? t('chat.tools.showLatest')
+                : t('chat.tools.showEarlier', { count: tools.length - 3 })}
+            </button>
+          ) : null}
+          {visibleTools.map((tool) => (
+            <ToolCard key={tool.id} tool={tool} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }
 
 function ToolCard({ tool }: { tool: AgentToolView }) {
   const { t } = useI18n();
+  const userHome = useUserHome();
   const [open, setOpen] = useState(false);
-  const summary = summarizeArgs(tool.args);
+  const summary = shortenDisplayPaths(summarizeArgs(tool.args), userHome);
   const duration = formatDuration(tool.durationMs);
 
-  // DSH tool row: one 24px line — leading glyph, 13px tool name, 2×2 dot,
-  // truncated summary, trailing duration/state — with the details below when
-  // expanded. No card chrome.
+  // DSH tool row: one 24px line — 13px tool name, 2×2 dot, truncated summary,
+  // trailing duration/state — with the details below when expanded. No card
+  // chrome and no leading glyph.
   return (
     <div className="min-w-0">
       <button
@@ -242,9 +292,6 @@ function ToolCard({ tool }: { tool: AgentToolView }) {
         aria-label={open ? t('chat.tool.collapse') : t('chat.tool.expand')}
         className="flex h-6 w-full cursor-pointer items-center gap-1.5 rounded-md text-left text-[13px] leading-6 transition-colors hover:bg-[var(--oteam-nav-hover)]"
       >
-        <span className="flex size-4 shrink-0 items-center justify-center text-[#61666B] dark:text-[#ADB2B8]">
-          <Wrench className="size-3.5" strokeWidth={1.5} />
-        </span>
         <span className="shrink-0 text-[#0F1115] dark:text-[#F9FAFB]">{tool.name}</span>
         {summary !== '' ? (
           <>
@@ -281,7 +328,7 @@ function ToolCard({ tool }: { tool: AgentToolView }) {
         />
       </button>
       {open ? (
-        <div className="space-y-2 pb-2 pl-[22px] pt-1">
+        <div className="space-y-2 pb-2 pl-0 pt-1">
           {tool.args !== undefined ? (
             <DetailBlock label={t('chat.tool.args')} value={tool.args} />
           ) : null}
@@ -295,11 +342,12 @@ function ToolCard({ tool }: { tool: AgentToolView }) {
 }
 
 function DetailBlock({ label, value }: { label: string; value: unknown }) {
+  const userHome = useUserHome();
   return (
     <div className="min-w-0">
       <p className="mb-1 text-[11px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">{label}</p>
       <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-[#F9FAFB] px-3 py-2 font-mono text-[11px] leading-[18px] text-[#61666B] dark:bg-[#1B1B1C] dark:text-[#CFD3D6]">
-        {previewText(value)}
+        {shortenDisplayPaths(previewText(value), userHome)}
       </pre>
     </div>
   );

@@ -17,6 +17,7 @@ import { OteamLockup } from '@/components/brand/oteam-lockup';
 import { OteamMark } from '@/components/brand/oteam-mark';
 import { Button } from '@/components/ui/button';
 import { ConversationView, type ConversationViewApi } from '@/components/chat/conversation-view';
+import { UserHomeContext, userHomeFromWorkspacePath } from '@/lib/display-path';
 import {
   ConversationActionsMenu,
   RenameConversationDialog,
@@ -2040,6 +2041,9 @@ export function ChatPanel({
   );
   const attachmentWorkspaceId =
     conversationId === null ? activeWorkspaceId : (currentWorkspaceId ?? activeWorkspaceId);
+  // The user home is constant across a user's workspaces, so any workspace path
+  // yields it; tool paths under it render as `~/...` in the trace.
+  const userHome = userHomeFromWorkspacePath(activeWorkspace?.path ?? workspaces[0]?.path);
 
   // Skills the agent always receives for this id: globally published or a
   // personal preset. Derived from the accessible list so stale ids drop out.
@@ -2375,6 +2379,7 @@ export function ChatPanel({
           style={{ '--chat-content-width': `${contentWidth}px`, display: emptyState ? 'none' : undefined } as React.CSSProperties}
         >
         <div className="px-4 pt-4" style={{ paddingBottom: Math.max(footerHeight, 96) + 56 }}>
+          <UserHomeContext.Provider value={userHome}>
           {entries.map((entry) => {
             const isActive = entry.convId === conversationId;
             return (
@@ -2397,6 +2402,7 @@ export function ChatPanel({
               />
             );
           })}
+          </UserHomeContext.Provider>
         </div>
         <ContentResizeHandle
           side="left"
