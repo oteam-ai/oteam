@@ -343,7 +343,7 @@ export function SkillForm({
               onChange={(event) => setInstructions(event.target.value)}
               placeholder={t('skills.instructionsPlaceholder')}
               rows={10}
-              maxLength={20000}
+              maxLength={35565}
               spellCheck={false}
               className={cn(FIELD_CLASS, 'min-h-[220px] font-mono text-xs leading-relaxed')}
             />

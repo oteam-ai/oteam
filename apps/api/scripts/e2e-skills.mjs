@@ -470,7 +470,7 @@ async function main() {
   assert.equal(noDesc.status, 400);
   pass('zip without SKILL.md / invalid name / missing description are 400');
 
-  const oversizedBody = 'x'.repeat(20_001);
+  const oversizedBody = 'x'.repeat(35_566);
   const bigZip = await request('/skills/package/parse', {
     method: 'POST',
     token: a.token,
@@ -484,8 +484,8 @@ async function main() {
   });
   assert.equal(bigZip.status, 400);
   assert.ok(
-    bigZip.body.message.includes('20001') &&
-      bigZip.body.message.includes('20000') &&
+    bigZip.body.message.includes('35566') &&
+      bigZip.body.message.includes('35565') &&
       bigZip.body.message.includes('SKILL.md'),
     `oversized zip message should name location, measured chars and limit: ${bigZip.body.message}`,
   );

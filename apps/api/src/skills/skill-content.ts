@@ -7,7 +7,7 @@
  * Product rules implemented here:
  * - slugs are ASCII kebab-case, 1..64 chars, immutable after creation;
  * - names are at most 64 chars, descriptions are single-line, at most 1024;
- * - instruction bodies are at most 20000 chars and 64 KiB of UTF-8;
+ * - instruction bodies are at most 35565 chars and 140 KiB of UTF-8;
  * - a skill has at most 8 tags of at most 32 chars each.
  */
 import { isAbsolute, relative, resolve } from 'node:path';
@@ -22,10 +22,11 @@ export const SKILL_NAME_MAX_CHARS = 64;
 export const SKILL_DESCRIPTION_MAX_CHARS = 1024;
 
 /** Maximum instruction-body length, in characters. */
-export const SKILL_INSTRUCTIONS_MAX_CHARS = 20000;
+export const SKILL_INSTRUCTIONS_MAX_CHARS = 35565;
 
-/** Maximum instruction-body size, in UTF-8 bytes (64 KiB). */
-export const SKILL_INSTRUCTIONS_MAX_BYTES = 64 * 1024;
+/** Maximum instruction-body size, in UTF-8 bytes (140 KiB). Sized so the
+    character limit binds first even for worst-case 4-byte code points. */
+export const SKILL_INSTRUCTIONS_MAX_BYTES = 140 * 1024;
 
 /** Maximum number of tags attached to one skill. */
 export const SKILL_TAGS_MAX = 8;

@@ -115,7 +115,17 @@ test('validateSkillFields reports each invalid field', () => {
   assert.equal(
     validateSkillFields({
       ...valid,
-      // 20,000 four-byte code points exceed the 64 KiB UTF-8 budget.
+      // CJK costs 3 UTF-8 bytes per char: a full char-limit body must still fit
+      // the byte budget, so the character limit is the binding constraint.
+      instructions: '中'.repeat(SKILL_INSTRUCTIONS_MAX_CHARS),
+    }),
+    null,
+  );
+  assert.equal(
+    validateSkillFields({
+      ...valid,
+      // Emoji are surrogate pairs: MAX_CHARS of them spans 2×MAX_CHARS UTF-16
+      // units and therefore exceeds the character limit.
       instructions: '😀'.repeat(SKILL_INSTRUCTIONS_MAX_CHARS),
     }),
     'instructionsTooLong',
@@ -128,5 +138,6 @@ test('validateSkillFields reports each invalid field', () => {
     validateSkillFields({ ...valid, tags: ['x'.repeat(33)] }),
     'tagsTooLong',
   );
-  assert.ok(SKILL_INSTRUCTIONS_MAX_BYTES === 64 * 1024);
+  assert.ok(SKILL_INSTRUCTIONS_MAX_BYTES === 140 * 1024);
+  assert.ok(SKILL_INSTRUCTIONS_MAX_BYTES >= SKILL_INSTRUCTIONS_MAX_CHARS * 3);
 });

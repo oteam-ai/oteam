@@ -15,7 +15,7 @@ export interface CatalogSkill {
   name: { en: string; zh: string };
   /** One-line routing description (≤1024 chars per locale). */
   description: { en: string; zh: string };
-  /** Markdown instruction body (Chinese, ≤20000 chars). */
+  /** Markdown instruction body (Chinese, ≤35565 chars). */
   instructions: string;
 }
 
