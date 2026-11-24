@@ -3,7 +3,7 @@
 import {
   Brain, CheckCircle2, ChevronDown, Clock, Loader2, Sparkles, Wrench, XCircle,
 } from 'lucide-react';
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { AgentToolView, AgentTurnSummary, AssistantTurnView } from '@/lib/agent-turn';
 import { formatDuration } from '@/lib/format-duration';
 import { copyText } from '@/lib/clipboard';
@@ -11,6 +11,7 @@ import { ChangedFiles } from '@/components/chat/changed-files';
 import type { PreviewTarget } from '@/components/chat/file-preview';
 import { formatMessageTime, formatTokenUsage } from '@/lib/message-meta';
 import { DshBranch, DshCheck, DshCopy, DshDatabase } from '@/components/chat/dsh-icons';
+import { OteamMark } from '@/components/brand/oteam-mark';
 import { cn } from '@/lib/utils';
 import { shortenDisplayPaths, useUserHome } from '@/lib/display-path';
 import { Markdown, StreamingMarkdown } from '@/components/chat/markdown';
@@ -56,12 +57,7 @@ export const AssistantTurn = memo(function AssistantTurn({
             )}
           </div>
         ) : null}
-        {!hasAnswer && view.streaming && view.reasoning === '' && view.toolViews.length === 0 ? (
-          <div className="flex items-center gap-2 self-start py-0.5 text-[13px] leading-5 text-[#81858C] dark:text-[#ADB2B8]">
-            <span className="inline-block size-1.5 animate-pulse rounded-full bg-[#4176E6] dark:bg-[#7AAAFF]" />
-            {t('chat.waiting')}
-          </div>
-        ) : null}
+        {view.streaming ? <WorkingIndicator startedAt={timestamp} /> : null}
         {!view.streaming && (view.summary?.files?.length ?? 0) > 0 && onPreviewFile !== undefined ? (
           <ChangedFiles
             files={view.summary?.files ?? []}
@@ -158,6 +154,45 @@ function AssistantActions({
   );
 }
 
+/** Live turn status under the answer: spinning four-color O + elapsed clock.
+   The start comes from the message timestamp (cached above the row tree), so
+   a row remount mid-stream never resets the elapsed time. */
+function WorkingIndicator({ startedAt }: { startedAt?: string }) {
+  const { t } = useI18n();
+  const parsed = startedAt !== undefined ? Date.parse(startedAt) : NaN;
+  const startRef = useRef(Number.isFinite(parsed) ? parsed : Date.now());
+  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startRef.current));
+
+  useEffect(() => {
+    const timer = setInterval(
+      () => setElapsedMs(Math.max(0, Date.now() - startRef.current)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, []);
+
+  const totalSeconds = Math.floor(elapsedMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const seconds = totalSeconds % 60;
+  const label =
+    hours > 0
+      ? t('chat.working.hours', { hours, minutes, seconds })
+      : minutes > 0
+        ? t('chat.working.minutes', { minutes, seconds })
+        : t('chat.working.seconds', { seconds });
+
+  return (
+    <div
+      role="status"
+      className="mt-2 flex items-center gap-2 self-start py-0.5 text-[13px] leading-5 text-[#81858C] dark:text-[#ADB2B8]"
+    >
+      <OteamMark animated className="size-4 shrink-0" />
+      <span className="tabular-nums">{label}</span>
+    </div>
+  );
+}
+
 /** Collapsible thinking text; open while streaming, collapsed once answered. */
 function ReasoningBlock({
   text,
@@ -210,14 +245,14 @@ function ReasoningBlock({
 }
 
 /** Ordered tool invocations with per-call duration and expandable details.
-   While answering, only the latest three calls show by default and the earlier
-   ones fold behind a toggle; once the turn settles the full chain is listed.
-   The header folds the whole chain away on demand. */
+   While answering, the chain is open but only the latest three calls show and
+   the earlier ones fold behind a toggle; once the turn settles the whole chain
+   collapses behind its header until expanded on demand. */
 function ToolChain({ tools, streaming }: { tools: AgentToolView[]; streaming: boolean }) {
   const { t } = useI18n();
   const [manual, setManual] = useState<boolean | null>(null);
   const [showAll, setShowAll] = useState(false);
-  const expanded = manual ?? true;
+  const expanded = manual ?? streaming;
 
   useEffect(() => {
     setManual(null);
