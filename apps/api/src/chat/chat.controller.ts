@@ -122,7 +122,13 @@ export class ChatController {
     const heartbeat = setInterval(() => {
       if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
     }, HEARTBEAT_INTERVAL_MS);
-    res.on('close', () => clearInterval(heartbeat));
+    // A premature client disconnect (stop button) aborts the agent turn so the
+    // sandbox kills any in-flight command instead of running to completion.
+    const abort = new AbortController();
+    res.on('close', () => {
+      clearInterval(heartbeat);
+      if (!res.writableEnded) abort.abort();
+    });
 
     const request: ChatRequest = {
       agentId: dto.agentId,
@@ -140,7 +146,8 @@ export class ChatController {
     };
 
     try {
-      for await (const event of this.chatService.stream(request, user.id)) {
+      for await (const event of this.chatService.stream(request, user.id, abort.signal)) {
+        if (abort.signal.aborted) break;
         res.write(`data: ${JSON.stringify(event)}\n\n`);
       }
     } catch (err) {

@@ -39,6 +39,26 @@ export function getLegacySkillsHome(): string {
 }
 
 /**
+ * Private runtime state (models.json with provider keys, Pi agent dir, sandbox
+ * assets). Never mounted into agent sandboxes. Override with OTEAM_RUNTIME_DIR.
+ */
+export function getRuntimeDir(): string {
+  return process.env.OTEAM_RUNTIME_DIR ?? join(getOteamHome(), '.runtime');
+}
+
+export function getModelsRuntimeDir(): string {
+  return join(getRuntimeDir(), 'models');
+}
+
+export function getPiAgentDir(): string {
+  return join(getRuntimeDir(), 'pi-agent');
+}
+
+export function getSandboxRuntimeDir(): string {
+  return join(getRuntimeDir(), 'sandbox');
+}
+
+/**
  * Prisma reads DATABASE_URL when the client is constructed, i.e. before the
  * Nest container wires providers. Default it to $OTEAM_HOME/oteam.db early
  * in bootstrap; an explicitly provided DATABASE_URL wins (Prisma CLI use).

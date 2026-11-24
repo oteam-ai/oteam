@@ -1,3 +1,4 @@
+import { mkdir } from 'node:fs/promises';
 import { Injectable } from '@nestjs/common';
 import type { ChatRequest, ChatStreamEvent, ModelDefinition } from '@oteam/shared';
 import type {
@@ -5,6 +6,10 @@ import type {
   AgentRunContext,
 } from '../agents/adapters/agent-adapter';
 import { AgentGateway } from '../agents/gateway/agent-gateway';
+import { sanitizeAgentConfig } from '../agents/agent-config';
+import { clampPermission, maxPermissionFromEnv } from '../agents/permission-policy';
+import { canonicalUserHome, verifyRootInside } from '../common/safe-path';
+import { getUserHome } from '../config/paths';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ResolvedSkill } from '../skills/skills.service';
@@ -26,6 +31,7 @@ export class ChatService {
   async *stream(
     dto: ChatRequest,
     userId: string,
+    signal?: AbortSignal,
   ): AsyncGenerator<ChatStreamEvent> {
     const agent = await this.prisma.agent.findUnique({
       where: { id: dto.agentId },
@@ -42,7 +48,48 @@ export class ChatService {
     const priorAssistantCount = await this.prisma.message.count({
       where: { conversationId: conversation.id, role: 'assistant' },
     });
-    const workspacePath = conversation.workspace?.path;
+
+    // Identity and paths come from the server, never from agent config. The
+    // user home is the sandbox mount root; a workspace must live inside it.
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { isAdmin: true },
+    });
+    const isAdmin = user?.isAdmin === true;
+    let userHome: string;
+    try {
+      await mkdir(getUserHome(userId), { recursive: true, mode: 0o700 });
+      userHome = await canonicalUserHome(userId);
+    } catch (err) {
+      yield {
+        type: 'error',
+        message: this.i18n.t('chat.homeUnavailable', {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      };
+      return;
+    }
+    let workspacePath: string | undefined;
+    if (conversation.workspace?.path) {
+      try {
+        workspacePath = await verifyRootInside(userId, conversation.workspace.path);
+      } catch {
+        yield { type: 'error', message: this.i18n.t('chat.workspaceDenied') };
+        return;
+      }
+    }
+    const cwd = workspacePath ?? userHome;
+
+    const { permission, clamped } = clampPermission(dto.permission, {
+      isAdmin,
+      max: maxPermissionFromEnv(),
+    });
+    if (clamped) {
+      console.warn(
+        `[chat] permission clamped for user ${userId}: ${dto.permission} -> ${permission}`,
+      );
+    }
+
     const filesBefore = workspacePath === undefined
       ? null
       : await snapshotWorkspace(workspacePath).catch(() => null);
@@ -77,12 +124,7 @@ export class ChatService {
     } catch {
       config = {};
     }
-    // A conversation that belongs to a workspace always runs inside the
-    // workspace directory, overriding an agent-level `cwd` but keeping every
-    // other agent config key.
-    if (conversation.workspace?.path) {
-      config = { ...config, cwd: conversation.workspace.path };
-    }
+    config = sanitizeAgentConfig(agent.adapter, config);
 
     const context: AgentRunContext = {
       agentId: agent.id,
@@ -92,14 +134,21 @@ export class ChatService {
       history: dto.history ?? [],
       config,
       model,
-      permission: dto.permission,
+      permission,
       skills: skills.map((skill) => ({ ...skill })),
+      userId,
+      isAdmin,
+      userHome,
+      cwd,
+      workspacePath,
+      signal,
     };
 
     yield {
       type: 'meta',
       conversationId: conversation.id,
       agentId: agent.id,
+      permission,
     };
     this.gateway.emit(conversation.id, {
       type: 'status',
@@ -121,6 +170,7 @@ export class ChatService {
 
     try {
       for await (const event of stream) {
+        if (signal?.aborted) break;
         // Fold every event into the turn trace. `done` only finishes the trace
         // here; the persisted message id is attached when the stream ends.
         trace = applyTraceEvent(trace, event, Date.now());

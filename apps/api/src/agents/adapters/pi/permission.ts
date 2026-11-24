@@ -2,31 +2,6 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, relative, resolve } from 'node:path';
 import type { PermissionMode } from '@oteam/shared';
 
-/** Pi's read/inspect built-ins (also the fallback toolset for restricted modes). */
-export const READ_ONLY_TOOLS = ['read', 'ls', 'find', 'grep'] as const;
-
-/** Tool-selection slice of CreateAgentSessionOptions implied by a permission mode. */
-export interface PermissionSessionOptions {
-  tools?: string[];
-  noTools?: 'all' | 'builtin';
-}
-
-/**
- * Map a composer permission mode to Pi session tool options.
- *
- * Restricted modes stay unrestricted at the session level so the approval
- * extension can show a prompt; read-only keeps its allowlist only as the
- * fallback when that gate cannot be loaded.
- */
-export function permissionSessionOptions(
-  mode: PermissionMode | undefined,
-): PermissionSessionOptions {
-  if (mode === 'read-only') {
-    return { tools: [...READ_ONLY_TOOLS] };
-  }
-  return {};
-}
-
 /**
  * Prompt preamble stating the write scope for the turn. Mirrors DSH's sandbox
  * policy wording: reads are unrestricted, writes are limited to the workspace

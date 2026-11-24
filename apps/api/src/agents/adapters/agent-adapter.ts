@@ -30,10 +30,21 @@ export interface AgentRunContext {
   history: { role: string; content: string }[];
   config: Record<string, unknown>;
   model?: AgentModelSelection;
-  /** Permission chosen in the composer for this turn. */
+  /** Permission chosen in the composer for this turn (already clamped). */
   permission?: PermissionMode;
   /** Skills enabled for this turn (composer picks, presets, global publishes). */
   skills?: AgentSkillRef[];
+  /** Owning user; adapters must never trust config for identity or paths. */
+  userId: string;
+  isAdmin: boolean;
+  /** Canonical (realpath) user home directory, the sandbox mount root. */
+  userHome: string;
+  /** Working directory for the turn: workspacePath when set, else userHome. */
+  cwd: string;
+  /** Verified workspace directory inside userHome, when one is attached. */
+  workspacePath?: string;
+  /** Aborted when the client disconnects (stop button); adapters must tear down. */
+  signal?: AbortSignal;
 }
 
 /**

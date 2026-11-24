@@ -78,10 +78,10 @@ export const en = {
   'chat.permission.label': 'Permission mode',
   'chat.permission.readOnly': 'Read only',
   'chat.permission.workspaceWrite': 'Workspace write',
-  'chat.permission.fullAccess': 'Full access',
-  'chat.permission.confirmTitle': 'Enable full access?',
+  'chat.permission.fullAccess': 'Sandbox full access',
+  'chat.permission.confirmTitle': 'Enable sandbox full access?',
   'chat.permission.confirmHint':
-    'With full access enabled, the agent will reduce confirmation steps and can directly perform more operations, including sensitive actions, file modifications, or external commands. Only enable it when you trust the current task.',
+    'Full access removes approval prompts inside your sandbox: the agent can run shell commands and modify any file in your user directory. It still cannot reach other users\' files, host system files, or secrets, and network access depends on the deployment policy. The server may lower this mode to the deployment cap.',
   'chat.permission.confirmCheckbox':
     'I understand the risks and want to continue',
   'chat.permission.enableFullAccess': 'Enable full access',
@@ -504,10 +504,10 @@ export const zh: Record<MessageKey, string> = {
   'chat.permission.label': '权限模式',
   'chat.permission.readOnly': '仅可查看',
   'chat.permission.workspaceWrite': '工作区内修改',
-  'chat.permission.fullAccess': '完全权限',
-  'chat.permission.confirmTitle': '确认启用完全权限?',
+  'chat.permission.fullAccess': '沙箱内完全权限',
+  'chat.permission.confirmTitle': '确认启用沙箱内完全权限?',
   'chat.permission.confirmHint':
-    '启用完全权限后，智能体将减少确认步骤，并且可以直接执行更多操作，包括敏感操作、文件修改或外部命令。仅建议在你信任当前任务时使用。',
+    '完全权限会取消沙箱内的审批提示：智能体可执行 shell 命令并修改您用户目录中的任意文件，但仍无法访问其他用户文件、宿主系统文件或密钥；网络访问取决于部署策略。服务器可能按部署上限降低该模式。',
   'chat.permission.confirmCheckbox': '我已了解风险，并愿意继续',
   'chat.permission.enableFullAccess': '启用完全权限',
   'chat.approval.waiting': '等待审批',

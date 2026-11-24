@@ -397,7 +397,13 @@ export interface AgentTurnTrace {
 }
 
 export type ChatStreamEvent =
-  | { type: 'meta'; conversationId: string; agentId: string }
+  | {
+      type: 'meta';
+      conversationId: string;
+      agentId: string;
+      /** Effective permission for the turn after the deployment cap clamp. */
+      permission?: PermissionMode;
+    }
   | { type: 'reasoning-delta'; delta: string }
   | { type: 'text-delta'; delta: string }
   | { type: 'tool-call'; toolCallId: string; name: string; args: unknown }

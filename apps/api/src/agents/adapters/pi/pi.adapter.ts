@@ -5,52 +5,38 @@ import type {
   ModelRuntime,
   PiExtensionFactory,
   ThinkingLevel,
+  ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import type { TranslateFn } from '../../../i18n/messages';
 import { approvalRegistry } from '../../../chat/approval-registry';
 import { previewValue } from '../../../chat/trace';
 import type { AgentAdapter, AgentRunContext } from '../agent-adapter';
-import { formatSkillPreamble } from '../skill-prompt';
+import { DEFAULT_PERMISSION } from '../../permission-policy';
+import { resolveSandboxPolicy } from '../../sandbox/policy';
+import { createSandboxProvider, lazySandboxSession } from '../../sandbox/provider';
+import { sandboxToolNames } from '../../sandbox/sandbox';
+import type { SandboxSession } from '../../sandbox/sandbox';
+import { buildSandboxTools } from '../../sandbox/tools';
 import { PiSdkClient } from './pi-sdk.client';
 import type { AgentSession } from './pi-sdk.client';
-import {
-  needsApproval,
-  permissionPromptPolicy,
-  permissionSessionOptions,
-  READ_ONLY_TOOLS,
-} from './permission';
+import { needsApproval, permissionPromptPolicy } from './permission';
 
 interface PiConfig {
-  cwd?: string;
-  agentDir?: string;
   thinkingLevel?: ThinkingLevel;
-  tools?: string[];
-  noTools?: 'all' | 'builtin';
-  excludeTools?: string[];
 }
 
 const THINKING_LEVELS: ThinkingLevel[] = ['minimal', 'low', 'medium', 'high'];
 
+// cwd/agentDir/tools/noTools/excludeTools from agent config are deliberately
+// ignored: the working directory comes from the chat context and the tool set
+// from the sandbox policy, never from user-editable agent config.
 function parseConfig(raw: Record<string, unknown>): PiConfig {
   const config: PiConfig = {};
-  if (typeof raw.cwd === 'string' && raw.cwd) config.cwd = raw.cwd;
-  if (typeof raw.agentDir === 'string' && raw.agentDir) config.agentDir = raw.agentDir;
   if (
     typeof raw.thinkingLevel === 'string' &&
     THINKING_LEVELS.includes(raw.thinkingLevel as ThinkingLevel)
   ) {
     config.thinkingLevel = raw.thinkingLevel as ThinkingLevel;
-  }
-  if (Array.isArray(raw.tools)) {
-    config.tools = raw.tools.filter((tool): tool is string => typeof tool === 'string');
-  }
-  if (raw.noTools === 'all' || raw.noTools === 'builtin') {
-    config.noTools = raw.noTools;
-  }
-  if (Array.isArray(raw.excludeTools)) {
-    config.excludeTools = raw.excludeTools.filter(
-      (tool): tool is string => typeof tool === 'string',
-    );
   }
   return config;
 }
@@ -59,11 +45,9 @@ function buildPrompt(
   message: string,
   history: AgentRunContext['history'],
   policy?: string,
-  skillPreamble?: string,
 ): string {
   const sections: string[] = [];
   if (policy) sections.push(policy);
-  if (skillPreamble) sections.push(skillPreamble);
   if (history.length > 0) {
     const transcript = history
       .map((entry) => {
@@ -92,8 +76,7 @@ export class PiAdapter implements AgentAdapter {
 
   async *run(context: AgentRunContext): AsyncGenerator<ChatStreamEvent> {
     const config = parseConfig(context.config);
-    const cwd = config.cwd ?? process.cwd();
-    const permissionOptions = permissionSessionOptions(context.permission);
+    const cwd = context.cwd;
     const permissionPolicy = permissionPromptPolicy(context.permission, cwd);
 
     const queue: ChatStreamEvent[] = [];
@@ -132,6 +115,36 @@ export class PiAdapter implements AgentAdapter {
       });
     };
 
+    // Sandbox first: fail closed before any model work when the deployment
+    // requires isolation and it is unavailable. Tools run inside the sandbox;
+    // the Pi process and provider keys stay on the host.
+    const sandboxPolicy = resolveSandboxPolicy(process.env, {
+      permission: context.permission ?? DEFAULT_PERMISSION,
+      userHome: context.userHome,
+      workspacePath: context.workspacePath,
+    });
+    let sandbox: SandboxSession;
+    let customTools: ToolDefinition[];
+    let toolAllowlist: string[];
+    try {
+      const provider = await createSandboxProvider(sandboxPolicy, {
+        audit: (message) =>
+          console.warn(`[sandbox] user=${context.userId} conv=${context.conversationId} ${message}`),
+      });
+      sandbox = lazySandboxSession(provider, sandboxPolicy);
+      const factories = await this.sdkClient.toolFactories();
+      customTools = buildSandboxTools(factories, sandbox, sandboxPolicy);
+      toolAllowlist = sandboxToolNames(sandboxPolicy.permission);
+    } catch (err) {
+      yield {
+        type: 'error',
+        message:
+          this.t?.('sandbox.unavailable', { message: this.describe(err) }) ??
+          `sandbox unavailable: ${this.describe(err)}`,
+      };
+      return;
+    }
+
     let model: unknown;
     let modelRuntime: ModelRuntime | undefined;
     if (context.model) {
@@ -152,81 +165,55 @@ export class PiAdapter implements AgentAdapter {
 
     const baseOptions = {
       cwd,
-      agentDir: config.agentDir,
       model,
       modelRuntime,
       thinkingLevel: config.thinkingLevel,
-      noTools: permissionOptions.noTools ?? config.noTools,
-      excludeTools: config.excludeTools,
+      noTools: 'builtin' as const,
+      tools: toolAllowlist,
+      customTools,
     };
 
     const skillPaths = (context.skills ?? []).map((skill) => skill.dir);
     const restricted =
       context.permission === 'read-only' || context.permission === 'workspace-write';
-    const needsResources = restricted || skillPaths.length > 0;
 
-    let session: AgentSession | null = null;
-    let resourcesFailed = false;
-    let skillsLoaded = false;
-    if (needsResources) {
-      try {
-        // Restricted modes intentionally stay unrestricted at the session
-        // level so the approval extension can intercept denied tool calls; the
-        // read-only allowlist is only the fallback. Unrestricted turns keep the
-        // agent's configured tool allowlist (the same one the non-loader path
-        // below passes) so enabling a skill never widens the toolset.
-        const created = await this.sdkClient.createSession(
-          restricted ? baseOptions : { ...baseOptions, tools: config.tools },
-          {
-            ...(restricted ? { extensionFactories: [approvalFactory] } : {}),
-            ...(skillPaths.length > 0 ? { skillPaths } : {}),
-          },
-        );
-        session = created.session;
-        skillsLoaded = created.resourcesApplied && skillPaths.length > 0;
-      } catch (err) {
-        // Older SDK builds (or a broken extension/skill path) cannot load the
-        // resource loader; fall back to the hard read-only allowlist (no
-        // prompts) and inject skills through the prompt instead.
-        console.warn(
-          `[pi] resource loader unavailable, falling back: ${this.describe(err)}`,
-        );
-        resourcesFailed = true;
-        session = null;
+    // The resource loader is always hardened inside createSession (no
+    // workspace extensions/context files/skills discovery). A failure aborts
+    // the turn — fail closed, never fall back to host-side built-in tools.
+    let session: AgentSession;
+    try {
+      const created = await this.sdkClient.createSession(baseOptions, {
+        ...(restricted ? { extensionFactories: [approvalFactory] } : {}),
+        ...(skillPaths.length > 0 ? { skillPaths } : {}),
+      });
+      session = created.session;
+      const unexpected = session
+        .getActiveToolNames()
+        .filter((name) => !toolAllowlist.includes(name));
+      if (unexpected.length > 0) {
+        throw new Error(`unexpected active tools: ${unexpected.join(', ')}`);
       }
-    }
-    if (session === null) {
-      // If the resource loader cannot load, never let a restricted mode
-      // silently run unprompted tools: read-only already carries its
-      // allowlist, and a failed workspace-write gate degrades to that same
-      // inspection allowlist.
-      const fallbackTools =
-        permissionOptions.tools ??
-        (resourcesFailed && context.permission === 'workspace-write'
-          ? [...READ_ONLY_TOOLS]
-          : config.tools);
-      try {
-        const created = await this.sdkClient.createSession({
-          ...baseOptions,
-          tools: fallbackTools,
-        });
-        session = created.session;
-      } catch (err) {
-        yield {
-          type: 'error',
-          message:
-            this.t?.('pi.failedStart', { message: this.describe(err) }) ??
-            `failed to start Pi session: ${this.describe(err)}`,
-        };
-        return;
-      }
+    } catch (err) {
+      await sandbox.dispose().catch(() => undefined);
+      yield {
+        type: 'error',
+        message:
+          this.t?.('pi.failedStart', { message: this.describe(err) }) ??
+          `failed to start Pi session: ${this.describe(err)}`,
+      };
+      return;
     }
     const activeSession = session;
 
-    // Skills reach Pi through their real skill directories via the resource
-    // loader. Only when that loader is unavailable do we inject the rendered
-    // preambles into the prompt, so the model can still follow them.
-    const skillsViaPrompt = skillPaths.length > 0 && !skillsLoaded;
+    // Client disconnect (stop button) aborts the Pi session, which aborts the
+    // in-flight tool's signal and kills the sandbox command. Wake the pump so
+    // the turn unwinds immediately even while no events are arriving.
+    const onAbort = (): void => {
+      void activeSession.abort().catch(() => undefined);
+      if (state.wake) state.wake();
+    };
+    context.signal?.addEventListener('abort', onAbort, { once: true });
+    if (context.signal?.aborted) onAbort();
 
     // Per-turn provider token usage: pi reports it on each assistant
     // `message_end`; sum across tool-loop messages and stream the running total
@@ -273,14 +260,7 @@ export class PiAdapter implements AgentAdapter {
 
     const run = (async (): Promise<void> => {
       try {
-        const prompt = buildPrompt(
-          context.message,
-          context.history,
-          permissionPolicy,
-          skillsViaPrompt
-            ? formatSkillPreamble(context.skills ?? [])
-            : undefined,
-        );
+        const prompt = buildPrompt(context.message, context.history, permissionPolicy);
         await activeSession.prompt(prompt);
         await activeSession.waitForIdle();
       } catch (err) {
@@ -313,6 +293,7 @@ export class PiAdapter implements AgentAdapter {
       }
       yield { type: 'done', messageId: '' };
     } finally {
+      context.signal?.removeEventListener('abort', onAbort);
       if (!finished) {
         await activeSession.abort().catch(() => undefined);
       }
@@ -322,6 +303,7 @@ export class PiAdapter implements AgentAdapter {
       await run.catch(() => undefined);
       unsubscribe();
       activeSession.dispose();
+      await sandbox.dispose().catch(() => undefined);
     }
   }
 

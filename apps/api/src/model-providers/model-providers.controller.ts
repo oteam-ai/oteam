@@ -26,12 +26,13 @@ export class ModelProvidersController {
   ) {}
 
   @Get()
-  list() {
-    return this.modelProviders.list();
+  list(@CurrentUser() user: RequestUser) {
+    return this.modelProviders.list(user.isAdmin);
   }
 
   @Post('models')
-  fetchModels(@Body() dto: FetchProviderModelsDto) {
+  fetchModels(@CurrentUser() user: RequestUser, @Body() dto: FetchProviderModelsDto) {
+    this.requireAdmin(user);
     return this.modelProviders.fetchModels(dto).then((models) => ({ models }));
   }
 

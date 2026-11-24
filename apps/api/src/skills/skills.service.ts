@@ -19,9 +19,10 @@ import type {
   TeamSkillSummary,
 } from '@oteam/shared';
 import { existsSync } from 'node:fs';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { getSkillsHome } from '../config/paths';
+import { resolveForWrite, verifyRootInside, writeFileNoFollow } from '../common/safe-path';
 import { migrateSkillsHome } from '../config/skills-migration';
 import { I18nService } from '../i18n/i18n.service';
 import type { MessageKey } from '../i18n/messages';
@@ -540,7 +541,8 @@ export class SkillsService implements OnModuleInit {
       nextContent = buildSkillMarkdown(row.slug, description, instructions);
       try {
         await mkdir(dir, { recursive: true });
-        await writeFile(tmp, nextContent, 'utf8');
+        await verifyRootInside(userId, dir);
+        await writeFileNoFollow(tmp, nextContent);
       } catch (err) {
         await rm(tmp, { force: true }).catch(() => undefined);
         throw new InternalServerErrorException(
@@ -585,7 +587,7 @@ export class SkillsService implements OnModuleInit {
         // The DB row is already committed; fall back to a direct write so the
         // on-disk SKILL.md catches up with the database.
         try {
-          await writeFile(file, nextContent, 'utf8');
+          await writeFileNoFollow(file, nextContent);
           await rm(tmp, { force: true }).catch(() => undefined);
         } catch {
           await rm(tmp, { force: true }).catch(() => undefined);
@@ -837,7 +839,11 @@ export class SkillsService implements OnModuleInit {
     for (const skill of ordered) {
       const dir = this.skillDir(skill.ownerId, skill.slug);
       try {
-        if (!existsSync(join(dir, SKILL_FILE_NAME))) {
+        // The directory is handed to the agent runtime; refuse symlinked or
+        // out-of-home directories so it cannot point at host files.
+        await verifyRootInside(skill.ownerId, dir);
+        const info = await lstat(join(dir, SKILL_FILE_NAME));
+        if (!info.isFile()) {
           console.warn(
             `[skills] missing ${SKILL_FILE_NAME} for skill ${skill.id}: ${dir}`,
           );
@@ -977,6 +983,7 @@ export class SkillsService implements OnModuleInit {
     let packageFiles: SkillPackageFile[] | undefined;
     const sourceDir = this.skillDir(representative.ownerId, representative.slug);
     try {
+      await verifyRootInside(representative.ownerId, sourceDir);
       if (existsSync(join(sourceDir, SKILL_FILE_NAME))) {
         packageFiles = await readSkillPackageDir(sourceDir);
       }
@@ -1146,6 +1153,8 @@ export class SkillsService implements OnModuleInit {
 
     try {
       await mkdir(dir, { recursive: true });
+      // Reject a symlinked skill directory (or skills home) before any write.
+      await verifyRootInside(userId, dir);
       for (const packageFile of packageFiles ?? []) {
         if (
           packageFile.relPath === SKILL_FILE_NAME ||
@@ -1153,14 +1162,11 @@ export class SkillsService implements OnModuleInit {
         ) {
           continue;
         }
-        const target = join(dir, packageFile.relPath);
-        if (!isPathInside(dir, target)) {
-          throw new Error(`unsafe package file path: ${packageFile.relPath}`);
-        }
+        const target = await resolveForWrite(dir, packageFile.relPath);
         await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, packageFile.data);
+        await writeFileNoFollow(target, packageFile.data);
       }
-      await writeFile(tmp, content, 'utf8');
+      await writeFileNoFollow(tmp, content);
     } catch (err) {
       await rm(tmp, { force: true }).catch(() => undefined);
       await cleanupDir();

@@ -27,6 +27,15 @@ export type MessageKey =
   | 'gateway.failed'
   | 'cli.requiresCommand'
   | 'cli.exitCode'
+  | 'cli.commandNotAllowed'
+  | 'agent.cliDisabled'
+  | 'chat.homeUnavailable'
+  | 'chat.workspaceDenied'
+  | 'sandbox.unavailable'
+  | 'sandbox.startFailed'
+  | 'sandbox.denied'
+  | 'sandbox.timeout'
+  | 'sandbox.crashed'
   | 'pi.failedStart'
   | 'pi.failedModel'
   | 'agent.desc.codex'
@@ -140,6 +149,18 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'gateway.failed': 'agent adapter failed: {message}',
     'cli.requiresCommand': 'cli adapter requires "command" in config',
     'cli.exitCode': 'agent cli exited with code {code}',
+    'cli.commandNotAllowed': 'CLI command not allowed: {command}',
+    'agent.cliDisabled':
+      'CLI agents are disabled on this deployment (set OTEAM_ALLOW_CLI_AGENTS=1 to enable)',
+    'chat.homeUnavailable': 'failed to prepare your user directory: {message}',
+    'chat.workspaceDenied':
+      'the conversation workspace is outside your user directory and cannot be used',
+    'sandbox.unavailable':
+      'the agent sandbox is unavailable, so this turn was not executed: {message}',
+    'sandbox.startFailed': 'failed to start the agent sandbox: {message}',
+    'sandbox.denied': 'the sandbox denied access to a path outside your directory',
+    'sandbox.timeout': 'the sandboxed command timed out',
+    'sandbox.crashed': 'the agent sandbox stopped unexpectedly; this turn was aborted',
     'pi.failedStart': 'failed to start Pi session: {message}',
     'pi.failedModel': 'failed to resolve selected model: {message}',
     'agent.desc.codex': 'OpenAI Codex CLI coding agent.',
@@ -251,6 +272,15 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'gateway.failed': '智能体适配器执行失败：{message}',
     'cli.requiresCommand': 'cli 适配器需要在 config 中配置 "command"',
     'cli.exitCode': '智能体 CLI 退出，代码 {code}',
+    'cli.commandNotAllowed': '不允许的 CLI 命令：{command}',
+    'agent.cliDisabled': '本部署已禁用 CLI 智能体（设置 OTEAM_ALLOW_CLI_AGENTS=1 可启用）',
+    'chat.homeUnavailable': '准备用户目录失败：{message}',
+    'chat.workspaceDenied': '会话工作区不在您的用户目录内，无法使用',
+    'sandbox.unavailable': '代理沙箱不可用，本轮未执行：{message}',
+    'sandbox.startFailed': '启动代理沙箱失败：{message}',
+    'sandbox.denied': '沙箱拒绝访问您用户目录之外的路径',
+    'sandbox.timeout': '沙箱内命令执行超时',
+    'sandbox.crashed': '代理沙箱意外退出，本轮已中止',
     'pi.failedStart': '启动 Pi 会话失败：{message}',
     'pi.failedModel': '解析所选模型失败：{message}',
     'agent.desc.codex': 'OpenAI Codex CLI 编码智能体。',

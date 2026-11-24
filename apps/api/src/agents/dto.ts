@@ -1,5 +1,6 @@
 import {
   IsBoolean,
+  IsIn,
   IsObject,
   IsOptional,
   IsString,
@@ -19,7 +20,7 @@ export class CreateAgentDto {
   @IsString()
   description?: string;
 
-  @IsString()
+  @IsIn(['pi', 'cli'])
   adapter!: string;
 
   @IsOptional()

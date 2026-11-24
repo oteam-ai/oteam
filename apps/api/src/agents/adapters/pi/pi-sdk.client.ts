@@ -1,15 +1,18 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ModelDefinition } from '@oteam/shared';
+import { getModelsRuntimeDir, getPiAgentDir } from '../../../config/paths';
+import type { SandboxToolFactories } from '../../sandbox/tools';
 import type {
   AgentSession,
   CreateAgentSessionOptions,
   CreateAgentSessionResult,
   ModelRuntime,
   PiExtensionFactory,
+  PiResourceLoaderOptions,
   SessionManager,
+  SettingsManager,
 } from '@earendil-works/pi-coding-agent';
 
 const PI_PACKAGE_NAME = '@earendil-works/pi-coding-agent';
@@ -86,14 +89,22 @@ interface PiSdk {
   SessionManager: {
     inMemory(cwd?: string, options?: unknown, entries?: unknown[]): SessionManager;
   };
-  DefaultResourceLoader?: new (options: {
-    cwd: string;
-    agentDir?: string;
-    extensionFactories?: PiExtensionFactory[];
-    additionalSkillPaths?: string[];
-    noExtensions?: boolean;
-  }) => unknown;
+  DefaultResourceLoader?: new (options: PiResourceLoaderOptions) => {
+    reload(options?: unknown): Promise<void>;
+  };
+  SettingsManager?: {
+    inMemory(
+      settings?: Record<string, unknown>,
+      options?: { projectTrusted?: boolean },
+    ): SettingsManager;
+  };
   getAgentDir?: () => string;
+  createReadToolDefinition?: SandboxToolFactories['createReadToolDefinition'];
+  createWriteToolDefinition?: SandboxToolFactories['createWriteToolDefinition'];
+  createEditToolDefinition?: SandboxToolFactories['createEditToolDefinition'];
+  createLsToolDefinition?: SandboxToolFactories['createLsToolDefinition'];
+  createFindToolDefinition?: SandboxToolFactories['createFindToolDefinition'];
+  createBashToolDefinition?: SandboxToolFactories['createBashToolDefinition'];
   ModelRuntime: {
     create(options?: {
       authPath?: string;
@@ -161,6 +172,25 @@ export class PiSdkClient {
     );
   }
 
+  /** Tool factories for the sandbox bridge; fail closed when unavailable. */
+  async toolFactories(): Promise<SandboxToolFactories> {
+    const sdk = await this.load();
+    const required = [
+      'createReadToolDefinition',
+      'createWriteToolDefinition',
+      'createEditToolDefinition',
+      'createLsToolDefinition',
+      'createFindToolDefinition',
+      'createBashToolDefinition',
+    ] as const;
+    for (const name of required) {
+      if (typeof sdk[name] !== 'function') {
+        throw new Error(`Pi SDK does not support sandbox tool factories (${name})`);
+      }
+    }
+    return sdk as unknown as SandboxToolFactories;
+  }
+
   async createSession(
     options: CreateAgentSessionOptions,
     resources?: {
@@ -171,42 +201,50 @@ export class PiSdkClient {
     const sdk = await this.load();
     const sessionManager = sdk.SessionManager.inMemory(options.cwd);
 
+    // Always build an explicit, hardened resource loader. Without it the SDK
+    // discovers workspace-local extensions, AGENTS.md context files, prompt
+    // templates and settings — all attacker-controllable in a multi-user app.
+    // Inline extensionFactories (the approval UI) still load with noExtensions.
+    if (typeof sdk.DefaultResourceLoader !== 'function') {
+      throw new Error('Pi SDK does not support resource loaders');
+    }
+    const agentDir = options.agentDir ?? getPiAgentDir();
+    mkdirSync(agentDir, { recursive: true, mode: 0o700 });
+    const settingsManager = sdk.SettingsManager?.inMemory(
+      { defaultProjectTrust: 'never' },
+      { projectTrusted: false },
+    );
     const extensionFactories = resources?.extensionFactories ?? [];
     const skillPaths = resources?.skillPaths ?? [];
-    let resourceLoader: unknown;
-    if (extensionFactories.length > 0 || skillPaths.length > 0) {
-      if (typeof sdk.DefaultResourceLoader !== 'function') {
-        throw new Error('Pi SDK does not support resource loaders');
-      }
-      const agentDir = options.agentDir ?? sdk.getAgentDir?.();
-      if (!agentDir) {
-        throw new Error('Pi agent directory is unavailable');
-      }
-      const loader = new sdk.DefaultResourceLoader({
-        cwd: options.cwd ?? process.cwd(),
-        agentDir,
-        ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
-        ...(skillPaths.length > 0 ? { additionalSkillPaths: skillPaths } : {}),
-      }) as { reload(options?: unknown): Promise<void> };
-      // The SDK only reloads its own DefaultResourceLoader; a caller-supplied
-      // loader must be reloaded explicitly or the inline extension factory and
-      // the additional skill directories are never picked up.
-      await loader.reload();
-      resourceLoader = loader;
-    }
+    const loader = new sdk.DefaultResourceLoader({
+      cwd: options.cwd ?? process.cwd(),
+      agentDir,
+      ...(settingsManager ? { settingsManager } : {}),
+      noExtensions: true,
+      noContextFiles: true,
+      noSkills: true,
+      noPromptTemplates: true,
+      noThemes: true,
+      disabledBuiltinExtensions: ['mcp'],
+      ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
+      ...(skillPaths.length > 0 ? { additionalSkillPaths: skillPaths } : {}),
+    });
+    // The SDK only reloads its own DefaultResourceLoader; a caller-supplied
+    // loader must be reloaded explicitly or the inline extension factory and
+    // the additional skill directories are never picked up.
+    await loader.reload();
 
     const result = await sdk.createAgentSession({
       ...options,
-      ...(resourceLoader === undefined ? {} : { resourceLoader }),
+      agentDir,
+      resourceLoader: loader,
+      ...(settingsManager ? { settingsManager } : {}),
       sessionManager,
     });
     if (!result.session) {
       throw new Error('Pi SDK returned no agent session');
     }
-    return {
-      session: result.session,
-      resourcesApplied: resourceLoader !== undefined,
-    };
+    return { session: result.session, resourcesApplied: true };
   }
 
   /**
@@ -243,8 +281,14 @@ export class PiSdkClient {
     hash: string,
   ): Promise<ModelRuntime> {
     const sdk = await this.load();
-    const modelsPath = path.join(tmpdir(), `oteam-models-${hash}.json`);
-    writeFileSync(modelsPath, JSON.stringify(modelsJson), 'utf8');
+    // Provider keys must never land in the shared /tmp. The runtime dir is
+    // 0700 and is not mounted into agent sandboxes; the file itself is 0600.
+    // The SDK re-reads modelsPath on refresh, so the file is kept, not unlinked.
+    const modelsDir = getModelsRuntimeDir();
+    mkdirSync(modelsDir, { recursive: true, mode: 0o700 });
+    const modelsPath = path.join(modelsDir, `oteam-models-${hash}.json`);
+    writeFileSync(modelsPath, JSON.stringify(modelsJson), { encoding: 'utf8', mode: 0o600 });
+    chmodSync(modelsPath, 0o600);
     return sdk.ModelRuntime.create({
       modelsPath,
       allowModelNetwork: false,

@@ -24,7 +24,9 @@ export interface PublicModelProvider {
   protocol: string;
   verified: boolean;
   baseUrl: string;
+  /** Plaintext only for admins (settings editing); '' for everyone else. */
   apiKey: string;
+  hasApiKey: boolean;
   model: string;
   models: ModelDefinition[];
   enabled: boolean;
@@ -35,11 +37,11 @@ export interface PublicModelProvider {
 export class ModelProvidersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async list(): Promise<PublicModelProvider[]> {
+  async list(viewerIsAdmin: boolean): Promise<PublicModelProvider[]> {
     const rows = await this.prisma.modelProvider.findMany({
       orderBy: { key: 'asc' },
     });
-    return rows.map((row) => this.toPublic(row));
+    return rows.map((row) => this.toPublic(row, viewerIsAdmin));
   }
 
   async update(
@@ -74,7 +76,7 @@ export class ModelProvidersService {
       update: data,
       create: { key, ...data },
     });
-    return this.toPublic(row);
+    return this.toPublic(row, true);
   }
 
   async fetchModels(dto: FetchProviderModelsDto): Promise<string[]> {
@@ -191,7 +193,7 @@ export class ModelProvidersService {
       .filter((model) => model.id !== '' || model.name !== '');
   }
 
-  private toPublic(row: ModelProviderRow): PublicModelProvider {
+  private toPublic(row: ModelProviderRow, includeKey: boolean): PublicModelProvider {
     return {
       key: row.key,
       name: row.name,
@@ -199,7 +201,8 @@ export class ModelProvidersService {
       protocol: row.protocol,
       verified: row.verified,
       baseUrl: row.baseUrl,
-      apiKey: row.apiKey,
+      apiKey: includeKey ? row.apiKey : '',
+      hasApiKey: row.apiKey !== '',
       model: row.model,
       models: this.parseModels(row.models),
       enabled: row.enabled,

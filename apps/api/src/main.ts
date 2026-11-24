@@ -4,12 +4,14 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import cookieParser from 'cookie-parser';
 import { AppModule } from './app.module';
+import { bootstrapSecurity } from './config/bootstrap-env';
 import { ensureDatabaseUrl } from './config/paths';
 import { webOriginCors } from './config/web-origins';
 import { I18nService } from './i18n/i18n.service';
 import { createValidationPipe } from './i18n/validation-pipe';
 
 async function bootstrap(): Promise<void> {
+  bootstrapSecurity();
   ensureDatabaseUrl();
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
 

@@ -14,8 +14,9 @@ import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, relative, sep } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { buildAgentEnv } from '../../agents/sandbox/env';
 import type { SkillPackageFile } from './zip';
 
 const execFileAsync = promisify(execFile);
@@ -129,12 +130,16 @@ export async function stageSkillsShPackage(
         timeout: CLI_TIMEOUT_MS,
         killSignal: 'SIGKILL',
         maxBuffer: 4 * 1024 * 1024,
-        env: {
-          ...process.env,
-          DISABLE_TELEMETRY: '1',
-          DO_NOT_TRACK: '1',
-          npm_config_yes: 'true',
-        },
+        env: buildAgentEnv({
+          home: stage,
+          tmpdir: stage,
+          pathPrefix: dirname(process.execPath),
+          extra: {
+            DISABLE_TELEMETRY: '1',
+            DO_NOT_TRACK: '1',
+            npm_config_yes: 'true',
+          },
+        }),
       },
     );
   } catch (err) {

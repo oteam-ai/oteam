@@ -53,6 +53,7 @@ declare module '@earendil-works/pi-coding-agent' {
     waitForIdle(): Promise<void>;
     dispose(): void;
     getLastAssistantText(): string | undefined;
+    getActiveToolNames(): string[];
     readonly isIdle: boolean;
   }
 
@@ -83,18 +84,120 @@ declare module '@earendil-works/pi-coding-agent' {
 
   export type PiExtensionFactory = (pi: PiExtensionAPI) => void;
 
+  export class SettingsManager {
+    static inMemory(
+      settings?: Record<string, unknown>,
+      options?: { projectTrusted?: boolean },
+    ): SettingsManager;
+  }
+
   export interface PiResourceLoaderOptions {
     cwd: string;
     agentDir?: string;
+    settingsManager?: SettingsManager;
     extensionFactories?: PiExtensionFactory[];
+    additionalSkillPaths?: string[];
     noExtensions?: boolean;
+    noContextFiles?: boolean;
+    noSkills?: boolean;
+    noPromptTemplates?: boolean;
+    noThemes?: boolean;
+    disabledBuiltinExtensions?: string[];
   }
 
   export class DefaultResourceLoader {
     constructor(options: PiResourceLoaderOptions);
+    reload(options?: unknown): Promise<void>;
   }
 
   export function getAgentDir(): string;
+
+  /** Opaque handle for SDK-created tool definitions passed to customTools. */
+  export interface ToolDefinition {
+    name: string;
+    label?: string;
+    description?: string;
+    parameters?: unknown;
+    promptSnippet?: string;
+    promptGuidelines?: string[];
+  }
+
+  export interface ReadOperations {
+    readFile: (absolutePath: string) => Promise<Buffer>;
+    access: (absolutePath: string) => Promise<void>;
+    detectImageMimeType?: (absolutePath: string) => Promise<string | null | undefined>;
+  }
+
+  export interface WriteOperations {
+    writeFile: (absolutePath: string, content: string) => Promise<void>;
+    mkdir: (dir: string) => Promise<void>;
+  }
+
+  export interface EditOperations {
+    readFile: (absolutePath: string) => Promise<Buffer>;
+    writeFile: (absolutePath: string, content: string) => Promise<void>;
+    access: (absolutePath: string) => Promise<void>;
+  }
+
+  export interface LsOperations {
+    exists: (absolutePath: string) => Promise<boolean> | boolean;
+    stat: (absolutePath: string) => Promise<{ isDirectory: () => boolean }> | { isDirectory: () => boolean };
+    readdir: (absolutePath: string) => Promise<string[]> | string[];
+  }
+
+  export interface FindOperations {
+    exists: (absolutePath: string) => Promise<boolean> | boolean;
+    glob: (
+      pattern: string,
+      cwd: string,
+      options: { ignore: string[]; limit: number },
+    ) => Promise<string[]> | string[];
+  }
+
+  export interface BashOperations {
+    /** timeout is in seconds; report signal kills as exitCode 128 + signum.
+     * Throw Error('aborted') on abort and Error('timeout:<seconds>') on timeout. */
+    exec: (
+      command: string,
+      cwd: string,
+      options: {
+        onData: (data: Buffer) => void;
+        signal?: AbortSignal;
+        timeout?: number;
+        env?: NodeJS.ProcessEnv;
+      },
+    ) => Promise<{ exitCode: number | null }>;
+  }
+
+  export function createReadToolDefinition(
+    cwd: string,
+    options?: { operations?: ReadOperations; autoResizeImages?: boolean },
+  ): ToolDefinition;
+  export function createWriteToolDefinition(
+    cwd: string,
+    options?: { operations?: WriteOperations },
+  ): ToolDefinition;
+  export function createEditToolDefinition(
+    cwd: string,
+    options?: { operations?: EditOperations },
+  ): ToolDefinition;
+  export function createLsToolDefinition(
+    cwd: string,
+    options?: { operations?: LsOperations },
+  ): ToolDefinition;
+  export function createFindToolDefinition(
+    cwd: string,
+    options?: { operations?: FindOperations },
+  ): ToolDefinition;
+  export function createBashToolDefinition(
+    cwd: string,
+    options?: {
+      operations?: BashOperations;
+      exposeSessionEnvironment?: boolean;
+      commandPrefix?: string;
+      shellPath?: string;
+    },
+  ): ToolDefinition;
 
   export interface CreateAgentSessionOptions {
     resourceLoader?: unknown;
@@ -106,8 +209,9 @@ declare module '@earendil-works/pi-coding-agent' {
     noTools?: 'all' | 'builtin';
     tools?: string[];
     excludeTools?: string[];
+    customTools?: ToolDefinition[];
     sessionManager?: SessionManager;
-    settingsManager?: unknown;
+    settingsManager?: SettingsManager;
   }
 
   export interface CreateModelRuntimeOptions {

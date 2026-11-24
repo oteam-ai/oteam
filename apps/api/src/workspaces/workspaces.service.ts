@@ -12,8 +12,9 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative as relativePath, sep } from 'node:path';
 import { getUserHome } from '../config/paths';
+import { resolveExistingFile, verifyRootInside } from '../common/safe-path';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -154,7 +155,10 @@ export class WorkspacesService {
 
     const path = join(getUserHome(userId), name);
     try {
-      await mkdir(path, { recursive: true });
+      await mkdir(path, { recursive: true, mode: 0o700 });
+      // A pre-existing symlink at this name would silently redirect the
+      // workspace outside the user home; reject anything not a real directory.
+      await verifyRootInside(userId, path);
     } catch (err) {
       throw new InternalServerErrorException(
         this.i18n.t('workspace.createFailed', {
@@ -213,7 +217,12 @@ export class WorkspacesService {
       throw new BadRequestException(this.i18n.t('workspace.duplicateName'));
     }
 
-    const oldPath = workspace.path;
+    let oldPath = workspace.path;
+    try {
+      oldPath = await verifyRootInside(userId, workspace.path);
+    } catch {
+      // Missing or symlinked directory: rename the row only, never move through it.
+    }
     const newPath = join(getUserHome(userId), name);
     const fail: (err: unknown) => never = (err) => {
       throw new InternalServerErrorException(
@@ -297,10 +306,9 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
 
-    const directory = workspace.path;
     const safeName = this.safeFileName(file.originalname);
     try {
-      await mkdir(directory, { recursive: true });
+      const directory = await verifyRootInside(userId, workspace.path);
       const savedName = await this.writeUniqueFile(directory, safeName, file.buffer);
       return {
         name: savedName,
@@ -350,8 +358,9 @@ export class WorkspacesService {
     if (name !== basename(rawName) || name !== rawName) {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
-    const path = join(workspace.path, name);
     try {
+      const root = await verifyRootInside(userId, workspace.path);
+      const path = await resolveExistingFile(root, name);
       const info = await stat(path);
       if (!info.isFile()) throw new Error('not a file');
       return { path, name, mediaType: fileMimeType(name), size: info.size };
@@ -376,14 +385,12 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
     const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
-    const absolute = resolve(workspace.path, normalized);
-    const rel = relativePath(workspace.path, absolute);
-    if (rel === '' || rel.startsWith('..') || isAbsolute(rel)) {
-      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
-    }
     try {
+      const root = await verifyRootInside(userId, workspace.path);
+      const absolute = await resolveExistingFile(root, normalized);
       const info = await stat(absolute);
       if (!info.isFile()) throw new Error('not a file');
+      const rel = relativePath(root, absolute);
       return {
         path: absolute,
         name: basename(absolute),

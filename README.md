@@ -139,10 +139,25 @@ GITHUB_TOKEN=<your-github-token> pnpm skills:connect
 - **数据库**：SQLite 单文件，位于数据目录 `$OTEAM_HOME/oteam.db`（默认 `~/.oteam`，Windows 为 `%USERPROFILE%\.oteam`，可用 `OTEAM_HOME` 环境变量重定向），适合单机部署与本地开发。
 - **本地化**：前端通过轻量 i18n 提供中/英双语与语言切换；API 按请求的 `Accept-Language` 头返回对应语言的消息。
 
+## 安全与多用户隔离
+
+oteam 面向互不信任的多用户部署，agent 工具默认在 **bubblewrap 沙箱**内执行（Linux）：
+
+- **沙箱边界**：每个会话只挂载该用户的 `$OTEAM_HOME/<userId>` 与私有 tmpfs `/tmp`；宿主 `/etc`、其他用户目录、`$OTEAM_HOME/.runtime`（含 provider key 的 models.json）均不可见。默认无网络（`OTEAM_AGENT_NETWORK=off`）。Pi 进程与模型密钥留在宿主，工具经 JSONL RPC 进沙箱执行。
+- **后端可切换**：`OTEAM_SANDBOX_BACKEND=bwrap|host`。`host` 为开发直连后端，走同一套路径校验/环境白名单/限额，但**不是安全边界**；`OTEAM_SANDBOX=required`（默认）下沙箱不可用时直接拒绝执行（fail closed），`auto`/`off` 仅用于开发并打醒目告警。
+- **权限上限**：`OTEAM_MAX_PERMISSION`（默认 `workspace-write`）限制 composer 可选权限；`danger-full-access` 也只是沙箱内完全权限，不等于宿主权限。实际生效权限经 `meta.permission` 回传。
+- **环境白名单**：agent 子进程环境从零构造（PATH/HOME/TMPDIR/LANG/LC_ALL/TERM/USER/LOGNAME/SHELL），宿主密钥（`DATABASE_URL`、`*_KEY/*_TOKEN/*_SECRET` 等）一律不传入。
+- **宿主侧纵深防御**：文件接口/上传/技能写入经 realpath + 软链接拒绝校验；启动时 umask 077、数据目录 0700、数据库 0600；provider key 仅管理员可见明文。
+- **CLI agent 默认禁用**（`OTEAM_ALLOW_CLI_AGENTS=0`）；创建 agent 需管理员；CLI 命令白名单 codex/opencode，带超时与输出上限。
+
+部署前置条件：Linux + 可用的 `bwrap`（unprivileged userns 开启）+ 一个能在沙箱内运行的 node（系统库链接，非 linuxbrew；可用 `OTEAM_SANDBOX_NODE` 指定）。验证：`pnpm --filter @oteam/api build && pnpm --filter @oteam/api verify:isolation`。完整审计与路线见 [docs/security-isolation.md](docs/security-isolation.md)。
+
+残留风险：Pi 进程仍在宿主（禁扩展加载是前提）；provider key 在 DB 中明文（0600 缓解，后续加密）；沙箱 uid 与宿主相同（后续每用户 uid）。
+
 ## 已知限制 / 后续方向
 
 - 历史会话目前加载为新会话顶部的静态消息，尚未完全并入 `useChat` 的流式状态。
 - WebSocket 连接尚未做 token 鉴权，生产环境需在握手阶段校验。
-- CLI 适配器未做超时/取消/流式 JSON 解析，需按具体 agent 的输出协议细化。
-- 技能指令以数据库为准：市场安装与多文件技能包（scripts/references/assets）已支持，暂不支持任意 URL 导入、版本升级与审核流；技能内的命令执行沿用 agent 现有权限模式与审批门。
+- CLI 适配器已有超时/输出上限/命令白名单，流式 JSON 解析仍需按具体 agent 的输出协议细化；CLI 的沙箱包装（bwrap 内运行 codex/opencode）单独验证中，默认禁用。
+- 技能指令以数据库为准：市场安装与多文件技能包（scripts/references/assets）已支持，暂不支持任意 URL 导入、版本升级与审核流；技能内的命令执行在 agent 沙箱与权限模式内进行。
 - 聊天界面当前没有 agent 切换器（默认使用 pi）；技能与 agent 的绑定/发布对任何被使用的 agent 生效，切换到 codex/opencode 需通过 API 或后续新增的 agent 选择器。

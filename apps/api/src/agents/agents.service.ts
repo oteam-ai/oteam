@@ -1,7 +1,9 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { I18nService } from '../i18n/i18n.service';
 import type { MessageKey } from '../i18n/messages';
 import { PrismaService } from '../prisma/prisma.service';
+import { hasAllowedCliCommand, sanitizeAgentConfig } from './agent-config';
+import { cliAgentsAllowed } from './adapters/cli.adapter';
 import { CreateAgentDto } from './dto';
 
 export interface AgentDto {
@@ -81,13 +83,26 @@ export class AgentsService implements OnModuleInit {
   }
 
   async create(dto: CreateAgentDto): Promise<AgentDto> {
+    if (dto.adapter === 'cli') {
+      if (!cliAgentsAllowed()) {
+        throw new BadRequestException(this.i18n.t('agent.cliDisabled'));
+      }
+      if (!hasAllowedCliCommand(dto.config ?? {})) {
+        throw new BadRequestException(
+          this.i18n.t('cli.commandNotAllowed', {
+            command: String((dto.config ?? {}).command ?? ''),
+          }),
+        );
+      }
+    }
+    const config = sanitizeAgentConfig(dto.adapter, dto.config ?? {});
     const agent = await this.prisma.agent.create({
       data: {
         slug: dto.slug,
         name: dto.name,
         description: dto.description ?? null,
         adapter: dto.adapter,
-        config: JSON.stringify(dto.config ?? {}),
+        config: JSON.stringify(config),
         enabled: dto.enabled ?? true,
       },
     });
@@ -96,13 +111,15 @@ export class AgentsService implements OnModuleInit {
 
   async seedDefaults(): Promise<void> {
     await this.prisma.agent.deleteMany({ where: { slug: 'echo' } });
+    const cliAllowed = cliAgentsAllowed();
     for (const def of DEFAULT_AGENTS) {
+      const enabled = def.adapter !== 'cli' || cliAllowed;
       const existing = await this.prisma.agent.findUnique({
         where: { slug: def.slug },
       });
       if (!existing) {
         await this.prisma.agent.create({
-          data: { ...def, config: JSON.stringify(def.config) },
+          data: { ...def, config: JSON.stringify(def.config), enabled },
         });
       } else if (def.slug === 'pi' && existing.adapter === 'cli') {
         // Migrate the placeholder CLI entry to the native SDK adapter.
@@ -114,6 +131,17 @@ export class AgentsService implements OnModuleInit {
             config: JSON.stringify(def.config),
           },
         });
+      }
+    }
+    if (!cliAllowed) {
+      const disabled = await this.prisma.agent.updateMany({
+        where: { adapter: 'cli', enabled: true },
+        data: { enabled: false },
+      });
+      if (disabled.count > 0) {
+        console.warn(
+          `[security] disabled ${disabled.count} CLI agent(s): OTEAM_ALLOW_CLI_AGENTS is not 1`,
+        );
       }
     }
   }
