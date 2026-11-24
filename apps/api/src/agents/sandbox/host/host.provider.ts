@@ -22,6 +22,7 @@ import type {
   SandboxPreflightResult,
   SandboxProvider,
   SandboxSession,
+  SandboxViewPaths,
 } from '../sandbox';
 
 export const HOST_WARNING = '[sandbox] HOST BACKEND — NOT A SECURITY BOUNDARY (development only)';
@@ -169,6 +170,11 @@ export class HostSandboxProvider implements SandboxProvider {
 
   async preflight(): Promise<SandboxPreflightResult> {
     return { ok: true, detail: 'host backend available (not a security boundary)' };
+  }
+
+  viewPaths(policy: SandboxPolicy): SandboxViewPaths {
+    // No mapping: the host backend operates on real paths.
+    return { home: policy.userHome, workspace: policy.workspacePath };
   }
 
   async start(policy: SandboxPolicy): Promise<SandboxSession> {

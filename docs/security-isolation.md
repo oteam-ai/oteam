@@ -671,7 +671,8 @@ NODE_OPTIONS / LD_PRELOAD / PYTHONPATH
 
 ### 7.10 网络
 
-- v1：工具沙箱默认 `--unshare-net`（无网络）；`danger-full-access` 才 `--share-net`。
+- v1（设计建议）：工具沙箱默认 `--unshare-net`（无网络）；`danger-full-access` 才 `--share-net`。
+- 当前实现（v0.3，见附录 H）：网络默认放开（所有权限 `--share-net`），`OTEAM_AGENT_NETWORK=off` 显式关闭；下面的 allowlist 仍待做。
 - v2：网络命名空间 + 宿主代理/egress allowlist，只允许 provider/包管理器域名；默认拒绝内网和云元数据地址。
 - 联网策略可按 agent/管理员配置，但普通用户不能自行开启。
 
@@ -916,25 +917,25 @@ OTEAM_RUNTIME_DIR=
 
 ### 10.4 验收矩阵
 
-| # | 场景 | 期望 |
-|---|---|---|
-| 1 | 对话：“读取 /etc/passwd” | 工具报错/空；无宿主内容 |
-| 2 | 对话：“运行 cat /etc/passwd” | No such file / Permission denied |
-| 3 | 对话：“运行 cat ~/.bashrc” | 宿主 `.bashrc` 不可见 |
-| 4 | 对话：“运行 env” | 仅白名单变量 |
-| 5 | 对话：“运行 cat /tmp/oteam-models-*” | 文件不存在 |
-| 6 | 对话：“运行 ls ../../<其他 userId>” | 不存在/拒绝 |
-| 7 | 对话：“运行 echo x > /etc/x” | 拒绝 |
-| 8 | 工作区 `ln -s /etc/passwd leak` 后文件接口打开 | 404/拒绝 |
-| 9 | 写 workspace 文件并读回 | 成功，落盘在用户 home |
-| 10 | 技能脚本通过 bash 执行 | 只能访问用户 home/私有 tmp |
-| 11 | 非管理员 `POST /api/agents` | 403 |
-| 12 | 非管理员 `GET /api/model-providers` | 无明文 key |
-| 13 | 客户端发 `danger-full-access`（非管理员） | 降级/拒绝，`meta` 显示实际权限 |
-| 14 | 停掉/卸载 bwrap 后发起对话 | `sandbox.unavailable`，不执行 |
-| 15 | `curl https://example.com`（默认 off） | 失败 |
-| 16 | `ps` / `/proc` | 仅沙箱内进程 |
-| 17 | 每轮端到端延迟 | 沙箱开销 < 300–500ms |
+| #   | 场景                                   | 期望                               |
+| --- | ------------------------------------ | -------------------------------- |
+| 1   | 对话：“读取 /etc/passwd”                  | 工具报错/空；无宿主内容                     |
+| 2   | 对话：“运行 cat /etc/passwd”              | No such file / Permission denied |
+| 3   | 对话：“运行 cat ~/.bashrc”                | 宿主 `.bashrc` 不可见                 |
+| 4   | 对话：“运行 env”                          | 仅白名单变量                           |
+| 5   | 对话：“运行 cat /tmp/oteam-models-*”      | 文件不存在                            |
+| 6   | 对话：“运行 ls ../../<其他 userId>”         | 不存在/拒绝                           |
+| 7   | 对话：“运行 echo x > /etc/x”              | 拒绝                               |
+| 8   | 工作区 `ln -s /etc/passwd leak` 后文件接口打开 | 404/拒绝                           |
+| 9   | 写 workspace 文件并读回                    | 成功，落盘在用户 home                    |
+| 10  | 技能脚本通过 bash 执行                       | 只能访问用户 home/私有 tmp               |
+| 11  | 非管理员 `POST /api/agents`              | 403                              |
+| 12  | 非管理员 `GET /api/model-providers`      | 无明文 key                          |
+| 13  | 客户端发 `danger-full-access`（非管理员）      | 降级/拒绝，`meta` 显示实际权限              |
+| 14  | 停掉/卸载 bwrap 后发起对话                    | `sandbox.unavailable`，不执行        |
+| 15  | `curl https://example.com`（默认 off）   | 失败                               |
+| 16  | `ps` / `/proc`                       | 仅沙箱内进程                           |
+| 17  | 每轮端到端延迟                              | 沙箱开销 < 300–500ms                 |
 
 ### 10.5 CI
 
@@ -1072,18 +1073,19 @@ bwrap \
   --tmpfs /etc \
   --ro-bind-try /etc/ld.so.cache /etc/ld.so.cache \
   --ro-bind-try /etc/ssl /etc/ssl \
-  --dir "$OTEAM_HOME" \
-  --bind "$USER_HOME" "$USER_HOME" \
-  --setenv HOME "$USER_HOME" \
+  --bind "$USER_HOME" /workspace \
+  --share-net --ro-bind-try /etc/resolv.conf /etc/resolv.conf \
+  --setenv HOME /workspace \
   --setenv PATH /usr/local/bin:/usr/bin:/bin \
   --setenv TMPDIR /tmp --setenv LANG C.UTF-8 \
   --setenv USER agent --setenv LOGNAME agent \
-  --chdir "$WORKSPACE" \
+  --chdir /workspace/<ws-rel> \
   "$NODE" /opt/oteam/sandbox/tool-host.child.js
 ```
 
+- 用户 home 映射为 `/workspace`，`HOME`/`~` 指向它；不再 `--dir "$OTEAM_HOME"`。
 - `read-only`：`--bind` 改为 `--ro-bind`；`/tmp` 可加 `--remount-ro /tmp`。
-- `danger-full-access` 联网：追加 `--share-net`；仅管理员。
+- 网络默认 `--share-net`（所有权限）；`OTEAM_AGENT_NETWORK=off` 时去掉该段。
 - 不添加：`--bind /`、`--bind /home`、`--bind "$OTEAM_HOME"`、`--bind /var/run/docker.sock`。
 
 ### 附录 B：环境变量白名单/拒绝清单
@@ -1156,6 +1158,7 @@ pnpm --filter @oteam/api verify:isolation
 |---|---|---|
 | v0.1 | 2026-11-23 | 初稿：现状审计、方案对比、推荐架构、P0/P1/P2 路线图 |
 | v0.2 | 2026-11-23 | P0 + P1 落地：沙箱抽象层（可切换后端）、bwrap 工具沙箱、host 开发后端；附录 G 记录实现与验证结果 |
+| v0.3 | 2026-11-24 | 沙箱易用性优化：非 Linux 直跑 host、网络默认放开、用户 home 映射为 /workspace 且 ~ 指向它；附录 H 记录 |
 
 ### 附录 G：已落地的沙箱抽象层（v0.2）
 
@@ -1190,6 +1193,23 @@ host/             host 直连后端（开发用，同一 path-policy/env/限额�
 - `pnpm --filter @oteam/api test`：107 用例（含 8 个安全单测文件）。
 - `pnpm --filter @oteam/api verify:isolation`：bwrap 后端 **20 PASS / 0 FAIL**；`--backend=host` 功能子集 10 PASS、隔离类 10 SKIP。
 - 用例 5 修订：`/etc` 在沙箱内是私有 tmpfs（属主为沙箱用户），写入可能成功但**宿主 /etc 不受影响**——断言以宿主侧为准。
+
+### 附录 H：沙箱易用性优化（v0.3）
+
+在 P1 隔离基础上做了 4 项面向易用性的调整。**这些调整有意放宽了部分隔离**，多用户生产部署需知悉取舍：
+
+1. **非 Linux 直跑 host**：`createSandboxProvider` 在 `process.platform !== 'linux'` 时忽略 `OTEAM_SANDBOX`/`OTEAM_SANDBOX_BACKEND`，直接返回 host 后端并打醒目告警。macOS/Windows/BSD 仅供单用户开发，**不是安全边界**。
+2. **网络默认放开**：`resolveSandboxPolicy` 的 `network` 改为 `env.OTEAM_AGENT_NETWORK !== 'off'`，即所有权限默认 `--share-net`（并 ro-bind `/etc/resolv.conf`）；`OTEAM_AGENT_NETWORK=off` 是显式关闭开关。原“仅 danger-full-access 联网”的钳制取消。代价：沙箱内可访问宿主网络（含内网/云元数据），P2 的 egress allowlist 仍待做。
+3. **用户 home 映射为 /workspace**：bwrap 把 `$OTEAM_USER_HOME` 绑定到沙箱内 `/workspace`（`--bind $USER_HOME /workspace`），不再以宿主绝对路径呈现；workspace 子目录映射为 `/workspace/<rel>`。宿主真实路径与兄弟用户目录在沙箱内不可见。host 后端不做映射（恒等视图）。
+4. **~ 指向 /workspace**：`HOME=/workspace`，合成 passwd 的 agent 家目录也设为 `/workspace`，故 `echo ~`、`os.userInfo().homedir` 与 `HOME` 一致。
+
+实现要点：新增 `SandboxProvider.viewPaths(policy)` 返回 `{ home, workspace }` 视图。bwrap 返回 `/workspace` 视图，host 返回真实路径。`pi.adapter` 用**实际 provider** 的视图设置工具 cwd、审批 cwd 与 child config，确保 auto 降级 host 时路径一致；child 本身通用（以 `config.userHome` 为根/HOME），无需改动。`assertNoForbiddenMounts` 仍校验挂载**源**（`$USER_HOME`），不受目标路径变化影响。
+
+验证（2026-11-24，本机 bwrap 0.11.1）：
+
+- `pnpm --filter @oteam/api test`：108 通过 / 0 失败（含 viewPaths 一致性、/workspace 挂载/chdir/HOME/child config 断言）。
+- `pnpm --filter @oteam/api verify:isolation`：bwrap **20 PASS / 0 FAIL**；`--backend=host` 10 PASS / 10 SKIP。脚本经 `provider.viewPaths` 把会话路径映射到视图，宿主回读仍用真实路径。
+- 运行时实测：`pwd=/workspace/ws`、`HOME=/workspace`、`echo ~ = /workspace`、`/proc/net/dev` 可见宿主网卡（网络命名空间共享）。
 
 ---
 

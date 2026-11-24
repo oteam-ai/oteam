@@ -143,8 +143,8 @@ GITHUB_TOKEN=<your-github-token> pnpm skills:connect
 
 oteam 面向互不信任的多用户部署，agent 工具默认在 **bubblewrap 沙箱**内执行（Linux）：
 
-- **沙箱边界**：每个会话只挂载该用户的 `$OTEAM_HOME/<userId>` 与私有 tmpfs `/tmp`；宿主 `/etc`、其他用户目录、`$OTEAM_HOME/.runtime`（含 provider key 的 models.json）均不可见。默认无网络（`OTEAM_AGENT_NETWORK=off`）。Pi 进程与模型密钥留在宿主，工具经 JSONL RPC 进沙箱执行。
-- **后端可切换**：`OTEAM_SANDBOX_BACKEND=bwrap|host`。`host` 为开发直连后端，走同一套路径校验/环境白名单/限额，但**不是安全边界**；`OTEAM_SANDBOX=required`（默认）下沙箱不可用时直接拒绝执行（fail closed），`auto`/`off` 仅用于开发并打醒目告警。
+- **沙箱边界**：每个会话只挂载该用户的 `$OTEAM_HOME/<userId>`（在沙箱内呈现为 `/workspace`，`HOME`/`~` 指向它）与私有 tmpfs `/tmp`；宿主 `/etc`、其他用户目录、`$OTEAM_HOME/.runtime`（含 provider key 的 models.json）均不可见。网络默认放开（`OTEAM_AGENT_NETWORK=off` 可关闭）。Pi 进程与模型密钥留在宿主，工具经 JSONL RPC 进沙箱执行。
+- **后端可切换**：`OTEAM_SANDBOX_BACKEND=bwrap|host`。`host` 为开发直连后端，走同一套路径校验/环境白名单/限额，但**不是安全边界**；`OTEAM_SANDBOX=required`（默认）下沙箱不可用时直接拒绝执行（fail closed），`auto`/`off` 仅用于开发并打醒目告警。非 Linux 平台（macOS/Windows/BSD）忽略沙箱模式，直接以 host 后端运行（仅单用户开发）。
 - **权限上限**：`OTEAM_MAX_PERMISSION`（默认 `workspace-write`）限制 composer 可选权限；`danger-full-access` 也只是沙箱内完全权限，不等于宿主权限。实际生效权限经 `meta.permission` 回传。
 - **环境白名单**：agent 子进程环境从零构造（PATH/HOME/TMPDIR/LANG/LC_ALL/TERM/USER/LOGNAME/SHELL），宿主密钥（`DATABASE_URL`、`*_KEY/*_TOKEN/*_SECRET` 等）一律不传入。
 - **宿主侧纵深防御**：文件接口/上传/技能写入经 realpath + 软链接拒绝校验；启动时 umask 077、数据目录 0700、数据库 0600；provider key 仅管理员可见明文。

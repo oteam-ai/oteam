@@ -76,8 +76,10 @@ export class PiAdapter implements AgentAdapter {
 
   async *run(context: AgentRunContext): AsyncGenerator<ChatStreamEvent> {
     const config = parseConfig(context.config);
-    const cwd = context.cwd;
-    const permissionPolicy = permissionPromptPolicy(context.permission, cwd);
+    // cwd/permissionPolicy are refined to the backend's path view once the
+    // provider is known (bwrap presents the user home at /workspace).
+    let cwd = context.cwd;
+    let permissionPolicy = permissionPromptPolicy(context.permission, cwd);
 
     const queue: ChatStreamEvent[] = [];
     let finished = false;
@@ -131,9 +133,16 @@ export class PiAdapter implements AgentAdapter {
         audit: (message) =>
           console.warn(`[sandbox] user=${context.userId} conv=${context.conversationId} ${message}`),
       });
+      const view = provider.viewPaths(sandboxPolicy);
+      cwd = view.workspace;
+      permissionPolicy = permissionPromptPolicy(context.permission, cwd);
       sandbox = lazySandboxSession(provider, sandboxPolicy);
       const factories = await this.sdkClient.toolFactories();
-      customTools = buildSandboxTools(factories, sandbox, sandboxPolicy);
+      customTools = buildSandboxTools(factories, sandbox, {
+        ...sandboxPolicy,
+        userHome: view.home,
+        workspacePath: view.workspace,
+      });
       toolAllowlist = sandboxToolNames(sandboxPolicy.permission);
     } catch (err) {
       yield {

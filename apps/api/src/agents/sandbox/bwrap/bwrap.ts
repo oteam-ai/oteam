@@ -8,12 +8,21 @@ import { spawn } from 'node:child_process';
 import { existsSync, lstatSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { buildAgentEnv } from '../env';
-import type { SandboxPolicy, SandboxPreflightResult } from '../sandbox';
+import type { SandboxPolicy, SandboxPreflightResult, SandboxViewPaths } from '../sandbox';
 import { SandboxError } from '../sandbox';
 
 export const SANDBOX_MOUNT_DIR = '/opt/oteam/sandbox';
 export const SANDBOX_NODE_DIR = '/opt/oteam/node';
 export const CHILD_ENTRY = `${SANDBOX_MOUNT_DIR}/bwrap/tool-host.child.js`;
+/** The user home is presented at this path inside the sandbox (HOME/~ point here). */
+export const SANDBOX_WORKSPACE_DIR = '/workspace';
+
+/** Map host user home/workspace to the in-sandbox /workspace view. */
+export function bwrapViewPaths(policy: SandboxPolicy): SandboxViewPaths {
+  const rel = relative(policy.userHome, policy.workspacePath);
+  const workspace = rel === '' ? SANDBOX_WORKSPACE_DIR : join(SANDBOX_WORKSPACE_DIR, rel);
+  return { home: SANDBOX_WORKSPACE_DIR, workspace };
+}
 
 export interface BwrapBuildOptions {
   mergedUsr: boolean;
@@ -63,6 +72,7 @@ export function buildBwrapArgs(policy: SandboxPolicy, opts: BwrapBuildOptions): 
       '--ro-bind-try', '/lib64', '/lib64',
     );
   }
+  const view = bwrapViewPaths(policy);
   args.push(
     '--ro-bind', opts.sandboxScriptDir, SANDBOX_MOUNT_DIR,
     '--ro-bind', opts.nodeDir, SANDBOX_NODE_DIR,
@@ -71,25 +81,24 @@ export function buildBwrapArgs(policy: SandboxPolicy, opts: BwrapBuildOptions): 
     '--ro-bind-try', '/etc/ssl', '/etc/ssl',
     '--ro-bind', opts.passwdFile, '/etc/passwd',
     '--ro-bind', opts.groupFile, '/etc/group',
-    // Empty shell so the user-home bind has a parent; siblings stay invisible.
-    '--dir', policy.oteamHome,
   );
+  // User home is presented at /workspace; the host path and sibling users stay invisible.
   if (readOnly) {
-    args.push('--ro-bind', policy.userHome, policy.userHome, '--remount-ro', '/tmp');
+    args.push('--ro-bind', policy.userHome, view.home, '--remount-ro', '/tmp');
   } else {
-    args.push('--bind', policy.userHome, policy.userHome);
+    args.push('--bind', policy.userHome, view.home);
   }
   if (policy.network) {
     args.push('--share-net', '--ro-bind-try', '/etc/resolv.conf', '/etc/resolv.conf');
   }
-  const env = buildAgentEnv({ home: policy.userHome });
+  const env = buildAgentEnv({ home: view.home });
   for (const [key, value] of Object.entries(env)) {
     args.push('--setenv', key, value);
   }
-  args.push('--chdir', policy.workspacePath);
+  args.push('--chdir', view.workspace);
   const childConfig = JSON.stringify({
-    userHome: policy.userHome,
-    workspacePath: policy.workspacePath,
+    userHome: view.home,
+    workspacePath: view.workspace,
     writable: !readOnly,
     limits: policy.limits,
   });

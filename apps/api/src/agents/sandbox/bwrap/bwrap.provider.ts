@@ -12,8 +12,9 @@ import type {
   SandboxPreflightResult,
   SandboxProvider,
   SandboxSession,
+  SandboxViewPaths,
 } from '../sandbox';
-import { buildBwrapArgs, detectSandboxRuntime } from './bwrap';
+import { buildBwrapArgs, bwrapViewPaths, detectSandboxRuntime } from './bwrap';
 import type { DetectOptions } from './bwrap';
 import { ToolHostClient } from './tool-host.client';
 
@@ -34,6 +35,10 @@ export class BwrapSandboxProvider implements SandboxProvider {
     return { ok: result.ok, detail: result.detail };
   }
 
+  viewPaths(policy: SandboxPolicy): SandboxViewPaths {
+    return bwrapViewPaths(policy);
+  }
+
   async start(policy: SandboxPolicy): Promise<SandboxSession> {
     const detected = await detectSandboxRuntime(this.opts);
     if (!detected.ok) {
@@ -52,10 +57,11 @@ export class BwrapSandboxProvider implements SandboxProvider {
     const passwdFile = join(runtimeSandboxDir, 'passwd');
     const groupFile = join(runtimeSandboxDir, 'group');
     // Keep the real uid so bind-mounted files keep their owner and
-    // os.userInfo() works; no --uid remapping.
+    // os.userInfo() works; no --uid remapping. The agent home is the /workspace
+    // view so os.userInfo().homedir matches HOME.
     writeFileSync(
       passwdFile,
-      `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${policy.userHome}:/bin/bash\n`,
+      `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${bwrapViewPaths(policy).home}:/bin/bash\n`,
       { mode: 0o600 },
     );
     writeFileSync(groupFile, `root:x:0:\nagent:x:${gid}:\n`, { mode: 0o600 });

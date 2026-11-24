@@ -43,6 +43,16 @@ export async function createSandboxProvider(
     throw new SandboxError('E_BAD_REQUEST', `unknown sandbox backend: ${name}`);
   };
 
+  // bwrap is Linux-only. On other platforms ignore the configured mode/backend
+  // and run directly on the host backend (single-user development convenience).
+  if (process.platform !== 'linux') {
+    audit(
+      `[sandbox] non-Linux platform (${process.platform}) — sandbox mode ignored, ` +
+        'HOST backend — NOT A SECURITY BOUNDARY',
+    );
+    return make('host');
+  }
+
   if (policy.mode === 'off') {
     audit('[sandbox] mode=off — HOST BACKEND, NOT A SECURITY BOUNDARY');
     return make('host');

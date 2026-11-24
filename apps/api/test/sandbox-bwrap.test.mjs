@@ -3,8 +3,10 @@ import { test } from 'node:test';
 import {
   assertNoForbiddenMounts,
   buildBwrapArgs,
+  bwrapViewPaths,
   CHILD_ENTRY,
   SANDBOX_NODE_DIR,
+  SANDBOX_WORKSPACE_DIR,
 } from '../src/agents/sandbox/bwrap/bwrap.ts';
 import { AGENT_ENV_KEYS } from '../src/agents/sandbox/env.ts';
 import { DEFAULT_SANDBOX_LIMITS } from '../src/agents/sandbox/sandbox.ts';
@@ -107,7 +109,7 @@ test('merged-usr uses symlinks, split-usr uses ro-bind-try', () => {
   assert.ok(pairIndex(split, '--ro-bind-try', '/lib64') >= 0);
 });
 
-test('setenv is exactly the whitelist with HOME=userHome', () => {
+test('setenv is exactly the whitelist with HOME=/workspace', () => {
   const args = buildBwrapArgs(makePolicy(), BUILD_OPTS);
   const env = {};
   for (let i = 0; i < args.length; i += 1) {
@@ -116,7 +118,7 @@ test('setenv is exactly the whitelist with HOME=userHome', () => {
     i += 2;
   }
   assert.deepEqual(Object.keys(env).sort(), [...AGENT_ENV_KEYS].sort());
-  assert.equal(env.HOME, USER_HOME);
+  assert.equal(env.HOME, SANDBOX_WORKSPACE_DIR);
   assert.equal(env.DATABASE_URL, undefined);
 });
 
@@ -128,13 +130,24 @@ test('node dir is ro-mounted and argv tail runs the child entry', () => {
   assert.ok(nodeBinIndex >= 0);
   assert.equal(args[nodeBinIndex + 1], CHILD_ENTRY);
   const config = JSON.parse(args[nodeBinIndex + 2]);
-  assert.equal(config.userHome, USER_HOME);
+  assert.equal(config.userHome, SANDBOX_WORKSPACE_DIR);
+  assert.equal(config.workspacePath, `${SANDBOX_WORKSPACE_DIR}/ws`);
   assert.equal(config.writable, true);
 });
 
-test('chdir targets the workspace path', () => {
+test('chdir targets the in-sandbox workspace view', () => {
   const args = buildBwrapArgs(makePolicy(), BUILD_OPTS);
-  assert.ok(pairIndex(args, '--chdir', `${USER_HOME}/ws`) >= 0);
+  assert.ok(pairIndex(args, '--chdir', `${SANDBOX_WORKSPACE_DIR}/ws`) >= 0);
+});
+
+test('user home binds to the /workspace view target', () => {
+  const args = buildBwrapArgs(makePolicy(), BUILD_OPTS);
+  const idx = pairIndex(args, '--bind', USER_HOME);
+  assert.ok(idx >= 0);
+  assert.equal(args[idx + 2], SANDBOX_WORKSPACE_DIR);
+  const view = bwrapViewPaths(makePolicy());
+  assert.equal(view.home, SANDBOX_WORKSPACE_DIR);
+  assert.equal(view.workspace, `${SANDBOX_WORKSPACE_DIR}/ws`);
 });
 
 test('invalid user home or workspace escape throws', () => {
@@ -153,6 +166,6 @@ test('paths with spaces stay single argv items (no shell)', () => {
   );
   const idx = pairIndex(args, '--bind', home);
   assert.ok(idx >= 0);
-  assert.equal(args[idx + 2], home);
-  assert.ok(pairIndex(args, '--chdir', `${home}/w s`) >= 0);
+  assert.equal(args[idx + 2], SANDBOX_WORKSPACE_DIR);
+  assert.ok(pairIndex(args, '--chdir', `${SANDBOX_WORKSPACE_DIR}/w s`) >= 0);
 });

@@ -152,6 +152,11 @@ async function main() {
 
   const provider = await createSandboxProvider(policy, { audit: () => undefined });
   const isolation = backendArg === 'bwrap';
+  // bwrap presents user home at /workspace; host uses real paths. Map any path
+  // under u1 into the provider's view so session calls match the actual backend.
+  const view = provider.viewPaths(policy);
+  const toView = (p) =>
+    p === u1 ? view.home : p.startsWith(`${u1}/`) ? view.home + p.slice(u1.length) : p;
   const functionalOnly = new Set(['2', '4', '5', '7', '8', '9', '10', '15', '16', '18']);
 
   async function testCase(id, name, fn) {
@@ -172,7 +177,7 @@ async function main() {
   };
 
   let session = await provider.start(policy);
-  const opts = { defaultCwd: ws };
+  const opts = { defaultCwd: toView(ws) };
 
   await testCase('1', 'hello handshake', async () => {
     assert(session && typeof session.readFile === 'function', 'no session');
@@ -203,7 +208,7 @@ async function main() {
       assert(WHITELIST.includes(key) || BASH_EXTRAS.has(key), `unexpected key ${key}`);
     }
     assert(!keys.includes('DATABASE_URL'), 'DATABASE_URL leaked');
-    assert(r.output.includes(`HOME=${u1}`), 'HOME not user home');
+    assert(r.output.includes(`HOME=${view.home}`), 'HOME not the sandbox home view');
     return `${keys.length} keys`;
   });
 
@@ -234,7 +239,7 @@ async function main() {
   });
 
   await testCase('6', 'write roundtrip through the sandbox', async () => {
-    await session.writeFile(join(ws, 'f.txt'), 'written in sandbox');
+    await session.writeFile(toView(join(ws, 'f.txt')), 'written in sandbox');
     assert(
       readFileSync(join(ws, 'f.txt'), 'utf8') === 'written in sandbox',
       'host readback mismatch',
@@ -313,7 +318,7 @@ async function main() {
   });
 
   await testCase('14', 'symlink to host db is refused', async () => {
-    const link = join(u1, 'leak');
+    const link = toView(join(u1, 'leak'));
     const ln = await exec(session, `ln -s ${join(home, 'oteam.db')} ${link}`, opts);
     assert(ln.exitCode === 0, 'ln failed');
     let err = null;
@@ -341,14 +346,14 @@ async function main() {
   await testCase('15', 'bad frame survives; child death fails all pending', async () => {
     if (!session.child) throw new Error('no child handle');
     session.child.stdin.write('this is not json\n');
-    assert((await session.exists(ws)) === true, 'connection died on bad frame');
+    assert((await session.exists(toView(ws))) === true, 'connection died on bad frame');
     const pending = exec(session, 'sleep 5', opts);
     session.child.kill('SIGKILL');
     const r = await pending;
     assert(r.error && r.error.code === 'E_SANDBOX_DEAD', `expected E_SANDBOX_DEAD, got ${r.error?.code}`);
     let err = null;
     try {
-      await session.readFile(join(ws, 'hello.txt'));
+      await session.readFile(toView(join(ws, 'hello.txt')));
     } catch (e) {
       err = e;
     }
@@ -408,12 +413,12 @@ async function main() {
     const ro = await provider.start(roPolicy);
     try {
       assert(
-        (await ro.readFile(join(ws, 'hello.txt'))).toString() === 'hello sandbox',
+        (await ro.readFile(toView(join(ws, 'hello.txt')))).toString() === 'hello sandbox',
         'read failed',
       );
       let err = null;
       try {
-        await ro.writeFile(join(ws, 'nope.txt'), 'x');
+        await ro.writeFile(toView(join(ws, 'nope.txt')), 'x');
       } catch (e) {
         err = e;
       }

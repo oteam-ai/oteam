@@ -68,11 +68,19 @@ export interface SandboxPreflightResult {
   detail: string;
 }
 
+/** The path view a backend presents to tools (bwrap maps home to /workspace). */
+export interface SandboxViewPaths {
+  home: string;
+  workspace: string;
+}
+
 export interface SandboxProvider {
   /** 'bwrap' | 'host' (P2: 'docker'). */
   readonly name: string;
   preflight(): Promise<SandboxPreflightResult>;
   start(policy: SandboxPolicy): Promise<SandboxSession>;
+  /** In-sandbox view of user home/workspace; tools and approval use these paths. */
+  viewPaths(policy: SandboxPolicy): SandboxViewPaths;
 }
 
 export type SandboxMode = 'required' | 'auto' | 'off';
@@ -89,7 +97,7 @@ export interface SandboxPolicy {
   backend: string;
   mode: SandboxMode;
   permission: PermissionMode;
-  /** Effective only for danger-full-access; otherwise forced false. */
+  /** Open by default; OTEAM_AGENT_NETWORK=off disables it. */
   network: boolean;
   userHome: string;
   workspacePath: string;

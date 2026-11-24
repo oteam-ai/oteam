@@ -43,16 +43,16 @@ function fakeProvider(name, preflightOk) {
   };
 }
 
-test('policy defaults: bwrap backend, required mode, network gated by danger', () => {
+test('policy defaults: bwrap backend, required mode, network open by default', () => {
   const policy = policyFor();
   assert.equal(policy.backend, 'bwrap');
   assert.equal(policy.mode, 'required');
-  assert.equal(policy.network, false);
+  assert.equal(policy.network, true);
   assert.deepEqual(policy.limits, DEFAULT_SANDBOX_LIMITS);
-  const net = policyFor({ permission: 'danger-full-access' }, { OTEAM_AGENT_NETWORK: 'on' });
-  assert.equal(net.network, true);
-  const gated = policyFor({}, { OTEAM_AGENT_NETWORK: 'on' });
-  assert.equal(gated.network, false);
+  const danger = policyFor({ permission: 'danger-full-access' });
+  assert.equal(danger.network, true);
+  const off = policyFor({}, { OTEAM_AGENT_NETWORK: 'off' });
+  assert.equal(off.network, false);
   const badMode = policyFor({}, { OTEAM_SANDBOX: 'whatever' });
   assert.equal(badMode.mode, 'required');
 });
@@ -129,6 +129,23 @@ test('lazy session defers start and disposes cleanly', async () => {
   assert.equal(starts, 1);
   await lazy.dispose();
   await assert.rejects(lazy.readFile('/z'), (err) => err.code === 'E_SANDBOX_DEAD');
+});
+
+test('viewPaths: host is identity, bwrap maps user home to /workspace', () => {
+  const policy = policyFor({ workspacePath: undefined });
+  const hostView = new HostSandboxProvider().viewPaths(policy);
+  assert.equal(hostView.home, policy.userHome);
+  assert.equal(hostView.workspace, policy.workspacePath);
+
+  const bwrapView = new BwrapSandboxProvider().viewPaths(policy);
+  assert.equal(bwrapView.home, '/workspace');
+  assert.equal(bwrapView.workspace, '/workspace');
+
+  const nested = policyFor();
+  nested.workspacePath = `${nested.userHome}/ws`;
+  const nestedView = new BwrapSandboxProvider().viewPaths(nested);
+  assert.equal(nestedView.home, '/workspace');
+  assert.equal(nestedView.workspace, '/workspace/ws');
 });
 
 test('both backends return objects implementing the full SandboxSession', async (t) => {

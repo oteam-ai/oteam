@@ -33,9 +33,9 @@ export function resolveSandboxPolicy(
     backend: env.OTEAM_SANDBOX_BACKEND ?? 'bwrap',
     mode: parseMode(env.OTEAM_SANDBOX),
     permission: context.permission,
-    network:
-      env.OTEAM_AGENT_NETWORK === 'on' &&
-      context.permission === 'danger-full-access',
+    // Network is open by default for every permission; OTEAM_AGENT_NETWORK=off
+    // is the explicit opt-out.
+    network: env.OTEAM_AGENT_NETWORK !== 'off',
     userHome: context.userHome,
     workspacePath: context.workspacePath ?? context.userHome,
     oteamHome,
