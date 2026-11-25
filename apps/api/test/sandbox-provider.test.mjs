@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -12,6 +12,7 @@ import {
 import { DEFAULT_SANDBOX_LIMITS } from '../src/agents/sandbox/sandbox.ts';
 import { HostSandboxProvider } from '../src/agents/sandbox/host/host.provider.ts';
 import { BwrapSandboxProvider } from '../src/agents/sandbox/bwrap/bwrap.provider.ts';
+import { DockerSandboxProvider } from '../src/agents/sandbox/docker/docker.provider.ts';
 
 const TEST_DIR = fileURLToPath(new URL('.', import.meta.url));
 const SESSION_METHODS = [
@@ -103,11 +104,51 @@ test('off always uses host with a warning', async () => {
   assert.ok(warnings.some((w) => w.includes('NOT A SECURITY BOUNDARY')));
 });
 
-test('unknown backend (docker) throws an explicit error', async () => {
+test('unknown backend throws an explicit error', async () => {
   await assert.rejects(
-    createSandboxProvider(policyFor({}, { OTEAM_SANDBOX_BACKEND: 'docker' })),
+    createSandboxProvider(policyFor({}, { OTEAM_SANDBOX_BACKEND: 'vm' })),
     (err) => err.code === 'E_BAD_REQUEST' && /unknown sandbox backend/.test(err.message),
   );
+});
+
+test('docker backend is selected when its preflight passes', async () => {
+  const docker = fakeProvider('docker', true);
+  const provider = await createSandboxProvider(
+    policyFor({}, { OTEAM_SANDBOX_BACKEND: 'docker' }),
+    { providers: { docker } },
+  );
+  assert.equal(provider, docker);
+});
+
+test('docker preflight failure under required throws, never falls back', async () => {
+  await assert.rejects(
+    createSandboxProvider(policyFor({}, { OTEAM_SANDBOX_BACKEND: 'docker' }), {
+      providers: { docker: fakeProvider('docker', false), host: fakeProvider('host', true) },
+    }),
+    (err) => err.code === 'E_SANDBOX_START',
+  );
+});
+
+test('docker preflight failure under auto falls back to host with a warning', async () => {
+  const warnings = [];
+  const host = fakeProvider('host', true);
+  const provider = await createSandboxProvider(
+    policyFor({}, { OTEAM_SANDBOX_BACKEND: 'docker', OTEAM_SANDBOX: 'auto' }),
+    { providers: { docker: fakeProvider('docker', false), host }, audit: (m) => warnings.push(m) },
+  );
+  assert.equal(provider, host);
+  assert.ok(warnings.some((w) => w.includes('NOT A SECURITY BOUNDARY')));
+});
+
+test('policy carries docker image and CLI overrides from env', () => {
+  const policy = policyFor({}, {
+    OTEAM_SANDBOX_BACKEND: 'docker',
+    OTEAM_SANDBOX_DOCKER_IMAGE: 'node:22-bookworm-slim',
+    OTEAM_SANDBOX_DOCKER_BIN: '/usr/bin/docker',
+  });
+  assert.equal(policy.backend, 'docker');
+  assert.equal(policy.dockerImage, 'node:22-bookworm-slim');
+  assert.equal(policy.dockerPath, '/usr/bin/docker');
 });
 
 test('lazy session defers start and disposes cleanly', async () => {
@@ -146,6 +187,9 @@ test('viewPaths: host is identity, bwrap maps user home to /workspace', () => {
   const nestedView = new BwrapSandboxProvider().viewPaths(nested);
   assert.equal(nestedView.home, '/workspace');
   assert.equal(nestedView.workspace, '/workspace/ws');
+
+  const dockerView = new DockerSandboxProvider().viewPaths(nested);
+  assert.deepEqual(dockerView, nestedView);
 });
 
 test('both backends return objects implementing the full SandboxSession', async (t) => {
@@ -180,4 +224,38 @@ test('both backends return objects implementing the full SandboxSession', async 
     assert.equal(typeof bwrapSession[method], 'function', `bwrap missing ${method}`);
   }
   await bwrapSession.dispose();
+});
+
+test('docker backend returns a full SandboxSession when available', async (t) => {
+  const distChild = join(TEST_DIR, '../dist/agents/sandbox/bwrap/tool-host.child.js');
+  if (!existsSync(distChild)) {
+    t.skip('dist child missing — run pnpm build first');
+    return;
+  }
+  const docker = new DockerSandboxProvider();
+  const preflight = await docker.preflight();
+  if (!preflight.ok) {
+    t.skip(`docker preflight failed: ${preflight.detail}`);
+    return;
+  }
+  const policy = policyFor();
+  let session;
+  try {
+    session = await docker.start(policy);
+  } catch (err) {
+    t.skip(`docker start unavailable in unit context: ${err.message}`);
+    return;
+  }
+  for (const method of SESSION_METHODS) {
+    assert.equal(typeof session[method], 'function', `docker missing ${method}`);
+  }
+  assert.match(session.containerName, /^oteam-sbx-/);
+  const view = docker.viewPaths(policy);
+  await session.writeFile(`${view.workspace}/docker-probe.txt`, 'docker ok');
+  assert.equal(
+    (await session.readFile(`${view.workspace}/docker-probe.txt`)).toString(),
+    'docker ok',
+  );
+  assert.equal(readFileSync(join(policy.userHome, 'docker-probe.txt'), 'utf8'), 'docker ok');
+  await session.dispose();
 });

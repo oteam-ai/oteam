@@ -23,6 +23,7 @@ export interface PublicModelProvider {
   custom: boolean;
   protocol: string;
   verified: boolean;
+  /** Admin settings only; '' for non-admins (chat picker doesn't need it). */
   baseUrl: string;
   /** Plaintext only for admins (settings editing); '' for everyone else. */
   apiKey: string;
@@ -38,7 +39,10 @@ export class ModelProvidersService {
   constructor(private readonly prisma: PrismaService) {}
 
   async list(viewerIsAdmin: boolean): Promise<PublicModelProvider[]> {
+    // Non-admins only get the enabled providers the chat picker needs;
+    // disabled providers and connection details stay in the admin settings.
     const rows = await this.prisma.modelProvider.findMany({
+      where: viewerIsAdmin ? undefined : { enabled: true },
       orderBy: { key: 'asc' },
     });
     return rows.map((row) => this.toPublic(row, viewerIsAdmin));
@@ -193,16 +197,16 @@ export class ModelProvidersService {
       .filter((model) => model.id !== '' || model.name !== '');
   }
 
-  private toPublic(row: ModelProviderRow, includeKey: boolean): PublicModelProvider {
+  private toPublic(row: ModelProviderRow, viewerIsAdmin: boolean): PublicModelProvider {
     return {
       key: row.key,
       name: row.name,
       custom: row.custom,
       protocol: row.protocol,
       verified: row.verified,
-      baseUrl: row.baseUrl,
-      apiKey: includeKey ? row.apiKey : '',
-      hasApiKey: row.apiKey !== '',
+      baseUrl: viewerIsAdmin ? row.baseUrl : '',
+      apiKey: viewerIsAdmin ? row.apiKey : '',
+      hasApiKey: viewerIsAdmin ? row.apiKey !== '' : false,
       model: row.model,
       models: this.parseModels(row.models),
       enabled: row.enabled,

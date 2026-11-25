@@ -18,7 +18,7 @@ export interface SandboxPolicyContext {
 
 const MODES: readonly SandboxMode[] = ['required', 'auto', 'off'];
 
-function parseMode(raw: string | undefined): SandboxMode {
+export function parseSandboxMode(raw: string | undefined): SandboxMode {
   // Invalid values fail closed to required.
   return MODES.includes(raw as SandboxMode) ? (raw as SandboxMode) : 'required';
 }
@@ -31,7 +31,7 @@ export function resolveSandboxPolicy(
   const runtimeDir = env.OTEAM_RUNTIME_DIR ?? join(oteamHome, '.runtime');
   return {
     backend: env.OTEAM_SANDBOX_BACKEND ?? 'bwrap',
-    mode: parseMode(env.OTEAM_SANDBOX),
+    mode: parseSandboxMode(env.OTEAM_SANDBOX),
     permission: context.permission,
     // Network is open by default for every permission; OTEAM_AGENT_NETWORK=off
     // is the explicit opt-out.
@@ -42,6 +42,8 @@ export function resolveSandboxPolicy(
     runtimeDir,
     bwrapPath: env.OTEAM_SANDBOX_BIN,
     nodePath: env.OTEAM_SANDBOX_NODE,
+    dockerPath: env.OTEAM_SANDBOX_DOCKER_BIN,
+    dockerImage: env.OTEAM_SANDBOX_DOCKER_IMAGE,
     limits: { ...DEFAULT_SANDBOX_LIMITS },
   };
 }

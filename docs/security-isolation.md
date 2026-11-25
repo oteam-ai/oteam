@@ -838,7 +838,12 @@ export interface AgentRunContext {
 ```dotenv
 # 沙箱：required=生产必须；auto=有 bwrap 则用（开发）；off=单用户开发（危险）
 OTEAM_SANDBOX=required
+# 后端：bwrap（默认）| docker（容器，跨平台）| host（开发直连，非安全边界）
+OTEAM_SANDBOX_BACKEND=bwrap
 OTEAM_SANDBOX_BIN=/usr/bin/bwrap
+# docker 后端：镜像需本地已拉取；CLI 路径可覆盖
+OTEAM_SANDBOX_DOCKER_IMAGE=node:22-bookworm-slim
+OTEAM_SANDBOX_DOCKER_BIN=/usr/bin/docker
 
 # 工具网络：off|on；v1 建议 off，v2 用代理/allowlist
 OTEAM_AGENT_NETWORK=off
@@ -1143,6 +1148,8 @@ bwrap --unshare-all --die-with-parent --ro-bind /usr /usr \
 
 # 隔离验收（新增）
 pnpm --filter @oteam/api verify:isolation
+# docker 后端（需本地镜像；DOCKER_HOST 指向可用 daemon）
+pnpm --filter @oteam/api verify:isolation --backend=docker
 ```
 
 ### 附录 E：参考
@@ -1159,6 +1166,7 @@ pnpm --filter @oteam/api verify:isolation
 | v0.1 | 2026-11-23 | 初稿：现状审计、方案对比、推荐架构、P0/P1/P2 路线图 |
 | v0.2 | 2026-11-23 | P0 + P1 落地：沙箱抽象层（可切换后端）、bwrap 工具沙箱、host 开发后端；附录 G 记录实现与验证结果 |
 | v0.3 | 2026-11-24 | 沙箱易用性优化：非 Linux 直跑 host、网络默认放开、用户 home 映射为 /workspace 且 ~ 指向它；附录 H 记录 |
+| v0.4 | 2026-11-25 | Docker 沙箱后端落地：容器内复用同一 RPC 工具进程，/workspace 视图与 bwrap 一致；附录 I 记录 |
 
 ### 附录 G：已落地的沙箱抽象层（v0.2）
 
@@ -1173,13 +1181,15 @@ env.ts            环境白名单（从零构造），宿主/child 共用
 exec-runner.ts    bash 执行器（超时权威 + 输出截断 + 进程组 kill），两端共用
 fs-util.ts        glob / 图片 mime 嗅探，两端共用
 tools.ts          Pi operations 薄映射（bash 忽略传入 env；grep 不注册）
+probe.ts          通用预检子进程探测（bwrap/docker 共用）
 bwrap/            bwrap 参数构造 + 预检 + JSONL RPC + child + client + provider
+docker/           docker 参数构造 + 预检 + provider（复用 bwrap/ 的 RPC child/client）
 host/             host 直连后端（开发用，同一 path-policy/env/限额，非安全边界）
 ```
 
 关键语义：
 
-- **后端切换**：`OTEAM_SANDBOX_BACKEND=bwrap|host`（docker 留作 P2 插槽，未知后端显式报错）。
+- **后端切换**：`OTEAM_SANDBOX_BACKEND=bwrap|docker|host`（未知后端显式报错；docker 见附录 I）。
 - **mode**：`OTEAM_SANDBOX=required`（默认）预检失败即拒绝执行，host 在 required 下直接拒绝；`auto` 预检失败降级 host 并打醒目告警；`off` 恒 host + 告警。
 - **fail closed**：child 退出 → 所有 pending 与后续请求 `E_SANDBOX_DEAD`，绝不回退宿主；Pi loader 失败同样终止本轮。
 - **惰性启动**：纯聊天轮次不 spawn 沙箱；首个工具调用才 start（实测冷启动约 110ms）。
@@ -1198,7 +1208,7 @@ host/             host 直连后端（开发用，同一 path-policy/env/限额�
 
 在 P1 隔离基础上做了 4 项面向易用性的调整。**这些调整有意放宽了部分隔离**，多用户生产部署需知悉取舍：
 
-1. **非 Linux 直跑 host**：`createSandboxProvider` 在 `process.platform !== 'linux'` 时忽略 `OTEAM_SANDBOX`/`OTEAM_SANDBOX_BACKEND`，直接返回 host 后端并打醒目告警。macOS/Windows/BSD 仅供单用户开发，**不是安全边界**。
+1. **非 Linux 直跑 host**：`createSandboxProvider` 在 `process.platform !== 'linux'` 时忽略 `OTEAM_SANDBOX`/`OTEAM_SANDBOX_BACKEND`，直接返回 host 后端并打醒目告警（**例外**：显式选择 docker 后端时不忽略，见附录 I）。macOS/Windows/BSD 仅供单用户开发，**不是安全边界**。
 2. **网络默认放开**：`resolveSandboxPolicy` 的 `network` 改为 `env.OTEAM_AGENT_NETWORK !== 'off'`，即所有权限默认 `--share-net`（并 ro-bind `/etc/resolv.conf`）；`OTEAM_AGENT_NETWORK=off` 是显式关闭开关。原“仅 danger-full-access 联网”的钳制取消。代价：沙箱内可访问宿主网络（含内网/云元数据），P2 的 egress allowlist 仍待做。
 3. **用户 home 映射为 /workspace**：bwrap 把 `$OTEAM_USER_HOME` 绑定到沙箱内 `/workspace`（`--bind $USER_HOME /workspace`），不再以宿主绝对路径呈现；workspace 子目录映射为 `/workspace/<rel>`。宿主真实路径与兄弟用户目录在沙箱内不可见。host 后端不做映射（恒等视图）。
 4. **~ 指向 /workspace**：`HOME=/workspace`，合成 passwd 的 agent 家目录也设为 `/workspace`，故 `echo ~`、`os.userInfo().homedir` 与 `HOME` 一致。
@@ -1210,6 +1220,29 @@ host/             host 直连后端（开发用，同一 path-policy/env/限额�
 - `pnpm --filter @oteam/api test`：108 通过 / 0 失败（含 viewPaths 一致性、/workspace 挂载/chdir/HOME/child config 断言）。
 - `pnpm --filter @oteam/api verify:isolation`：bwrap **20 PASS / 0 FAIL**；`--backend=host` 10 PASS / 10 SKIP。脚本经 `provider.viewPaths` 把会话路径映射到视图，宿主回读仍用真实路径。
 - 运行时实测：`pwd=/workspace/ws`、`HOME=/workspace`、`echo ~ = /workspace`、`/proc/net/dev` 可见宿主网卡（网络命名空间共享）。
+
+### 附录 I：Docker 沙箱后端（v0.4）
+
+`OTEAM_SANDBOX_BACKEND=docker` 在锁定容器内运行**与 bwrap 完全相同的编译版 RPC 工具进程**（`dist/agents/sandbox/bwrap/tool-host.child.js`），宿主侧复用同一 `ToolHostClient`，因此路径校验、环境白名单、超时/输出限额、fail-closed 语义与 bwrap 一致。代码：`sandbox/docker/{docker.ts,docker.provider.ts}`，`sandbox/probe.ts` 为 bwrap/docker 共用的预检探测。
+
+容器加固（`buildDockerArgs`，纯函数可单测）：
+
+- `run -i --rm --init --name oteam-sbx-<uuid12>`；`--cap-drop ALL`、`--security-opt no-new-privileges`、`--read-only` 根文件系统、`--tmpfs /tmp:rw,nosuid,nodev`、`--user <宿主uid>:<gid>`（绑定文件属主不变）。
+- 挂载：`$OTEAM_USER_HOME → /workspace`（read-only 模式加 `:ro`）；编译后的沙箱脚本目录 → `/opt/oteam/sandbox:ro`；合成 passwd/group → `/etc/passwd:ro`、`/etc/group:ro`（仅 root/agent 两条）。`assertNoForbiddenDockerMounts` 自检：禁止 `/`、`/home`、`/root`、`$OTEAM_HOME`、runtime 目录（passwd/group 除外）、任何 `docker.sock`；除用户 home 外一律 ro；歧义挂载 spec 直接报错。
+- 网络：`OTEAM_AGENT_NETWORK=off` → `--network none`；默认 `bridge`（与 bwrap 的 `--share-net` 语义对齐，P2 egress allowlist 仍待做）。
+- 环境：`-e` 仅注入 `buildAgentEnv` 白名单（HOME=/workspace）；镜像自带 ENV（NODE_VERSION 等）只影响 node 子进程，bash 执行环境由 child 内 exec-runner 从零构造，宿主密钥不进入。
+- 视图：`viewPaths` 与 bwrap 相同（`/workspace` + `/workspace/<rel>`），`pi.adapter` 无需区分后端。
+- 生命周期：宿主进程死亡 → docker CLI stdin EOF → child `process.exit(0)` → `--rm` 自动回收容器（等价 bwrap `--die-with-parent`）；`dispose()` 走 shutdown RPC + 进程组 kill。
+- 预检：`docker version` 探测 daemon + `docker image inspect` 确认镜像**本地已存在**（不隐式 pull），失败给出 `docker pull <image>` 提示；required 下 fail closed。镜像默认 `node:22-bookworm-slim`，`OTEAM_SANDBOX_DOCKER_IMAGE`/`OTEAM_SANDBOX_DOCKER_BIN` 可覆盖。
+- 跨平台：非 Linux 平台显式选择 docker 时不再强制 host（附录 H 第 1 条的例外）。
+
+已知取舍：容器 uid 与宿主相同（同 bwrap，P2 每用户 uid）；slim 镜像无 procps/curl，验证脚本用 `/proc/*/cmdline` 与 node fetch 做等价探测；docker daemon 本身成为信任组件（daemon 被攻破则边界失效，与 bwrap 依赖内核 userns 同级假设）。
+
+验证（2026-11-25，Docker 27.4.0，镜像 node:22-bookworm-slim）：
+
+- `pnpm --filter @oteam/api test`：126 用例，124 通过 / 0 失败 / 2 环境跳过（含 12 个 docker 参数/预检单测与 provider 工厂用例）。
+- `verify:isolation --backend=docker`：**20 PASS / 0 FAIL / 0 SKIP**（含容器回收、无残留容器断言）；启动/销毁平均约 370ms。
+- 回归：bwrap **20 PASS / 0 FAIL**（平均约 115ms）；host 10 PASS / 10 SKIP。
 
 ---
 

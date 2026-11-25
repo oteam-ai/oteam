@@ -3,13 +3,15 @@ import { test } from 'node:test';
 import {
   assertNoForbiddenMounts,
   buildBwrapArgs,
-  bwrapViewPaths,
   CHILD_ENTRY,
   SANDBOX_NODE_DIR,
-  SANDBOX_WORKSPACE_DIR,
 } from '../src/agents/sandbox/bwrap/bwrap.ts';
 import { AGENT_ENV_KEYS } from '../src/agents/sandbox/env.ts';
-import { DEFAULT_SANDBOX_LIMITS } from '../src/agents/sandbox/sandbox.ts';
+import {
+  DEFAULT_SANDBOX_LIMITS,
+  sandboxViewPaths,
+  SANDBOX_WORKSPACE_DIR,
+} from '../src/agents/sandbox/sandbox.ts';
 
 const OTEAM_HOME = '/home/host/.oteam';
 const USER_HOME = `${OTEAM_HOME}/u1`;
@@ -145,7 +147,7 @@ test('user home binds to the /workspace view target', () => {
   const idx = pairIndex(args, '--bind', USER_HOME);
   assert.ok(idx >= 0);
   assert.equal(args[idx + 2], SANDBOX_WORKSPACE_DIR);
-  const view = bwrapViewPaths(makePolicy());
+  const view = sandboxViewPaths(makePolicy());
   assert.equal(view.home, SANDBOX_WORKSPACE_DIR);
   assert.equal(view.workspace, `${SANDBOX_WORKSPACE_DIR}/ws`);
 });

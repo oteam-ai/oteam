@@ -7,6 +7,7 @@ import { ConversationsModule } from './conversations/conversations.module';
 import { I18nModule } from './i18n/i18n.module';
 import { ModelProvidersModule } from './model-providers/model-providers.module';
 import { PrismaModule } from './prisma/prisma.module';
+import { SandboxSettingsModule } from './sandbox-settings/sandbox-settings.module';
 import { SkillsModule } from './skills/skills.module';
 import { UsersModule } from './users/users.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
@@ -24,6 +25,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     ModelProvidersModule,
     WorkspacesModule,
     UsersModule,
+    SandboxSettingsModule,
   ],
 })
 export class AppModule {}

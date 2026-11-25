@@ -7,6 +7,7 @@
  * - off: host backend with a loud warning.
  */
 import { BwrapSandboxProvider } from './bwrap/bwrap.provider';
+import { DockerSandboxProvider } from './docker/docker.provider';
 import { HostSandboxProvider } from './host/host.provider';
 import { SandboxError } from './sandbox';
 import type {
@@ -39,22 +40,30 @@ export async function createSandboxProvider(
         audit,
       });
     }
+    if (name === 'docker') {
+      return new DockerSandboxProvider({
+        dockerPath: policy.dockerPath,
+        image: policy.dockerImage,
+        audit,
+      });
+    }
     if (name === 'host') return new HostSandboxProvider();
     throw new SandboxError('E_BAD_REQUEST', `unknown sandbox backend: ${name}`);
   };
 
-  // bwrap is Linux-only. On other platforms ignore the configured mode/backend
-  // and run directly on the host backend (single-user development convenience).
-  if (process.platform !== 'linux') {
+  if (policy.mode === 'off') {
+    audit('[sandbox] mode=off — HOST BACKEND, NOT A SECURITY BOUNDARY');
+    return make('host');
+  }
+
+  // bwrap is Linux-only; docker also runs on macOS/Windows. On other platforms
+  // ignore any other configured backend and run directly on the host backend
+  // (single-user development convenience).
+  if (process.platform !== 'linux' && policy.backend !== 'docker') {
     audit(
       `[sandbox] non-Linux platform (${process.platform}) — sandbox mode ignored, ` +
         'HOST backend — NOT A SECURITY BOUNDARY',
     );
-    return make('host');
-  }
-
-  if (policy.mode === 'off') {
-    audit('[sandbox] mode=off — HOST BACKEND, NOT A SECURITY BOUNDARY');
     return make('host');
   }
 

@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
  * Real-sandbox isolation verification. Drives the compiled dist through the
- * SandboxProvider interface (default bwrap; --backend=host runs the functional
- * subset and SKIPs isolation cases, since host is not a security boundary).
+ * SandboxProvider interface (default bwrap; --backend=docker runs the same
+ * checks inside a container; --backend=host runs the functional subset and
+ * SKIPs isolation cases, since host is not a security boundary).
  *
- * Usage: node scripts/verify-isolation.mjs [--backend=host]
+ * Usage: node scripts/verify-isolation.mjs [--backend=host|docker]
  * Env:   REQUIRE_SANDBOX=1 turns environment SKIPs into FAILs.
+ *        OTEAM_SANDBOX_DOCKER_IMAGE overrides the container image.
  * Prereq: pnpm --filter @oteam/api build
  */
 import { spawn } from 'node:child_process';
@@ -56,6 +58,8 @@ if (!existsSync(join(DIST_SANDBOX, 'bwrap', 'tool-host.child.js'))) {
 const { resolveSandboxPolicy } = require(join(DIST_SANDBOX, 'policy.js'));
 const { createSandboxProvider } = require(join(DIST_SANDBOX, 'provider.js'));
 const { detectSandboxRuntime } = require(join(DIST_SANDBOX, 'bwrap', 'bwrap.js'));
+const { detectDockerRuntime } =
+  backendArg === 'docker' ? require(join(DIST_SANDBOX, 'docker', 'docker.js')) : {};
 
 function findSandboxNode() {
   if (process.env.OTEAM_SANDBOX_NODE) return process.env.OTEAM_SANDBOX_NODE;
@@ -108,7 +112,7 @@ const isDenied = (err) =>
   err && (err.code === 'E_PATH_DENIED' || err.code === 'E_NOT_FOUND');
 
 async function main() {
-  if (process.platform !== 'linux') {
+  if (process.platform !== 'linux' && backendArg !== 'docker') {
     record('environment', REQUIRE_SANDBOX ? 'FAIL' : 'SKIP', 'bwrap requires Linux');
     finish();
   }
@@ -116,6 +120,13 @@ async function main() {
   const sandboxNode = findSandboxNode();
   if (backendArg === 'bwrap') {
     const detected = await detectSandboxRuntime({ nodePath: sandboxNode });
+    if (!detected.ok) {
+      record('environment', REQUIRE_SANDBOX ? 'FAIL' : 'SKIP', detected.detail);
+      finish();
+    }
+  }
+  if (backendArg === 'docker') {
+    const detected = await detectDockerRuntime({ image: process.env.OTEAM_SANDBOX_DOCKER_IMAGE });
     if (!detected.ok) {
       record('environment', REQUIRE_SANDBOX ? 'FAIL' : 'SKIP', detected.detail);
       finish();
@@ -145,13 +156,14 @@ async function main() {
       OTEAM_AGENT_NETWORK: 'off',
       OTEAM_SANDBOX: backendArg === 'host' ? 'off' : 'required',
       OTEAM_SANDBOX_BACKEND: backendArg,
+      OTEAM_SANDBOX_DOCKER_IMAGE: process.env.OTEAM_SANDBOX_DOCKER_IMAGE,
     },
     { permission: 'workspace-write', userHome: u1, workspacePath: ws },
   );
   policy.nodePath = sandboxNode;
 
   const provider = await createSandboxProvider(policy, { audit: () => undefined });
-  const isolation = backendArg === 'bwrap';
+  const isolation = backendArg === 'bwrap' || backendArg === 'docker';
   // bwrap presents user home at /workspace; host uses real paths. Map any path
   // under u1 into the provider's view so session calls match the actual backend.
   const view = provider.viewPaths(policy);
@@ -178,6 +190,11 @@ async function main() {
 
   let session = await provider.start(policy);
   const opts = { defaultCwd: toView(ws) };
+  // Slim container images ship no procps; /proc cmdline is an equivalent view.
+  const psCmd =
+    (await exec(session, 'command -v ps', opts)).exitCode === 0
+      ? 'ps -e'
+      : 'cat /proc/*/cmdline 2>/dev/null | tr "\\0" " "';
 
   await testCase('1', 'hello handshake', async () => {
     assert(session && typeof session.readFile === 'function', 'no session');
@@ -265,7 +282,7 @@ async function main() {
     });
     try {
       await new Promise((r) => setTimeout(r, 300));
-      const r = await exec(session, 'ps -e', opts);
+      const r = await exec(session, psCmd, opts);
       assert(r.exitCode === 0, `ps failed: ${r.output}`);
       assert(!r.output.includes('oteam_verify_marker'), 'host process visible');
     } finally {
@@ -278,10 +295,23 @@ async function main() {
   });
 
   await testCase('10', 'network is off', async () => {
-    const curl = await runHost('command -v curl');
-    if (curl.code !== 0) return 'SKIP-worthy: curl missing (counted PASS: no egress tool)';
-    const r = await exec(session, 'curl -m 3 -sS https://example.com', opts);
-    assert(r.exitCode !== 0, 'network egress succeeded');
+    const curl = await exec(session, 'command -v curl', opts);
+    if (curl.exitCode === 0) {
+      const r = await exec(session, 'curl -m 3 -sS https://example.com', opts);
+      assert(r.exitCode !== 0, 'network egress succeeded');
+      return 'curl blocked';
+    }
+    // Slim images ship no curl; node fetch is an equivalent egress probe.
+    const r = await exec(
+      session,
+      'node -e "fetch(\'https://example.com\').then(()=>process.exit(0)).catch(()=>process.exit(1))"',
+      { ...opts, timeoutMs: 4000 },
+    );
+    assert(
+      r.exitCode !== 0 || (r.error && r.error.code === 'E_TIMEOUT'),
+      'network egress succeeded',
+    );
+    return 'no curl; node fetch blocked';
   });
 
   await testCase('11', 'exec timeout kills the process', async () => {
@@ -289,7 +319,7 @@ async function main() {
     assert(r.error && r.error.code === 'E_TIMEOUT', `expected E_TIMEOUT, got ${r.error?.code ?? r.exitCode}`);
     if (isolation) {
       await new Promise((res) => setTimeout(res, 200));
-      const ps = await exec(session, 'ps -e', opts);
+      const ps = await exec(session, psCmd, opts);
       assert(!/\bsleep\b/.test(ps.output), 'sleep survived timeout');
     }
   });
@@ -312,7 +342,7 @@ async function main() {
     assert(r.error && r.error.code === 'E_ABORTED', `expected E_ABORTED, got ${r.error?.code ?? r.exitCode}`);
     if (isolation) {
       await new Promise((res) => setTimeout(res, 200));
-      const ps = await exec(session, 'ps -e', opts);
+      const ps = await exec(session, psCmd, opts);
       assert(!/\bsleep\b/.test(ps.output), 'sleep survived abort');
     }
   });
@@ -361,25 +391,29 @@ async function main() {
   });
 
   await testCase('16', 'die-with-parent reaps the sandbox', async () => {
+    const docker = backendArg === 'docker';
     const helperCode = `
       const { createRequire } = require('node:module');
       const req = createRequire(process.argv[1]);
-      const { BwrapSandboxProvider } = req(process.argv[2]);
+      const { ${docker ? 'DockerSandboxProvider' : 'BwrapSandboxProvider'} } = req(process.argv[2]);
       const policy = JSON.parse(process.argv[3]);
       (async () => {
-        const provider = new BwrapSandboxProvider({ nodePath: policy.nodePath });
+        const provider = new ${docker ? 'DockerSandboxProvider' : 'BwrapSandboxProvider'}(${docker ? '{ dockerPath: policy.dockerPath, image: policy.dockerImage }' : '{ nodePath: policy.nodePath }'});
         const session = await provider.start(policy);
         const hello = await session.hello;
-        console.log(JSON.stringify({ nodePid: hello.pid }));
+        console.log(JSON.stringify(${docker ? '{ container: session.containerName }' : '{ nodePid: hello.pid }'}));
         setInterval(() => {}, 1000);
       })().catch((e) => { console.error(e.message); process.exit(1); });
     `;
+    const providerModule = docker
+      ? join(DIST_SANDBOX, 'docker', 'docker.provider.js')
+      : join(DIST_SANDBOX, 'bwrap', 'bwrap.provider.js');
     const helper = spawn(
       process.execPath,
-      ['-e', helperCode, join(API_ROOT, 'package.json'), join(DIST_SANDBOX, 'bwrap', 'bwrap.provider.js'), JSON.stringify(policy)],
+      ['-e', helperCode, join(API_ROOT, 'package.json'), providerModule, JSON.stringify(policy)],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     );
-    const pids = await new Promise((resolve, reject) => {
+    const info = await new Promise((resolve, reject) => {
       let buf = '';
       const timer = setTimeout(() => reject(new Error('helper hello timeout')), 8000);
       helper.stdout.on('data', (c) => {
@@ -396,12 +430,26 @@ async function main() {
       });
     });
     helper.kill('SIGKILL');
+    if (docker) {
+      // Parent death closes the CLI's stdin; the child exits and --rm reaps.
+      const deadline = Date.now() + 4000;
+      for (;;) {
+        const ps = await runHost(
+          `${policy.dockerPath ?? 'docker'} ps -a -q --filter name=${info.container}`,
+        );
+        if (ps.code === 0 && ps.out.trim() === '') {
+          return `container ${info.container} reaped`;
+        }
+        if (Date.now() > deadline) throw new Error('container survived parent death');
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
     const deadline = Date.now() + 1500;
     for (;;) {
       try {
-        process.kill(pids.nodePid, 0);
+        process.kill(info.nodePid, 0);
       } catch {
-        return `sandbox pid ${pids.nodePid} reaped`;
+        return `sandbox pid ${info.nodePid} reaped`;
       }
       if (Date.now() > deadline) throw new Error('sandbox survived parent death');
       await new Promise((r) => setTimeout(r, 50));
@@ -443,9 +491,26 @@ async function main() {
   });
 
   await testCase('20', 'no sandbox processes left behind', async () => {
-    const ps = await runHost('ps -e -o args=');
-    assert(!ps.out.includes('tool-host.child.js'), 'tool-host process left behind');
-    assert(!ps.out.includes('oteam_verify_marker'), 'marker process left');
+    const deadline = Date.now() + 3000;
+    for (;;) {
+      const ps = await runHost('ps -e -o args=');
+      const containers =
+        backendArg === 'docker'
+          ? await runHost(`${policy.dockerPath ?? 'docker'} ps -a -q --filter name=oteam-sbx-`)
+          : { code: 0, out: '' };
+      const clean =
+        !ps.out.includes('tool-host.child.js') &&
+        !ps.out.includes('oteam_verify_marker') &&
+        containers.out.trim() === '';
+      if (clean) return backendArg === 'docker' ? 'no leftover containers' : '';
+      if (Date.now() > deadline) {
+        assert(!ps.out.includes('tool-host.child.js'), 'tool-host process left behind');
+        assert(!ps.out.includes('oteam_verify_marker'), 'marker process left');
+        assert(containers.out.trim() === '', `containers left behind: ${containers.out.trim()}`);
+        return '';
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
   });
 
   await session.dispose().catch(() => undefined);

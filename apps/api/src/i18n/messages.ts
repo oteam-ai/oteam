@@ -36,6 +36,9 @@ export type MessageKey =
   | 'sandbox.denied'
   | 'sandbox.timeout'
   | 'sandbox.crashed'
+  | 'sandboxSettings.invalidBackend'
+  | 'sandboxSettings.unavailable'
+  | 'sandboxSettings.hostRequired'
   | 'pi.failedStart'
   | 'pi.failedModel'
   | 'agent.desc.codex'
@@ -161,6 +164,11 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'sandbox.denied': 'the sandbox denied access to a path outside your directory',
     'sandbox.timeout': 'the sandboxed command timed out',
     'sandbox.crashed': 'the agent sandbox stopped unexpectedly; this turn was aborted',
+    'sandboxSettings.invalidBackend': 'unknown sandbox backend',
+    'sandboxSettings.unavailable':
+      'sandbox requirements not met, selection unchanged: {message}',
+    'sandboxSettings.hostRequired':
+      'the host backend is not allowed while OTEAM_SANDBOX=required (the default); choose bwrap or docker',
     'pi.failedStart': 'failed to start Pi session: {message}',
     'pi.failedModel': 'failed to resolve selected model: {message}',
     'agent.desc.codex': 'OpenAI Codex CLI coding agent.',
@@ -281,6 +289,10 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'sandbox.denied': '沙箱拒绝访问您用户目录之外的路径',
     'sandbox.timeout': '沙箱内命令执行超时',
     'sandbox.crashed': '代理沙箱意外退出，本轮已中止',
+    'sandboxSettings.invalidBackend': '未知的沙箱后端',
+    'sandboxSettings.unavailable': '系统条件不满足，未切换：{message}',
+    'sandboxSettings.hostRequired':
+      'OTEAM_SANDBOX=required（默认）时不允许使用直接运行后端，请选择 bwrap 或 docker',
     'pi.failedStart': '启动 Pi 会话失败：{message}',
     'pi.failedModel': '解析所选模型失败：{message}',
     'agent.desc.codex': 'OpenAI Codex CLI 编码智能体。',

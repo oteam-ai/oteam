@@ -1,11 +1,12 @@
 /**
  * Core sandbox abstraction. Tool bridges and adapters depend only on these
- * interfaces — never on bwrap/RPC details — so backends are switchable
- * (bwrap default, host for development, docker reserved for P2).
+ * interfaces — never on bwrap/docker/RPC details — so backends are switchable
+ * (bwrap default, docker for container isolation, host for development).
  *
  * Dependency-free and type-strip compatible so .mjs tests can import it
  * directly; the sandbox child may also import the error types.
  */
+import { join, relative } from 'node:path';
 import type { PermissionMode } from '@oteam/shared';
 
 export type SandboxErrorCode =
@@ -68,14 +69,24 @@ export interface SandboxPreflightResult {
   detail: string;
 }
 
-/** The path view a backend presents to tools (bwrap maps home to /workspace). */
+/** The path view a backend presents to tools (bwrap/docker map home to /workspace). */
 export interface SandboxViewPaths {
   home: string;
   workspace: string;
 }
 
+/** The user home is presented at this path inside isolated backends (HOME/~ point here). */
+export const SANDBOX_WORKSPACE_DIR = '/workspace';
+
+/** Map host user home/workspace to the in-sandbox /workspace view. */
+export function sandboxViewPaths(policy: SandboxPolicy): SandboxViewPaths {
+  const rel = relative(policy.userHome, policy.workspacePath);
+  const workspace = rel === '' ? SANDBOX_WORKSPACE_DIR : join(SANDBOX_WORKSPACE_DIR, rel);
+  return { home: SANDBOX_WORKSPACE_DIR, workspace };
+}
+
 export interface SandboxProvider {
-  /** 'bwrap' | 'host' (P2: 'docker'). */
+  /** 'bwrap' | 'docker' | 'host'. */
   readonly name: string;
   preflight(): Promise<SandboxPreflightResult>;
   start(policy: SandboxPolicy): Promise<SandboxSession>;
@@ -105,6 +116,8 @@ export interface SandboxPolicy {
   runtimeDir: string;
   bwrapPath?: string;
   nodePath?: string;
+  dockerPath?: string;
+  dockerImage?: string;
   limits: SandboxLimits;
 }
 

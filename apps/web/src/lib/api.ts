@@ -106,6 +106,12 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ approved }) },
     ),
   modelProviders: () => request<ModelProviderConfig[]>('/model-providers'),
+  sandboxSettings: () => request<{ backend: 'host' | 'bwrap' | 'docker' }>('/sandbox-settings'),
+  updateSandboxSettings: (backend: 'host' | 'bwrap' | 'docker') =>
+    request<{ backend: 'host' | 'bwrap' | 'docker' }>('/sandbox-settings', {
+      method: 'PUT',
+      body: JSON.stringify({ backend }),
+    }),
   updateModelProvider: (
     key: string,
     data: {

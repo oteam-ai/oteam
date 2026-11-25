@@ -38,9 +38,10 @@ import { useI18n } from '@/i18n';
 import type { Locale } from '@/i18n/messages';
 import { ModelsIcon, ModelsSection } from './models-section';
 import { UsersIcon, UsersSection } from './users-section';
+import { SandboxIcon, SandboxSection } from './sandbox-section';
 import { cn } from '@/lib/utils';
 
-type SettingsTab = 'profile' | 'general' | 'models' | 'users';
+type SettingsTab = 'profile' | 'general' | 'models' | 'users' | 'sandbox';
 
 interface SettingsDialogProps {
   open: boolean;
@@ -444,6 +445,14 @@ export function SettingsDialog({
   const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>('profile');
 
+  // Admin tabs disappear when the viewer is not (or no longer) an admin;
+  // fall back to profile so a stale selection never renders admin content.
+  useEffect(() => {
+    if (!user?.isAdmin && (tab === 'models' || tab === 'users' || tab === 'sandbox')) {
+      setTab('profile');
+    }
+  }, [user?.isAdmin, tab]);
+
   type TabDef = { key: SettingsTab; label: string; Icon: ComponentType<{ className?: string }> };
   const generalTabs: TabDef[] = [
     { key: 'profile', label: t('settings.profile'), Icon: UserRound },
@@ -451,8 +460,9 @@ export function SettingsDialog({
   ];
   const adminTabs: TabDef[] = user?.isAdmin
     ? [
-        { key: 'models', label: t('settings.models'), Icon: ModelsIcon },
         { key: 'users', label: t('settings.users'), Icon: UsersIcon },
+        { key: 'models', label: t('settings.models'), Icon: ModelsIcon },
+        { key: 'sandbox', label: t('settings.sandbox'), Icon: SandboxIcon },
       ]
     : [];
 
@@ -545,7 +555,9 @@ export function SettingsDialog({
               ) : tab === 'general' ? (
                 <GeneralSection />
               ) : tab === 'users' ? (
-                user && <UsersSection me={user} />
+                user?.isAdmin && <UsersSection me={user} />
+              ) : tab === 'sandbox' ? (
+                user?.isAdmin && <SandboxSection />
               ) : user?.isAdmin ? (
                 <ModelsSection />
               ) : null}

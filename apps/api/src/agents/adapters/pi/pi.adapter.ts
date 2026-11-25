@@ -13,6 +13,7 @@ import { previewValue } from '../../../chat/trace';
 import type { AgentAdapter, AgentRunContext } from '../agent-adapter';
 import { DEFAULT_PERMISSION } from '../../permission-policy';
 import { resolveSandboxPolicy } from '../../sandbox/policy';
+import { sandboxSettingsEnvOverlay } from '../../sandbox/settings';
 import { createSandboxProvider, lazySandboxSession } from '../../sandbox/provider';
 import { sandboxToolNames } from '../../sandbox/sandbox';
 import type { SandboxSession } from '../../sandbox/sandbox';
@@ -120,11 +121,16 @@ export class PiAdapter implements AgentAdapter {
     // Sandbox first: fail closed before any model work when the deployment
     // requires isolation and it is unavailable. Tools run inside the sandbox;
     // the Pi process and provider keys stay on the host.
-    const sandboxPolicy = resolveSandboxPolicy(process.env, {
-      permission: context.permission ?? DEFAULT_PERMISSION,
-      userHome: context.userHome,
-      workspacePath: context.workspacePath,
-    });
+    const sandboxPolicy = resolveSandboxPolicy(
+      // Persisted admin selection overlays the boot env so switches apply
+      // to the next turn without restarting the service.
+      { ...process.env, ...sandboxSettingsEnvOverlay(process.env) },
+      {
+        permission: context.permission ?? DEFAULT_PERMISSION,
+        userHome: context.userHome,
+        workspacePath: context.workspacePath,
+      },
+    );
     let sandbox: SandboxSession;
     let customTools: ToolDefinition[];
     let toolAllowlist: string[];

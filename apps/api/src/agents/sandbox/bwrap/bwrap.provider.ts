@@ -6,7 +6,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { SandboxError } from '../sandbox';
+import { SandboxError, sandboxViewPaths } from '../sandbox';
 import type {
   SandboxPolicy,
   SandboxPreflightResult,
@@ -14,7 +14,7 @@ import type {
   SandboxSession,
   SandboxViewPaths,
 } from '../sandbox';
-import { buildBwrapArgs, bwrapViewPaths, detectSandboxRuntime } from './bwrap';
+import { buildBwrapArgs, detectSandboxRuntime } from './bwrap';
 import type { DetectOptions } from './bwrap';
 import { ToolHostClient } from './tool-host.client';
 
@@ -36,7 +36,7 @@ export class BwrapSandboxProvider implements SandboxProvider {
   }
 
   viewPaths(policy: SandboxPolicy): SandboxViewPaths {
-    return bwrapViewPaths(policy);
+    return sandboxViewPaths(policy);
   }
 
   async start(policy: SandboxPolicy): Promise<SandboxSession> {
@@ -61,7 +61,7 @@ export class BwrapSandboxProvider implements SandboxProvider {
     // view so os.userInfo().homedir matches HOME.
     writeFileSync(
       passwdFile,
-      `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${bwrapViewPaths(policy).home}:/bin/bash\n`,
+      `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${sandboxViewPaths(policy).home}:/bin/bash\n`,
       { mode: 0o600 },
     );
     writeFileSync(groupFile, `root:x:0:\nagent:x:${gid}:\n`, { mode: 0o600 });
