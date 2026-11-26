@@ -14,7 +14,6 @@ import {
   Check,
   ChevronDown,
   Loader2,
-  LogOut,
   Monitor,
   Moon,
   Settings as SettingsIcon,
@@ -48,7 +47,6 @@ interface SettingsDialogProps {
   onOpenChange: (open: boolean) => void;
   user: User | null;
   onUserUpdated: (user: User) => void;
-  onLogout: () => void;
 }
 
 function ProfileSection({
@@ -440,7 +438,6 @@ export function SettingsDialog({
   onOpenChange,
   user,
   onUserUpdated,
-  onLogout,
 }: SettingsDialogProps) {
   const { t } = useI18n();
   const [tab, setTab] = useState<SettingsTab>('profile');
@@ -538,14 +535,6 @@ export function SettingsDialog({
                 ))}
               </>
             ) : null}
-            <button
-              type="button"
-              onClick={onLogout}
-              className="flex shrink-0 items-center gap-2 rounded-xl px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-destructive/10 hover:text-destructive md:mt-auto md:w-full md:gap-3 md:px-4 md:text-[15px]"
-            >
-              <LogOut className="size-4 shrink-0" />
-              <span className="whitespace-nowrap">{t('chat.logout')}</span>
-            </button>
           </nav>
 
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-8 md:pt-2">

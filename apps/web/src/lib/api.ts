@@ -16,6 +16,10 @@ import type {
   SkillVisibility,
   TeamSkillDetail,
   TeamSkillSummary,
+  UsageOptionsResponse,
+  UsageQuotaEntry,
+  UsageQuery,
+  UsageResponse,
   User,
   Workspace,
   WorkspaceFile,
@@ -90,6 +94,26 @@ export const api = {
     }),
   logout: () => request<void>('/auth/logout', { method: 'POST' }),
   users: () => request<User[]>('/users'),
+  usage: (query: UsageQuery = {}, signal?: AbortSignal) => {
+    const params = new URLSearchParams();
+    if (query.range !== undefined) params.set('range', query.range);
+    if (query.from !== undefined) params.set('from', query.from);
+    if (query.to !== undefined) params.set('to', query.to);
+    if (query.userId !== undefined) params.set('userId', query.userId);
+    if (query.providerKey !== undefined) params.set('providerKey', query.providerKey);
+    if (query.modelId !== undefined) params.set('modelId', query.modelId);
+    if (query.groupBy !== undefined) params.set('groupBy', query.groupBy);
+    const search = params.toString();
+    return request<UsageResponse>(`/usage${search === '' ? '' : `?${search}`}`, { signal });
+  },
+  usageOptions: (signal?: AbortSignal) =>
+    request<UsageOptionsResponse>('/usage/options', { signal }),
+  usageQuotas: () => request<UsageQuotaEntry[]>('/usage/quotas'),
+  updateUsageQuota: (userId: string, maxTokens: number | null) =>
+    request<UsageQuotaEntry>(`/usage/quotas/${encodeURIComponent(userId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ maxTokens }),
+    }),
   updateUserAdmin: (id: string, isAdmin: boolean) =>
     request<User>(`/users/${encodeURIComponent(id)}`, {
       method: 'PATCH',

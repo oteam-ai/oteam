@@ -4,7 +4,7 @@ import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
   ArrowUp, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft, Plus,
-  Settings, Sparkles, Square, X,
+  Sparkles, Square, X,
 } from 'lucide-react';
 import {
   FormEvent, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef,
@@ -56,8 +56,10 @@ import {
   readStoredPermission, type PermissionMode,
 } from '@/components/chat/permission-picker';
 import { SettingsDialog } from '@/components/settings/settings-dialog';
+import { SidebarUserMenu } from '@/components/chat/sidebar-user-menu';
 import { SkillPicker } from '@/components/skills/skill-picker';
 import { SkillsEmbedded } from '@/components/skills/skills-embedded';
+import { UsageEmbedded } from '@/components/usage/usage-embedded';
 import { parseSkillsPath, type EmbeddedSkillsRoute } from '@/components/skills/skills-route';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
@@ -186,6 +188,8 @@ interface ChatPanelProps {
   initialSkillsOpen?: boolean;
   /** `/skills` path (including query) to boot the skills view on. */
   initialSkillsPath?: string;
+  /** Boot with the embedded usage dashboard open (`/usage` route). */
+  initialUsageOpen?: boolean;
 }
 
 export function ChatPanel({
@@ -195,12 +199,17 @@ export function ChatPanel({
   onUserUpdated,
   initialSkillsOpen = false,
   initialSkillsPath,
+  initialUsageOpen = false,
 }: ChatPanelProps) {
   const { t, locale } = useI18n();
   const [agentId, setAgentId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
-  // Skills library rendered inside the chat content block (left nav stays visible).
-  const [skillsOpen, setSkillsOpen] = useState(initialSkillsOpen);
+  // Skills and usage render inside the chat content block; the nav stays visible.
+  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'usage'>(
+    initialUsageOpen ? 'usage' : initialSkillsOpen ? 'skills' : 'chat',
+  );
+  const skillsOpen = embeddedView === 'skills';
+  const [skillsVisited, setSkillsVisited] = useState(initialSkillsOpen);
   // Bumped when the sidebar 技能 button is clicked; the embedded view returns
   // to the list so the URL (`/skills`) and the visible view stay in sync.
   const [skillsListNonce, setSkillsListNonce] = useState(0);
@@ -210,18 +219,44 @@ export function ChatPanel({
 
   /** Open the embedded skills view and mirror the route as `/skills`. */
   const openSkills = useCallback((): void => {
-    setSkillsOpen(true);
+    setEmbeddedView('skills');
+    setSkillsVisited(true);
     setSkillsListNonce((value) => value + 1);
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/skills')) {
+      window.history.pushState({ skillsView: true }, '', '/skills');
+    }
   }, []);
 
-  /** Close the embedded skills view and mirror the route back as `/chat`. */
+  const openUsage = useCallback((): void => {
+    setEmbeddedView('usage');
+    if (typeof window !== 'undefined' && window.location.pathname !== '/usage') {
+      window.history.pushState({ usageView: true }, '', '/usage');
+    }
+  }, []);
+
+  /** Close an embedded view and mirror the route back as `/chat`. */
   const closeSkills = useCallback((): void => {
-    setSkillsOpen(false);
-    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/skills')) {
+    setEmbeddedView('chat');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(null, '', '/chat');
+    }
+  }, []);
+  const closeUsage = useCallback((): void => {
+    setEmbeddedView('chat');
+    if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', '/chat');
     }
   }, []);
   const [collapsed, setCollapsed] = useState(false);
+  const [narrowViewport, setNarrowViewport] = useState(false);
+  const navCollapsed = collapsed || narrowViewport;
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 767px)');
+    const update = (): void => setNarrowViewport(media.matches);
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [history, setHistory] = useState<Message[]>([]);
@@ -358,23 +393,26 @@ export function ChatPanel({
   // shows the chat. Detail pages also listen and swap their own view.
   useEffect(() => {
     const onPopState = (): void => {
-      setSkillsOpen(window.location.pathname.startsWith('/skills'));
+      const path = window.location.pathname;
+      const skills = path.startsWith('/skills');
+      if (skills) setSkillsVisited(true);
+      setEmbeddedView(skills ? 'skills' : path === '/usage' ? 'usage' : 'chat');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   useEffect(() => {
-    if (!skillsOpen) return undefined;
+    if (embeddedView === 'chat') return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
-      // Let nested dialogs (share / edit forms) consume Escape first.
-      if (document.querySelector('[role="dialog"]') !== null) return;
-      closeSkills();
+      if (document.querySelector('[role="dialog"], [role="menu"]') !== null) return;
+      if (embeddedView === 'usage') closeUsage();
+      else closeSkills();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [skillsOpen, closeSkills]);
+  }, [embeddedView, closeSkills, closeUsage]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -909,12 +947,12 @@ export function ChatPanel({
   // The browser tab shows the active conversation title. While the skills view
   // is open it owns the tab title instead (see SkillsEmbedded / detail pages).
   useEffect(() => {
-    if (skillsOpen) return;
+    if (embeddedView !== 'chat') return;
     const active = conversations.find(
       (conversation) => conversation.id === conversationId,
     );
     document.title = active === undefined ? 'oteam' : cleanConversationTitle(active.title);
-  }, [skillsOpen, conversationId, conversations]);
+  }, [embeddedView, conversationId, conversations]);
 
   useEffect(() => () => {
     document.title = 'oteam';
@@ -2088,17 +2126,17 @@ export function ChatPanel({
       <aside
         className={cn(
           'fixed inset-y-0 left-0 z-30 flex min-h-0 shrink-0 flex-col overflow-hidden border-r bg-muted/30 transition-[width] duration-200 ease-out',
-          collapsed ? 'w-14' : 'w-64',
+          navCollapsed ? 'w-14' : 'w-64',
         )}
       >
-        {collapsed ? (
+        {navCollapsed ? (
           <div className="flex h-[57px] shrink-0 items-center justify-center">
             <button
               type="button"
               onClick={() => setCollapsed(false)}
               aria-label={t('chat.expandNav')}
               title={t('chat.expandNav')}
-              className="flex size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
+              className="hidden size-9 items-center justify-center rounded-md text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)] md:flex"
             >
               <PanelLeft className="size-5" strokeWidth={1.5} />
             </button>
@@ -2121,12 +2159,12 @@ export function ChatPanel({
           </div>
         )}
 
-        <div className={collapsed ? 'flex shrink-0 justify-center py-2' : 'shrink-0 p-2'}>
+        <div className={navCollapsed ? 'flex shrink-0 justify-center py-2' : 'shrink-0 p-2'}>
           <Button
-            variant={collapsed ? 'ghost' : 'outline'}
-            size={collapsed ? 'icon' : 'default'}
+            variant={navCollapsed ? 'ghost' : 'outline'}
+            size={navCollapsed ? 'icon' : 'default'}
             className={
-              collapsed
+              navCollapsed
                 ? 'hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]'
                 : 'w-full justify-center rounded-lg font-normal hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]'
             }
@@ -2135,11 +2173,11 @@ export function ChatPanel({
             title={t('chat.newChat')}
           >
             <CirclePlus />
-            {collapsed ? null : t('chat.newChat')}
+            {navCollapsed ? null : t('chat.newChat')}
           </Button>
         </div>
 
-        {collapsed ? (
+        {navCollapsed ? (
           <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto py-1">
             {conversations.map((conversation) => (
               <button
@@ -2311,56 +2349,24 @@ export function ChatPanel({
         <div
           className={cn(
             'shrink-0',
-            collapsed ? 'flex flex-col items-center gap-1 py-2' : 'space-y-1 p-2',
+            navCollapsed ? 'flex justify-center p-2' : 'p-2',
           )}
         >
-          {collapsed ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
-              onClick={openSkills}
-              aria-label={t('chat.skills')}
-              title={t('chat.skills')}
-            >
-              <Sparkles />
-            </Button>
-          ) : (
-            <Button
-              variant="ghost"
-              className="w-full justify-start hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
-              onClick={openSkills}
-            >
-              <Sparkles /> {t('chat.skills')}
-            </Button>
-          )}
-          {collapsed ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
-              onClick={() => setSettingsOpen(true)}
-              aria-label={t('settings.title')}
-              title={t('settings.title')}
-            >
-              <Settings />
-            </Button>
-          ) : (
-            <Button
-              variant="ghost"
-              className="w-full justify-start hover:bg-[var(--oteam-nav-hover)] hover:text-[var(--oteam-nav-hover-foreground)]"
-              onClick={() => setSettingsOpen(true)}
-            >
-              <Settings /> {t('settings.title')}
-            </Button>
-          )}
+          <SidebarUserMenu
+            user={user}
+            collapsed={navCollapsed}
+            onOpenSkills={openSkills}
+            onOpenUsage={openUsage}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onLogout={onLogout}
+          />
         </div>
       </aside>
 
       <main
         ref={mainRef}
         className="flex min-h-dvh min-w-0 flex-col transition-[margin] duration-200 ease-out"
-        style={{ marginLeft: collapsed ? 56 : 256 }}
+        style={{ marginLeft: navCollapsed ? 56 : 256 }}
       >
         <header
           ref={headerRef}
@@ -2512,7 +2518,7 @@ export function ChatPanel({
               ? undefined
               : mainBounds.width > 0
                 ? { left: mainBounds.x, width: mainBounds.width }
-                : { left: collapsed ? 56 : 256, right: 0 }
+                : { left: navCollapsed ? 56 : 256, right: 0 }
           }
         >
           <div className="mx-auto w-full min-w-0" style={{ maxWidth: contentWidth }}>
@@ -2763,16 +2769,26 @@ export function ChatPanel({
         </footer>
       </main>
 
-      {skillsOpen ? (
+      {skillsVisited ? (
         <div
+          hidden={!skillsOpen}
           className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
-          style={{ left: collapsed ? 56 : 256 }}
+          style={{ left: navCollapsed ? 56 : 256 }}
         >
           <SkillsEmbedded
             onExit={closeSkills}
             initialRoute={initialSkillsRoute}
             listNonce={skillsListNonce}
           />
+        </div>
+      ) : null}
+
+      {embeddedView === 'usage' ? (
+        <div
+          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navCollapsed ? 56 : 256 }}
+        >
+          <UsageEmbedded user={user} onExit={closeUsage} />
         </div>
       ) : null}
 
@@ -2783,7 +2799,6 @@ export function ChatPanel({
         onOpenChange={setSettingsOpen}
         user={user}
         onUserUpdated={onUserUpdated}
-        onLogout={onLogout}
       />
 
       <FullAccessDialog

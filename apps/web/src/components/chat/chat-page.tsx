@@ -17,6 +17,8 @@ export interface ChatPageProps {
   initialSkillsOpen?: boolean;
   /** `/skills` path (including query) to open, e.g. a detail deep link. */
   initialSkillsPath?: string;
+  /** Open the embedded usage dashboard on first render (`/usage` route). */
+  initialUsageOpen?: boolean;
 }
 
 /**
@@ -29,6 +31,7 @@ export interface ChatPageProps {
 export function ChatPage({
   initialSkillsOpen = false,
   initialSkillsPath,
+  initialUsageOpen = false,
 }: ChatPageProps) {
   const router = useRouter();
   const { t } = useI18n();
@@ -82,6 +85,7 @@ export function ChatPage({
           onUserUpdated={setUser}
           initialSkillsOpen={initialSkillsOpen}
           initialSkillsPath={initialSkillsPath}
+          initialUsageOpen={initialUsageOpen}
         />
       ) : null}
       {splashVisible ? <BrandSplash exiting={ready} label={t('chat.loading')} /> : null}

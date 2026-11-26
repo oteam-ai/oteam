@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { Injectable } from '@nestjs/common';
-import type { ChatRequest, ChatStreamEvent, ModelDefinition } from '@oteam/shared';
+import type { ChatRequest, ChatStreamEvent, ModelDefinition, TokenUsage } from '@oteam/shared';
 import type {
   AgentModelSelection,
   AgentRunContext,
@@ -14,6 +15,9 @@ import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ResolvedSkill } from '../skills/skills.service';
 import { SkillsService } from '../skills/skills.service';
+import { QuotaService } from '../usage/quota.service';
+import { UsageService } from '../usage/usage.service';
+import { normalizeProviderUsage, selectionSnapshot } from '../usage/usage-utils';
 import { ChatGateway } from './chat.gateway';
 import { applyTraceEvent, createTurnTrace } from './trace';
 import { diffWorkspaceSnapshots, snapshotWorkspace } from './workspace-snapshot';
@@ -26,6 +30,8 @@ export class ChatService {
     private readonly skills: SkillsService,
     private readonly i18n: I18nService,
     private readonly gateway: ChatGateway,
+    private readonly usage: UsageService,
+    private readonly quota: QuotaService,
   ) {}
 
   async *stream(
@@ -44,131 +50,149 @@ export class ChatService {
       return;
     }
 
-    const conversation = await this.ensureConversation(userId, dto);
-    const priorAssistantCount = await this.prisma.message.count({
-      where: { conversationId: conversation.id, role: 'assistant' },
-    });
-
-    // Identity and paths come from the server, never from agent config. The
-    // user home is the sandbox mount root; a workspace must live inside it.
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { isAdmin: true },
-    });
-    const isAdmin = user?.isAdmin === true;
-    let userHome: string;
+    const turnKey = randomUUID();
     try {
-      await mkdir(getUserHome(userId), { recursive: true, mode: 0o700 });
-      userHome = await canonicalUserHome(userId);
+      await this.quota.reserveTurn(userId, turnKey);
     } catch (err) {
       yield {
         type: 'error',
-        message: this.i18n.t('chat.homeUnavailable', {
-          message: err instanceof Error ? err.message : String(err),
-        }),
+        message: err instanceof Error ? err.message : this.i18n.t('usage.reservationFailed'),
       };
       return;
     }
-    let workspacePath: string | undefined;
-    if (conversation.workspace?.path) {
+
+    let conversation: Awaited<ReturnType<ChatService['ensureConversation']>> | undefined;
+    let usageSelection: ReturnType<typeof selectionSnapshot> = null;
+    let trace: ReturnType<typeof createTurnTrace> | undefined;
+    let finalStatus: 'completed' | 'failed' | 'aborted' = 'failed';
+    let assistantMessageId: string | undefined;
+    try {
+      conversation = await this.ensureConversation(userId, dto);
+      const priorAssistantCount = await this.prisma.message.count({
+        where: { conversationId: conversation.id, role: 'assistant' },
+      });
+
+      // Identity and paths come from the server, never from agent config. The
+      // user home is the sandbox mount root; a workspace must live inside it.
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { isAdmin: true },
+      });
+      const isAdmin = user?.isAdmin === true;
+      let userHome: string;
       try {
-        workspacePath = await verifyRootInside(userId, conversation.workspace.path);
-      } catch {
-        yield { type: 'error', message: this.i18n.t('chat.workspaceDenied') };
+        await mkdir(getUserHome(userId), { recursive: true, mode: 0o700 });
+        userHome = await canonicalUserHome(userId);
+      } catch (err) {
+        yield {
+          type: 'error',
+          message: this.i18n.t('chat.homeUnavailable', {
+            message: err instanceof Error ? err.message : String(err),
+          }),
+        };
         return;
       }
-    }
-    const cwd = workspacePath ?? userHome;
+      let workspacePath: string | undefined;
+      if (conversation.workspace?.path) {
+        try {
+          workspacePath = await verifyRootInside(userId, conversation.workspace.path);
+        } catch {
+          yield { type: 'error', message: this.i18n.t('chat.workspaceDenied') };
+          return;
+        }
+      }
+      const cwd = workspacePath ?? userHome;
 
-    const { permission, clamped } = clampPermission(dto.permission, {
-      isAdmin,
-      max: maxPermissionFromEnv(),
-    });
-    if (clamped) {
-      console.warn(
-        `[chat] permission clamped for user ${userId}: ${dto.permission} -> ${permission}`,
-      );
-    }
+      const { permission, clamped } = clampPermission(dto.permission, {
+        isAdmin,
+        max: maxPermissionFromEnv(),
+      });
+      if (clamped) {
+        console.warn(
+          `[chat] permission clamped for user ${userId}: ${dto.permission} -> ${permission}`,
+        );
+      }
 
-    const filesBefore = workspacePath === undefined
-      ? null
-      : await snapshotWorkspace(workspacePath).catch(() => null);
-    await this.prisma.message.create({
-      data: {
+      const filesBefore = workspacePath === undefined
+        ? null
+        : await snapshotWorkspace(workspacePath).catch(() => null);
+      await this.prisma.message.create({
+        data: {
+          conversationId: conversation.id,
+          role: 'user',
+          content: dto.message,
+        },
+      });
+
+      const model = await this.resolveModel(dto.model);
+      usageSelection = selectionSnapshot(model);
+
+      let skills: ResolvedSkill[] = [];
+      try {
+        skills = await this.skills.resolveForTurn(
+          userId,
+          agent.id,
+          dto.skillIds ?? [],
+          dto.excludedSkillIds ?? [],
+        );
+      } catch (err) {
+        console.warn(
+          '[chat] failed to resolve skills:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+
+      let config: Record<string, unknown> = {};
+      try {
+        config = JSON.parse(agent.config) as Record<string, unknown>;
+      } catch {
+        config = {};
+      }
+      config = sanitizeAgentConfig(agent.adapter, config);
+
+      const context: AgentRunContext = {
+        agentId: agent.id,
+        agentSlug: agent.slug,
         conversationId: conversation.id,
-        role: 'user',
-        content: dto.message,
-      },
-    });
-
-    const model = await this.resolveModel(dto.model);
-
-    let skills: ResolvedSkill[] = [];
-    try {
-      skills = await this.skills.resolveForTurn(
+        message: dto.message,
+        history: dto.history ?? [],
+        config,
+        model,
+        permission,
+        skills: skills.map((skill) => ({ ...skill })),
         userId,
-        agent.id,
-        dto.skillIds ?? [],
-        dto.excludedSkillIds ?? [],
+        isAdmin,
+        userHome,
+        cwd,
+        workspacePath,
+        signal,
+      };
+
+      yield {
+        type: 'meta',
+        conversationId: conversation.id,
+        agentId: agent.id,
+        turnId: turnKey,
+        permission,
+      };
+      this.gateway.emit(conversation.id, {
+        type: 'status',
+        status: 'started',
+        conversationId: conversation.id,
+        agentId: agent.id,
+      });
+
+      const stream = this.agents.run(
+        { id: agent.id, slug: agent.slug, adapter: agent.adapter, config },
+        context,
       );
-    } catch (err) {
-      console.warn(
-        '[chat] failed to resolve skills:',
-        err instanceof Error ? err.message : String(err),
-      );
-    }
+      let buffer = '';
+      const startedAt = Date.now();
+      trace = createTurnTrace(startedAt);
+      if (skills.length > 0) {
+        trace.skills = skills.map((skill) => ({ id: skill.id, name: skill.name }));
+      }
 
-    let config: Record<string, unknown> = {};
-    try {
-      config = JSON.parse(agent.config) as Record<string, unknown>;
-    } catch {
-      config = {};
-    }
-    config = sanitizeAgentConfig(agent.adapter, config);
-
-    const context: AgentRunContext = {
-      agentId: agent.id,
-      agentSlug: agent.slug,
-      conversationId: conversation.id,
-      message: dto.message,
-      history: dto.history ?? [],
-      config,
-      model,
-      permission,
-      skills: skills.map((skill) => ({ ...skill })),
-      userId,
-      isAdmin,
-      userHome,
-      cwd,
-      workspacePath,
-      signal,
-    };
-
-    yield {
-      type: 'meta',
-      conversationId: conversation.id,
-      agentId: agent.id,
-      permission,
-    };
-    this.gateway.emit(conversation.id, {
-      type: 'status',
-      status: 'started',
-      conversationId: conversation.id,
-      agentId: agent.id,
-    });
-
-    const stream = this.agents.run(
-      { id: agent.id, slug: agent.slug, adapter: agent.adapter, config },
-      context,
-    );
-    let buffer = '';
-    const startedAt = Date.now();
-    let trace = createTurnTrace(startedAt);
-    if (skills.length > 0) {
-      trace.skills = skills.map((skill) => ({ id: skill.id, name: skill.name }));
-    }
-
-    try {
       for await (const event of stream) {
         if (signal?.aborted) break;
         // Fold every event into the turn trace. `done` only finishes the trace
@@ -180,6 +204,7 @@ export class ChatService {
         if (event.type === 'text-delta') {
           buffer += event.delta;
         } else if (event.type === 'error') {
+          finalStatus = 'failed';
           yield event;
           this.gateway.emit(conversation.id, {
             type: 'status',
@@ -188,6 +213,17 @@ export class ChatService {
             agentId: agent.id,
           });
           return;
+        } else if (event.type === 'usage') {
+          await this.usage.recordTurnUsage({
+            turnKey,
+            userId,
+            conversationId: conversation.id,
+            status: 'running',
+            selection: usageSelection,
+            usage: event.usage,
+          }).catch((error: unknown) => {
+            console.warn('[usage] failed to persist running usage:', error);
+          });
         }
 
         // Forward everything else (reasoning-delta, tool-call, tool-result,
@@ -223,6 +259,7 @@ export class ChatService {
           trace: JSON.stringify(trace),
         },
       });
+      assistantMessageId = message.id;
       await this.prisma.conversation.update({
         where: { id: conversation.id },
         data: { updatedAt: new Date() },
@@ -233,11 +270,13 @@ export class ChatService {
       if (priorAssistantCount === 0 && buffer.trim() !== '') {
         await this.generateConversationTitle(
           conversation.id,
+          userId,
           dto.message,
           buffer,
           dto.model,
         );
       }
+      finalStatus = signal?.aborted === true ? 'aborted' : 'completed';
       yield { type: 'done', messageId: message.id, trace };
       this.gateway.emit(conversation.id, {
         type: 'status',
@@ -246,13 +285,33 @@ export class ChatService {
         agentId: agent.id,
       });
     } catch (err) {
+      finalStatus = signal?.aborted === true ? 'aborted' : 'failed';
       const message = err instanceof Error ? err.message : String(err);
       yield { type: 'error', message };
-      this.gateway.emit(conversation.id, {
-        type: 'status',
-        status: 'failed',
-        conversationId: conversation.id,
-        agentId: agent.id,
+      if (conversation !== undefined) {
+        this.gateway.emit(conversation.id, {
+          type: 'status',
+          status: 'failed',
+          conversationId: conversation.id,
+          agentId: agent.id,
+        });
+      }
+    } finally {
+      if (conversation !== undefined && trace !== undefined) {
+        await this.usage.recordTurnUsage({
+          turnKey,
+          userId,
+          conversationId: conversation.id,
+          assistantMessageId,
+          status: finalStatus,
+          selection: usageSelection,
+          usage: trace.usage,
+        }).catch((error: unknown) => {
+          console.warn('[usage] failed to persist final usage:', error);
+        });
+      }
+      await this.quota.releaseTurn(userId, turnKey).catch((error: unknown) => {
+        console.warn('[usage] failed to release reservation:', error);
       });
     }
   }
@@ -303,7 +362,7 @@ export class ChatService {
   private async requestTitle(
     selection: AgentModelSelection,
     prompt: string,
-  ): Promise<string> {
+  ): Promise<{ title: string; usage?: Partial<TokenUsage> }> {
     const base = selection.baseUrl.replace(/\/+$/, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15_000);
@@ -330,11 +389,15 @@ export class ChatService {
         if (!response.ok) throw new Error(`title request failed (${response.status})`);
         const payload = (await json(response)) as {
           content?: Array<{ type?: string; text?: string }>;
+          usage?: unknown;
         };
-        return (payload.content ?? [])
-          .filter((part) => part.type === 'text' && typeof part.text === 'string')
-          .map((part) => part.text ?? '')
-          .join(' ');
+        return {
+          title: (payload.content ?? [])
+            .filter((part) => part.type === 'text' && typeof part.text === 'string')
+            .map((part) => part.text ?? '')
+            .join(' '),
+          usage: normalizeProviderUsage(selection.protocol, payload.usage),
+        };
       }
 
       if (selection.protocol === 'openai-responses') {
@@ -356,13 +419,16 @@ export class ChatService {
         const payload = (await json(response)) as {
           output_text?: unknown;
           output?: Array<{ content?: Array<{ type?: string; text?: string }> }>;
+          usage?: unknown;
         };
-        if (typeof payload.output_text === 'string') return payload.output_text;
-        return (payload.output ?? [])
-          .flatMap((item) => item.content ?? [])
-          .filter((part) => part.type === 'output_text' && typeof part.text === 'string')
-          .map((part) => part.text ?? '')
-          .join(' ');
+        const title = typeof payload.output_text === 'string'
+          ? payload.output_text
+          : (payload.output ?? [])
+            .flatMap((item) => item.content ?? [])
+            .filter((part) => part.type === 'output_text' && typeof part.text === 'string')
+            .map((part) => part.text ?? '')
+            .join(' ');
+        return { title, usage: normalizeProviderUsage(selection.protocol, payload.usage) };
       }
 
       const response = await fetch(`${base}/chat/completions`, {
@@ -389,21 +455,23 @@ export class ChatService {
       if (!response.ok) throw new Error(`title request failed (${response.status})`);
       const payload = (await json(response)) as {
         choices?: Array<{ message?: { content?: unknown } }>;
+        usage?: unknown;
       };
       const content = payload.choices?.[0]?.message?.content;
-      if (typeof content === 'string') return content;
-      if (Array.isArray(content)) {
-        return content
-          .map((part) =>
-            typeof part === 'string'
-              ? part
-              : typeof part === 'object' && part !== null && 'text' in part
-                ? String((part as { text?: unknown }).text ?? '')
-                : '',
-          )
-          .join(' ');
-      }
-      return '';
+      const title = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content
+            .map((part) =>
+              typeof part === 'string'
+                ? part
+                : typeof part === 'object' && part !== null && 'text' in part
+                  ? String((part as { text?: unknown }).text ?? '')
+                  : '',
+            )
+            .join(' ')
+          : '';
+      return { title, usage: normalizeProviderUsage(selection.protocol, payload.usage) };
     } finally {
       clearTimeout(timer);
     }
@@ -412,6 +480,7 @@ export class ChatService {
   /** Summarize the first turn into a title and replace the placeholder. */
   private async generateConversationTitle(
     conversationId: string,
+    userId: string,
     userMessage: string,
     assistantMessage: string,
     selection?: string,
@@ -438,8 +507,19 @@ export class ChatService {
         'or 8 English words. Return ONLY the title, without quotes, markdown, or ending punctuation.\n\n' +
         `Question: ${question}\n\nAnswer: ${answer}`;
 
-      const raw = await this.requestTitle(selected, prompt);
-      let title = raw
+      const result = await this.requestTitle(selected, prompt);
+      const usageSelection = selectionSnapshot(selected);
+      if (usageSelection !== null) {
+        await this.usage.recordTitleUsage({
+          conversationId,
+          userId,
+          selection: usageSelection,
+          usage: result.usage,
+        }).catch((error: unknown) => {
+          console.warn('[usage] failed to persist title usage:', error);
+        });
+      }
+      let title = result.title
         .replace(/```[\s\S]*?```/g, ' ')
         .replace(/^[\s"'“”‘’#*\-]+|[\s"'“”‘’#*。.!！?？:：;；]+$/g, '')
         .replace(/\s+/g, ' ')

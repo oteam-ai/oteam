@@ -39,6 +39,13 @@ export type MessageKey =
   | 'sandboxSettings.invalidBackend'
   | 'sandboxSettings.unavailable'
   | 'sandboxSettings.hostRequired'
+  | 'usage.quotaExceeded'
+  | 'usage.turnInProgress'
+  | 'usage.reservationFailed'
+  | 'usage.invalidRange'
+  | 'usage.userNotFound'
+  | 'usage.unknownProvider'
+  | 'usage.unknownModel'
   | 'pi.failedStart'
   | 'pi.failedModel'
   | 'agent.desc.codex'
@@ -169,6 +176,13 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
       'sandbox requirements not met, selection unchanged: {message}',
     'sandboxSettings.hostRequired':
       'the host backend is not allowed while OTEAM_SANDBOX=required (the default); choose bwrap or docker',
+    'usage.quotaExceeded': 'your monthly token quota has been exhausted',
+    'usage.turnInProgress': 'another turn is already running for this account',
+    'usage.reservationFailed': 'could not reserve a usage slot, please retry',
+    'usage.invalidRange': 'the selected usage date range is invalid',
+    'usage.unknownProvider': 'Unknown provider',
+    'usage.unknownModel': 'Unknown model',
+    'usage.userNotFound': 'user not found',
     'pi.failedStart': 'failed to start Pi session: {message}',
     'pi.failedModel': 'failed to resolve selected model: {message}',
     'agent.desc.codex': 'OpenAI Codex CLI coding agent.',
@@ -293,6 +307,13 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'sandboxSettings.unavailable': '系统条件不满足，未切换：{message}',
     'sandboxSettings.hostRequired':
       'OTEAM_SANDBOX=required（默认）时不允许使用直接运行后端，请选择 bwrap 或 docker',
+    'usage.quotaExceeded': '您的本月 token 额度已用完',
+    'usage.turnInProgress': '此账号已有正在运行的回合',
+    'usage.reservationFailed': '无法预留用量名额，请重试',
+    'usage.invalidRange': '所选用量日期范围无效',
+    'usage.unknownProvider': '未知供应商',
+    'usage.unknownModel': '未知模型',
+    'usage.userNotFound': '用户不存在',
     'pi.failedStart': '启动 Pi 会话失败：{message}',
     'pi.failedModel': '解析所选模型失败：{message}',
     'agent.desc.codex': 'OpenAI Codex CLI 编码智能体。',

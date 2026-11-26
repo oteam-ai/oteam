@@ -401,6 +401,8 @@ export type ChatStreamEvent =
       type: 'meta';
       conversationId: string;
       agentId: string;
+      /** Stable identifier for usage accounting and quota reservations. */
+      turnId?: string;
       /** Effective permission for the turn after the deployment cap clamp. */
       permission?: PermissionMode;
     }
@@ -429,3 +431,93 @@ export type ChatStreamEvent =
 export type ChatWsEvent =
   | { type: 'status'; status: 'started' | 'completed' | 'failed'; conversationId: string; agentId: string }
   | { type: 'text-delta'; delta: string };
+
+export type UsageRangePreset =
+  | 'today'
+  | 'yesterday'
+  | 'last7'
+  | 'last30'
+  | 'thisMonth'
+  | 'lastMonth'
+  | 'custom';
+
+export type UsageGroupBy = 'none' | 'day' | 'user' | 'provider' | 'model';
+
+export const USAGE_UNKNOWN_PROVIDER = '__unknown_provider__';
+export const USAGE_UNKNOWN_MODEL = '__unknown_model__';
+
+export interface UsageQuery {
+  range?: UsageRangePreset;
+  from?: string;
+  to?: string;
+  userId?: string;
+  providerKey?: string;
+  modelId?: string;
+  groupBy?: UsageGroupBy;
+}
+
+export interface UsageTotals {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  totalTokens: number;
+  billableTokens: number;
+}
+
+export interface UsagePoint {
+  date: string;
+  totalTokens: number;
+}
+
+export interface UsageGroupPoint {
+  key: string;
+  label: string;
+  totalTokens: number;
+  points: UsagePoint[];
+}
+
+export interface UsageQuotaSummary {
+  maxTokens: number | null;
+  usedTokens: number;
+  remainingTokens: number | null;
+  periodStart: string;
+}
+
+export interface UsageResponse {
+  range: {
+    preset: UsageRangePreset;
+    from: string;
+    to: string;
+    timezone: string;
+  };
+  totals: UsageTotals;
+  daily: UsagePoint[];
+  hourly: UsagePoint[];
+  groups: UsageGroupPoint[];
+  quota: UsageQuotaSummary | null;
+}
+
+export interface UsageModelOption {
+  id: string;
+  name: string;
+  providerKey: string | null;
+}
+
+export interface UsageProviderOption {
+  key: string | null;
+  name: string;
+  models: UsageModelOption[];
+}
+
+export interface UsageOptionsResponse {
+  users?: Pick<User, 'id' | 'name' | 'email'>[];
+  providers: UsageProviderOption[];
+}
+
+export interface UsageQuotaEntry {
+  user: Pick<User, 'id' | 'name' | 'email' | 'avatar' | 'isAdmin'>;
+  maxTokens: number | null;
+  usedTokens: number;
+  remainingTokens: number | null;
+  periodStart: string;
+}

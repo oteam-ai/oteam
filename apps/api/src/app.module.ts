@@ -9,6 +9,7 @@ import { ModelProvidersModule } from './model-providers/model-providers.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SandboxSettingsModule } from './sandbox-settings/sandbox-settings.module';
 import { SkillsModule } from './skills/skills.module';
+import { UsageModule } from './usage/usage.module';
 import { UsersModule } from './users/users.module';
 import { WorkspacesModule } from './workspaces/workspaces.module';
 
@@ -26,6 +27,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     WorkspacesModule,
     UsersModule,
     SandboxSettingsModule,
+    UsageModule,
   ],
 })
 export class AppModule {}
