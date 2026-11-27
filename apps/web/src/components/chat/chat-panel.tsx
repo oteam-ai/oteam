@@ -52,7 +52,7 @@ import { extensionOf, tileStyle } from '@/components/chat/changed-files';
 import { ModelPicker, type ModelOptionGroup } from '@/components/chat/model-picker';
 import { ToolApprovalCard, type ApprovalRequest } from '@/components/chat/tool-approval';
 import {
-  DEFAULT_PERMISSION, FullAccessDialog, PERMISSION_STORAGE_KEY, PermissionPicker,
+  DEFAULT_PERMISSION, FullAccessDialog, PERMISSION_MODES, PERMISSION_STORAGE_KEY, PermissionPicker,
   readStoredPermission, type PermissionMode,
 } from '@/components/chat/permission-picker';
 import { SettingsDialog } from '@/components/settings/settings-dialog';
@@ -566,7 +566,12 @@ export function ChatPanel({
         [];
       for (const part of parts) {
         const data = part.data as
-          | { approvalId?: unknown; toolName?: unknown; args?: unknown }
+          | {
+            approvalId?: unknown;
+            toolName?: unknown;
+            args?: unknown;
+            permission?: unknown;
+          }
           | undefined;
         if (
           part.type === 'data-agent-approval' &&
@@ -578,6 +583,10 @@ export function ChatPanel({
             toolName:
               typeof data.toolName === 'string' ? data.toolName : 'tool',
             args: data.args,
+            ...(typeof data.permission === 'string' &&
+              (PERMISSION_MODES as readonly string[]).includes(data.permission)
+              ? { permission: data.permission as PermissionMode }
+              : {}),
           });
         } else if (
           part.type === 'data-agent-approval-resolved' &&
@@ -788,19 +797,37 @@ export function ChatPanel({
   }
 
   // Permission mode is a composer preference (persisted per browser); the
-  // backend turn does not carry an enforcement flag yet.
+  // backend clamps it to the deployment cap and reports the effective mode.
   useEffect(() => {
     setPermission(readStoredPermission());
   }, []);
 
-  function applyPermission(mode: PermissionMode): void {
+  const applyPermission = useCallback((mode: PermissionMode): void => {
     setPermission(mode);
     try {
       window.localStorage.setItem(PERMISSION_STORAGE_KEY, mode);
     } catch {
       // Private-mode storage can throw; the session still keeps the value.
     }
-  }
+  }, []);
+
+  // Mirror the server's effective permission (e.g. a non-admin full-access
+  // request clamped to workspace-write) so the picker never overstates access.
+  useEffect(() => {
+    for (let index = messages.length - 1; index >= 0; index -= 1) {
+      const meta = (messages[index] as { metadata?: { permission?: unknown } })
+        .metadata;
+      const effective = meta?.permission;
+      if (typeof effective !== 'string') continue;
+      if (
+        (PERMISSION_MODES as readonly string[]).includes(effective) &&
+        effective !== permissionRef.current
+      ) {
+        applyPermission(effective as PermissionMode);
+      }
+      break;
+    }
+  }, [messages, applyPermission]);
 
   function selectPermission(mode: PermissionMode): void {
     if (mode === 'danger-full-access' && permission !== 'danger-full-access') {

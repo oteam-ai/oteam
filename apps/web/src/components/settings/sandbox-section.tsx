@@ -106,6 +106,7 @@ const BACKEND_DEFS: BackendDef[] = [
     installSteps: [
       { labelKey: 'settings.sandbox.install.linux', command: 'curl -fsSL https://get.docker.com | sh' },
       { labelKey: 'settings.sandbox.install.desktop', noteKey: 'settings.sandbox.docker.desktopNote' },
+      { labelKey: 'settings.sandbox.install.image', command: 'docker pull oteamai/oteamos' },
       { labelKey: 'settings.sandbox.install.verify', command: 'docker --version' },
     ],
   },

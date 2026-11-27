@@ -144,13 +144,13 @@ GITHUB_TOKEN=<your-github-token> pnpm skills:connect
 oteam 面向互不信任的多用户部署，agent 工具默认在 **bubblewrap 沙箱**内执行（Linux）：
 
 - **沙箱边界**：每个会话只挂载该用户的 `$OTEAM_HOME/<userId>`（在沙箱内呈现为 `/workspace`，`HOME`/`~` 指向它）与私有 tmpfs `/tmp`；宿主 `/etc`、其他用户目录、`$OTEAM_HOME/.runtime`（含 provider key 的 models.json）均不可见。网络默认放开（`OTEAM_AGENT_NETWORK=off` 可关闭）。Pi 进程与模型密钥留在宿主，工具经 JSONL RPC 进沙箱执行。
-- **后端可切换**：`OTEAM_SANDBOX_BACKEND=bwrap|docker|host`。`docker` 在锁定容器内运行同一套 RPC 工具进程（`--cap-drop ALL`、只读根文件系统、私有 `/tmp`、网络可关），镜像默认 `node:22-bookworm-slim`（`OTEAM_SANDBOX_DOCKER_IMAGE`/`OTEAM_SANDBOX_DOCKER_BIN` 可覆盖），需本地已拉取镜像，跨平台可用。`host` 为开发直连后端，走同一套路径校验/环境白名单/限额，但**不是安全边界**；`OTEAM_SANDBOX=required`（默认）下沙箱不可用时直接拒绝执行（fail closed），`auto`/`off` 仅用于开发并打醒目告警。非 Linux 平台（macOS/Windows/BSD）忽略沙箱模式，直接以 host 后端运行（仅单用户开发；docker 后端除外）。
+- **后端可切换**：`OTEAM_SANDBOX_BACKEND=bwrap|docker|host`。`docker` 在锁定容器内运行同一套 RPC 工具进程（`--cap-drop ALL`、只读根文件系统、私有 `/tmp`、网络可关），镜像默认 `oteamai/oteamos`（`OTEAM_SANDBOX_DOCKER_IMAGE`/`OTEAM_SANDBOX_DOCKER_BIN` 可覆盖），需本地已拉取镜像（`docker pull oteamai/oteamos`），跨平台可用。`host` 为开发直连后端，走同一套路径校验/环境白名单/限额，但**不是安全边界**；`OTEAM_SANDBOX=required`（默认）下沙箱不可用时直接拒绝执行（fail closed），`auto`/`off` 仅用于开发并打醒目告警。非 Linux 平台（macOS/Windows/BSD）忽略沙箱模式，直接以 host 后端运行（仅单用户开发；docker 后端除外）。
 - **权限上限**：`OTEAM_MAX_PERMISSION`（默认 `workspace-write`）限制 composer 可选权限；`danger-full-access` 也只是沙箱内完全权限，不等于宿主权限。实际生效权限经 `meta.permission` 回传。
 - **环境白名单**：agent 子进程环境从零构造（PATH/HOME/TMPDIR/LANG/LC_ALL/TERM/USER/LOGNAME/SHELL），宿主密钥（`DATABASE_URL`、`*_KEY/*_TOKEN/*_SECRET` 等）一律不传入。
 - **宿主侧纵深防御**：文件接口/上传/技能写入经 realpath + 软链接拒绝校验；启动时 umask 077、数据目录 0700、数据库 0600；provider key 仅管理员可见明文。
 - **CLI agent 默认禁用**（`OTEAM_ALLOW_CLI_AGENTS=0`）；创建 agent 需管理员；CLI 命令白名单 codex/opencode，带超时与输出上限。
 
-部署前置条件：Linux + 可用的 `bwrap`（unprivileged userns 开启）+ 一个能在沙箱内运行的 node（系统库链接，非 linuxbrew；可用 `OTEAM_SANDBOX_NODE` 指定）；或改用 docker 后端（Docker daemon + 本地镜像 `node:22-bookworm-slim`）。验证：`pnpm --filter @oteam/api build && pnpm --filter @oteam/api verify:isolation`（docker 后端加 `--backend=docker`）。完整审计与路线见 [docs/security-isolation.md](docs/security-isolation.md)。
+部署前置条件：Linux + 可用的 `bwrap`（unprivileged userns 开启）+ 一个能在沙箱内运行的 node（系统库链接，非 linuxbrew；可用 `OTEAM_SANDBOX_NODE` 指定）；或改用 docker 后端（Docker daemon + 本地镜像 `oteamai/oteamos`）。验证：`pnpm --filter @oteam/api build && pnpm --filter @oteam/api verify:isolation`（docker 后端加 `--backend=docker`）。完整审计与路线见 [docs/security-isolation.md](docs/security-isolation.md)。
 
 残留风险：Pi 进程仍在宿主（禁扩展加载是前提）；provider key 在 DB 中明文（0600 缓解，后续加密）；沙箱 uid 与宿主相同（后续每用户 uid）。
 

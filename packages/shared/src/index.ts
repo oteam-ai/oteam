@@ -422,6 +422,8 @@ export type ChatStreamEvent =
     approvalId: string;
     toolName: string;
     args: unknown;
+    /** Effective permission of the turn (after the deployment cap clamp). */
+    permission?: PermissionMode;
   }
   | { type: 'approval-resolved'; approvalId: string; approved: boolean }
   | { type: 'usage'; usage: TokenUsage }

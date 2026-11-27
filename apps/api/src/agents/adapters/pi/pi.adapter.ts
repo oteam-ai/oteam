@@ -108,6 +108,7 @@ export class PiAdapter implements AgentAdapter {
           approvalId,
           toolName: event.toolName,
           args: previewValue(event.input),
+          permission: context.permission,
         });
         const approved = await decision;
         pendingApprovalIds.delete(approvalId);

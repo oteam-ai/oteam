@@ -7,6 +7,8 @@ export interface ApprovalRequest {
   approvalId: string;
   toolName: string;
   args: unknown;
+  /** Effective permission of the turn, when the server reported it. */
+  permission?: PermissionMode;
 }
 
 /** Compact one-line preview shown under the headline (DSH command line style). */
@@ -50,10 +52,13 @@ export function ToolApprovalCard({
 }) {
   const { t } = useI18n();
   const command = commandPreview(approval.toolName, approval.args);
+  const effective = approval.permission ?? permission;
   const scope =
-    permission === 'workspace-write'
+    effective === 'workspace-write'
       ? t('chat.approval.scope.workspaceWrite')
-      : t('chat.approval.scope.readOnly');
+      : effective === 'danger-full-access'
+        ? t('chat.approval.scope.fullAccess')
+        : t('chat.approval.scope.readOnly');
 
   return (
     <div

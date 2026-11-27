@@ -124,13 +124,19 @@ function analyzeShellWrites(command: string, cwd: string): ShellWriteAnalysis {
       if (!isWritableTarget(target, roots, activeCwd)) outside = true;
     };
 
-    // Redirections belong to this segment and therefore this cwd.
+    // Redirections belong to this segment and therefore this cwd. Operators
+    // inside quoted spans (sed scripts, grep patterns, …) are masked first so
+    // `sed 's/x=>y/'` is not mistaken for a redirect, while quoted redirect
+    // targets like `> "/etc/x"` keep their path intact.
+    const scannable = segment.replace(/"(?:\\.|[^"])*"|'(?:\\.|[^'])*'/g, (span) =>
+      span.replace(/[<>&|;\n]/g, ' '),
+    );
     const redirect = /(?:^|[^<>&])(?:\d?>{1,2}|&>{1,2})\s*("([^"]*)"|'([^']*)'|([^\s;&|()]+))/g;
-    let redirectMatch = redirect.exec(segment);
+    let redirectMatch = redirect.exec(scannable);
     while (redirectMatch !== null) {
       const target = stripQuotes(redirectMatch[2] ?? redirectMatch[3] ?? redirectMatch[4] ?? '');
       if (target !== '' && !target.startsWith('&')) record(target);
-      redirectMatch = redirect.exec(segment);
+      redirectMatch = redirect.exec(scannable);
     }
 
     const nonOptionArgs = args.filter((arg) => !arg.startsWith('-'));

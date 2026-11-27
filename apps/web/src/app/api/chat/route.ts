@@ -113,7 +113,12 @@ export async function POST(req: Request) {
             // message tagged so the client can isolate concurrent streams.
             write({
               type: 'message-metadata',
-              messageMetadata: { conversationId: event.conversationId },
+              messageMetadata: {
+                conversationId: event.conversationId,
+                ...(event.permission === undefined
+                  ? {}
+                  : { permission: event.permission }),
+              },
             });
             continue;
           }
@@ -125,6 +130,9 @@ export async function POST(req: Request) {
                 approvalId: event.approvalId,
                 toolName: event.toolName,
                 args: event.args,
+                ...(event.permission === undefined
+                  ? {}
+                  : { permission: event.permission }),
               },
             });
             continue;

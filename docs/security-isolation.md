@@ -842,7 +842,7 @@ OTEAM_SANDBOX=required
 OTEAM_SANDBOX_BACKEND=bwrap
 OTEAM_SANDBOX_BIN=/usr/bin/bwrap
 # docker 后端：镜像需本地已拉取；CLI 路径可覆盖
-OTEAM_SANDBOX_DOCKER_IMAGE=node:22-bookworm-slim
+OTEAM_SANDBOX_DOCKER_IMAGE=oteamai/oteamos
 OTEAM_SANDBOX_DOCKER_BIN=/usr/bin/docker
 
 # 工具网络：off|on；v1 建议 off，v2 用代理/allowlist
@@ -1233,7 +1233,7 @@ host/             host 直连后端（开发用，同一 path-policy/env/限额�
 - 环境：`-e` 仅注入 `buildAgentEnv` 白名单（HOME=/workspace）；镜像自带 ENV（NODE_VERSION 等）只影响 node 子进程，bash 执行环境由 child 内 exec-runner 从零构造，宿主密钥不进入。
 - 视图：`viewPaths` 与 bwrap 相同（`/workspace` + `/workspace/<rel>`），`pi.adapter` 无需区分后端。
 - 生命周期：宿主进程死亡 → docker CLI stdin EOF → child `process.exit(0)` → `--rm` 自动回收容器（等价 bwrap `--die-with-parent`）；`dispose()` 走 shutdown RPC + 进程组 kill。
-- 预检：`docker version` 探测 daemon + `docker image inspect` 确认镜像**本地已存在**（不隐式 pull），失败给出 `docker pull <image>` 提示；required 下 fail closed。镜像默认 `node:22-bookworm-slim`，`OTEAM_SANDBOX_DOCKER_IMAGE`/`OTEAM_SANDBOX_DOCKER_BIN` 可覆盖。
+- 预检：`docker version` 探测 daemon + `docker image inspect` 确认镜像**本地已存在**（不隐式 pull），失败给出 `docker pull <image>` 提示；required 下 fail closed。镜像默认 `oteamai/oteamos`，`OTEAM_SANDBOX_DOCKER_IMAGE`/`OTEAM_SANDBOX_DOCKER_BIN` 可覆盖。
 - 跨平台：非 Linux 平台显式选择 docker 时不再强制 host（附录 H 第 1 条的例外）。
 
 已知取舍：容器 uid 与宿主相同（同 bwrap，P2 每用户 uid）；slim 镜像无 procps/curl，验证脚本用 `/proc/*/cmdline` 与 node fetch 做等价探测；docker daemon 本身成为信任组件（daemon 被攻破则边界失效，与 bwrap 依赖内核 userns 同级假设）。

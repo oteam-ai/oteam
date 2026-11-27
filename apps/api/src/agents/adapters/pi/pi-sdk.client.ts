@@ -290,6 +290,10 @@ export class PiSdkClient {
     writeFileSync(modelsPath, JSON.stringify(modelsJson), { encoding: 'utf8', mode: 0o600 });
     chmodSync(modelsPath, 0o600);
     return sdk.ModelRuntime.create({
+      // Stored credentials outrank the models.json apiKey in the SDK's auth
+      // resolution; without an explicit authPath the runtime would read the
+      // pi CLI's ~/.pi/agent/auth.json and silently override oteam's keys.
+      authPath: path.join(getPiAgentDir(), 'auth.json'),
       modelsPath,
       allowModelNetwork: false,
       refreshOnCreate: false,

@@ -14,7 +14,7 @@ import { SandboxError, sandboxViewPaths } from '../sandbox';
 
 export const DOCKER_MOUNT_DIR = '/opt/oteam/sandbox';
 export const DOCKER_CHILD_ENTRY = `${DOCKER_MOUNT_DIR}/bwrap/tool-host.child.js`;
-export const DEFAULT_DOCKER_IMAGE = 'node:22-bookworm-slim';
+export const DEFAULT_DOCKER_IMAGE = 'oteamai/oteamos';
 
 export interface DockerBuildOptions {
   /** Host dist/agents/sandbox directory, ro-mounted at /opt/oteam/sandbox. */
