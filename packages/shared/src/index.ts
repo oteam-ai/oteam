@@ -49,6 +49,24 @@ export interface WorkspaceFile {
   mediaType: string;
 }
 
+/** One entry of a workspace directory listing (browse dialog). */
+export interface WorkspaceDirEntry {
+  name: string;
+  /** Workspace-relative path with forward slashes. */
+  path: string;
+  kind: 'dir' | 'file';
+  size: number;
+  mtimeMs: number;
+}
+
+export interface WorkspaceDirListing {
+  /** Listed directory, workspace-relative ('' = workspace root). */
+  path: string;
+  entries: WorkspaceDirEntry[];
+  /** True when the directory held more entries than the server returns. */
+  truncated: boolean;
+}
+
 export interface Conversation {
   id: string;
   userId: string;

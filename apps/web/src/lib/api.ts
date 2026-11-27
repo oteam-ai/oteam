@@ -22,6 +22,7 @@ import type {
   UsageResponse,
   User,
   Workspace,
+  WorkspaceDirListing,
   WorkspaceFile,
 } from '@oteam/shared';
 import { getToken } from './auth';
@@ -181,6 +182,10 @@ export const api = {
     return request<Conversation[]>(`/conversations${query === '' ? '' : `?${query}`}`);
   },
   workspaces: () => request<Workspace[]>('/workspaces'),
+  workspaceDir: (workspaceId: string, path: string) =>
+    request<WorkspaceDirListing>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/list?path=${encodeURIComponent(path)}`,
+    ),
   createWorkspace: (name: string) =>
     request<Workspace>('/workspaces', {
       method: 'POST',

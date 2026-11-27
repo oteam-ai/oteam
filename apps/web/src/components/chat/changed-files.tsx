@@ -1,11 +1,13 @@
 'use client';
 
+import { useState } from 'react';
 import type { ChangedFile } from '@oteam/shared';
-import { Eye } from 'lucide-react';
-import { DshChevronDown } from '@/components/chat/dsh-icons';
+import { ChevronRight, Eye } from 'lucide-react';
+import { DshChevronDown, DshFolder } from '@/components/chat/dsh-icons';
 import { formatAttachmentSize } from '@/lib/attachments';
 import { useI18n } from '@/i18n';
 import type { PreviewTarget } from './file-preview';
+import { WorkspaceBrowserDialog } from './workspace-browser';
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico']);
 const CODE_EXTENSIONS = new Set([
@@ -41,7 +43,52 @@ export function tileStyle(extension: string): { label: string; className: string
   return { label: extension === '' ? 'FILE' : extension.toUpperCase().slice(0, 4), className: 'bg-[#EEF0F2] text-[#61666B] dark:bg-[#353638] dark:text-[#CFD3D6]' };
 }
 
-/** Files added/modified during the turn, rendered after the assistant answer. */
+/** Side-effect noise that never earns a main card (still reachable via browse). */
+const NOISE_EXTENSIONS = new Set([
+  'log', 'tmp', 'temp', 'lock', 'bak', 'swp', 'swo', 'pyc', 'pyo', 'o', 'obj',
+  'class', 'map', 'tsbuildinfo',
+]);
+const NOISE_NAMES = new Set([
+  'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lockb', 'bun.lock',
+  '.ds_store', 'thumbs.db',
+]);
+/** Deliverable formats outrank source code when picking main cards. */
+const DELIVERABLE_EXTENSIONS = new Set([
+  'md', 'markdown', 'html', 'htm', 'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt',
+  'pptx', 'odt', 'ods', 'odp', 'rtf', 'csv', 'txt', 'png', 'jpg', 'jpeg', 'gif',
+  'webp', 'avif', 'svg', 'mp4', 'webm', 'mp3', 'wav', 'zip',
+]);
+const MAIN_FILE_LIMIT = 4;
+
+function isNoise(file: ChangedFile): boolean {
+  if (file.path.split('/').some((part) => part.startsWith('.'))) return true;
+  if (NOISE_NAMES.has(file.name.toLowerCase())) return true;
+  return NOISE_EXTENSIONS.has(extensionOf(file.name));
+}
+
+function deliverableTier(file: ChangedFile): number {
+  const extension = extensionOf(file.name);
+  if (DELIVERABLE_EXTENSIONS.has(extension)) return 0;
+  if (CODE_EXTENSIONS.has(extension)) return 1;
+  return 2;
+}
+
+/** Shallow deliverables first, then larger/newer files; capped to a few cards. */
+export function mainFiles(files: ChangedFile[]): ChangedFile[] {
+  const candidates = files.filter((file) => !isNoise(file));
+  const pool = candidates.length > 0 ? candidates : files;
+  return [...pool]
+    .sort(
+      (left, right) =>
+        left.path.split('/').length - right.path.split('/').length ||
+        deliverableTier(left) - deliverableTier(right) ||
+        right.size - left.size ||
+        right.mtimeMs - left.mtimeMs,
+    )
+    .slice(0, MAIN_FILE_LIMIT);
+}
+
+/** Main changed-file cards after the answer; the rest via the directory browser. */
 export function ChangedFiles({
   files,
   workspaceId,
@@ -52,11 +99,14 @@ export function ChangedFiles({
   onPreview: (target: PreviewTarget) => void;
 }) {
   const { t } = useI18n();
+  const [browsing, setBrowsing] = useState(false);
   if (files.length === 0 || workspaceId === null) return null;
+
+  const main = mainFiles(files);
 
   return (
     <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2" data-changed-files>
-      {files.map((file) => {
+      {main.map((file) => {
         const extension = extensionOf(file.name);
         const tile = tileStyle(extension);
         const description = `${file.changeType === 'added' ? t('chat.files.added') : t('chat.files.modified')} · ${formatAttachmentSize(file.size)}`;
@@ -89,6 +139,27 @@ export function ChangedFiles({
           </button>
         );
       })}
+      <button
+        type="button"
+        onClick={() => setBrowsing(true)}
+        className="flex min-h-[42px] w-full min-w-0 cursor-pointer items-center gap-2 rounded-2xl border border-black/[0.05] px-3 py-2 text-left transition-colors hover:bg-[#F1F3F5] sm:col-span-2 dark:border-white/[0.06] dark:hover:bg-[#2C2C2E]"
+      >
+        <DshFolder size={16} className="shrink-0 text-[#81858C] dark:text-[#ADB2B8]" />
+        <span className="min-w-0 flex-1 truncate text-[13px] leading-5 text-[#353638] dark:text-[#CFD3D6]">
+          {t('chat.files.browse')}
+        </span>
+        <span className="shrink-0 text-[12px] leading-4 text-[#81858C] dark:text-[#ADB2B8]">
+          {t('chat.files.changeCount', { count: files.length })}
+        </span>
+        <ChevronRight className="size-3.5 shrink-0 text-[#81858C] dark:text-[#ADB2B8]" />
+      </button>
+      {browsing ? (
+        <WorkspaceBrowserDialog
+          workspaceId={workspaceId}
+          onClose={() => setBrowsing(false)}
+          onPreview={onPreview}
+        />
+      ) : null}
     </div>
   );
 }

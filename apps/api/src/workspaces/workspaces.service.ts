@@ -6,15 +6,15 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { Workspace as WorkspaceRow } from '@prisma/client';
-import type { Workspace, WorkspaceFile } from '@oteam/shared';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import type { Workspace, WorkspaceDirEntry, WorkspaceDirListing, WorkspaceFile } from '@oteam/shared';
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { basename, extname, isAbsolute, join, relative as relativePath, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { getUserHome } from '../config/paths';
-import { resolveExistingFile, verifyRootInside } from '../common/safe-path';
+import { assertInside, assertSafeRelative, resolveExistingFile, verifyRootInside } from '../common/safe-path';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -23,6 +23,9 @@ export const WORKSPACE_NAME_MAX_LENGTH = 64;
 
 /** Maximum size of a composer attachment saved into a workspace. */
 export const WORKSPACE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+
+/** Maximum entries returned by one directory listing. */
+const DIR_LISTING_MAX_ENTRIES = 1000;
 
 export interface UploadedWorkspaceFile {
   originalname: string;
@@ -397,6 +400,69 @@ export class WorkspacesService {
         relativePath: rel.split(sep).join('/'),
         mediaType: fileMimeType(absolute),
         size: info.size,
+      };
+    } catch {
+      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    }
+  }
+
+  /**
+   * Lists one workspace directory for the browse dialog. Symlinks are skipped
+   * and the resolved directory must stay inside the workspace root.
+   */
+  async listDirectory(
+    userId: string,
+    id: string,
+    rawPath: string,
+  ): Promise<WorkspaceDirListing> {
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { id, userId },
+    });
+    if (!workspace) {
+      throw new NotFoundException(this.i18n.t('workspace.notFound'));
+    }
+    try {
+      const root = await verifyRootInside(userId, workspace.path);
+      let directory = root;
+      const trimmed = rawPath.trim();
+      if (trimmed !== '') {
+        const safe = assertSafeRelative(trimmed.replace(/\\/g, '/').replace(/^\/+/, ''));
+        const target = resolve(root, safe);
+        const info = await lstat(target);
+        if (info.isSymbolicLink() || !info.isDirectory()) {
+          throw new Error('not a directory');
+        }
+        directory = await realpath(target);
+        if (!assertInside(root, directory)) throw new Error('outside root');
+      }
+      const listed = await readdir(directory, { withFileTypes: true });
+      const entries: WorkspaceDirEntry[] = [];
+      for (const entry of listed) {
+        if (entry.isSymbolicLink()) continue;
+        const isDir = entry.isDirectory();
+        if (!isDir && !entry.isFile()) continue;
+        const absolute = join(directory, entry.name);
+        let size = 0;
+        let mtimeMs = 0;
+        try {
+          const info = await stat(absolute);
+          size = isDir ? 0 : info.size;
+          mtimeMs = info.mtimeMs;
+        } catch {
+          continue;
+        }
+        const rel = relativePath(root, absolute).split(sep).join('/');
+        entries.push({ name: entry.name, path: rel, kind: isDir ? 'dir' : 'file', size, mtimeMs });
+      }
+      entries.sort((left, right) =>
+        left.kind === right.kind
+          ? left.name.localeCompare(right.name)
+          : left.kind === 'dir' ? -1 : 1,
+      );
+      return {
+        path: relativePath(root, directory).split(sep).join('/'),
+        entries: entries.slice(0, DIR_LISTING_MAX_ENTRIES),
+        truncated: entries.length > DIR_LISTING_MAX_ENTRIES,
       };
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));

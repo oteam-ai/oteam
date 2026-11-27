@@ -82,6 +82,15 @@ export class WorkspacesController {
     return new StreamableFile(createReadStream(file.path));
   }
 
+  @Get(':id/list')
+  listDirectory(
+    @CurrentUser() user: RequestUser,
+    @Param('id') id: string,
+    @Query('path') path: string | undefined,
+  ) {
+    return this.workspacesService.listDirectory(user.id, id, path ?? '');
+  }
+
   @Get(':id/preview')
   async previewFile(
     @CurrentUser() user: RequestUser,
