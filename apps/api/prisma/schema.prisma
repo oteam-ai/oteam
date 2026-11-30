@@ -8,35 +8,39 @@ datasource db {
 }
 
 model User {
-  id            String         @id @default(cuid())
-  email         String         @unique
-  name          String
-  avatar        String?
-  passwordHash  String
+  id                   String                  @id @default(cuid())
+  email                String                  @unique
+  name                 String
+  avatar               String?
+  passwordHash         String
   /// System administrator; the first registered user becomes one by default.
-  isAdmin       Boolean        @default(false)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  sessions       Session[]
-  conversations  Conversation[]
-  workspaces     Workspace[]
-  skills         Skill[]            @relation("SkillOwner")
-  skillShares    SkillShare[]
-  skillBindings  AgentSkillBinding[]
-  skillPublishes AgentSkill[]        @relation("SkillPublisher")
-  usageRecords    UsageRecord[]
-  tokenQuota      UserTokenQuota?
-  usageReservation UsageReservation?
+  isAdmin              Boolean                 @default(false)
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
+  sessions             Session[]
+  conversations        Conversation[]
+  workspaces           Workspace[]
+  skills               Skill[]                 @relation("SkillOwner")
+  skillShares          SkillShare[]
+  skillBindings        AgentSkillBinding[]
+  skillPublishes       AgentSkill[]            @relation("SkillPublisher")
+  usageRecords         UsageRecord[]
+  tokenQuota           UserTokenQuota?
+  usageReservation     UsageReservation?
+  knowledgeBases       KnowledgeBase[]         @relation("KnowledgeBaseOwner")
+  knowledgeShares      KnowledgeShare[]
+  knowledgeBindings    AgentKnowledgeBinding[]
+  knowledgeAuditEvents KnowledgeAuditEvent[]
 }
 
 model Workspace {
-  id            String        @id @default(cuid())
+  id            String         @id @default(cuid())
   userId        String
-  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   name          String
   path          String
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
   conversations Conversation[]
 
   @@unique([userId, name])
@@ -52,24 +56,25 @@ model Session {
 }
 
 model Agent {
-  id            String         @id @default(cuid())
-  slug          String         @unique
-  name          String
-  description   String?
-  adapter       String
-  config        String         @default("{}")
-  enabled       Boolean        @default(true)
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
-  conversations Conversation[]
-  personalSkills AgentSkillBinding[] @relation("AgentPersonalSkills")
-  globalSkills   AgentSkill[]        @relation("AgentGlobalSkills")
+  id                String                  @id @default(cuid())
+  slug              String                  @unique
+  name              String
+  description       String?
+  adapter           String
+  config            String                  @default("{}")
+  enabled           Boolean                 @default(true)
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  conversations     Conversation[]
+  personalSkills    AgentSkillBinding[]     @relation("AgentPersonalSkills")
+  globalSkills      AgentSkill[]            @relation("AgentGlobalSkills")
+  knowledgeBindings AgentKnowledgeBinding[]
 }
 
 model Conversation {
-  id        String    @id @default(cuid())
-  userId    String
-  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id          String     @id @default(cuid())
+  userId      String
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   agentId     String?
   agent       Agent?     @relation(fields: [agentId], references: [id], onDelete: SetNull)
   workspaceId String?
@@ -117,29 +122,29 @@ model ModelProvider {
 /// manually. The instruction body is stored here; the generated SKILL.md file
 /// lives at `$OTEAM_USER_HOME/.skills/<slug>/SKILL.md` (`$OTEAM_HOME/<userId>/.skills`).
 model Skill {
-  id           String   @id @default(cuid())
-  ownerId      String
-  owner        User     @relation("SkillOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  id               String              @id @default(cuid())
+  ownerId          String
+  owner            User                @relation("SkillOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   /// ASCII kebab-case identifier, unique per owner, immutable after creation.
-  slug         String
+  slug             String
   /// Display title (may be non-ASCII).
-  name         String
+  name             String
   /// Remote icon URL captured when the skill is installed from SkillHub.
-  iconUrl      String?
-  description  String   @default("")
+  iconUrl          String?
+  description      String              @default("")
   /// Markdown instruction body without frontmatter.
-  instructions String
+  instructions     String
   /// "catalog" for built-in marketplace installs, "custom" for user-authored.
-  source       String   @default("custom")
+  source           String              @default("custom")
   /// Built-in catalog entry id (used to detect an existing install).
-  catalogId    String?
-  version      String   @default("1.0.0")
+  catalogId        String?
+  version          String              @default("1.0.0")
   /// JSON-encoded string[].
-  tags         String   @default("[]")
+  tags             String              @default("[]")
   /// "private" or "team".
-  visibility   String   @default("private")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  visibility       String              @default("private")
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
   shares           SkillShare[]
   personalBindings AgentSkillBinding[]
   globalPublishes  AgentSkill[]
@@ -192,6 +197,130 @@ model AgentSkill {
 
   @@unique([agentId, skillId])
   @@index([skillId])
+}
+
+model KnowledgeBase {
+  id                   String                  @id @default(cuid())
+  ownerId              String
+  owner                User                    @relation("KnowledgeBaseOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  name                 String
+  description          String                  @default("")
+  visibility           String                  @default("private")
+  indexProviderKey     String?
+  indexModel           String?
+  retrievalProviderKey String?
+  retrievalModel       String?
+  enabled              Boolean                 @default(true)
+  status               String                  @default("active")
+  createdAt            DateTime                @default(now())
+  updatedAt            DateTime                @updatedAt
+  documents            KnowledgeDocument[]
+  shares               KnowledgeShare[]
+  bindings             AgentKnowledgeBinding[]
+  auditEvents          KnowledgeAuditEvent[]
+
+  @@index([ownerId])
+  @@index([visibility])
+}
+
+model KnowledgeShare {
+  id              String        @id @default(cuid())
+  knowledgeBaseId String
+  knowledgeBase   KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt       DateTime      @default(now())
+
+  @@unique([knowledgeBaseId, userId])
+  @@index([userId])
+}
+
+model AgentKnowledgeBinding {
+  id              String        @id @default(cuid())
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentId         String
+  agent           Agent         @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  knowledgeBaseId String
+  knowledgeBase   KnowledgeBase @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  createdAt       DateTime      @default(now())
+
+  @@unique([userId, agentId, knowledgeBaseId])
+  @@index([userId, agentId])
+}
+
+model KnowledgeDocument {
+  id               String                     @id @default(cuid())
+  knowledgeBaseId  String
+  knowledgeBase    KnowledgeBase              @relation(fields: [knowledgeBaseId], references: [id], onDelete: Cascade)
+  ownerId          String
+  originalName     String
+  mimeType         String                     @default("application/pdf")
+  size             Int
+  sha256           String
+  pageCount        Int                        @default(0)
+  currentVersionId String?
+  status           String                     @default("uploaded")
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+  versions         KnowledgeDocumentVersion[]
+
+  @@index([knowledgeBaseId, createdAt])
+  @@index([ownerId])
+  @@index([knowledgeBaseId, sha256])
+}
+
+model KnowledgeDocumentVersion {
+  id               String              @id @default(cuid())
+  documentId       String
+  document         KnowledgeDocument   @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  version          Int
+  sourcePath       String
+  pageIndexDocId   String?             @unique
+  indexProviderKey String?
+  indexModel       String?
+  indexMode        String              @default("flash")
+  status           String              @default("queued")
+  pageCount        Int                 @default(0)
+  error            String?
+  indexedAt        DateTime?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+  jobs             KnowledgeIndexJob[]
+
+  @@unique([documentId, version])
+  @@index([pageIndexDocId])
+}
+
+model KnowledgeIndexJob {
+  id                String                   @id @default(cuid())
+  documentVersionId String
+  documentVersion   KnowledgeDocumentVersion @relation(fields: [documentVersionId], references: [id], onDelete: Cascade)
+  status            String                   @default("queued")
+  attempt           Int                      @default(1)
+  progress          Int                      @default(0)
+  error             String?
+  startedAt         DateTime?
+  finishedAt        DateTime?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+
+  @@index([documentVersionId, status])
+  @@index([status, createdAt])
+}
+
+model KnowledgeAuditEvent {
+  id              String         @id @default(cuid())
+  knowledgeBaseId String?
+  knowledgeBase   KnowledgeBase? @relation(fields: [knowledgeBaseId], references: [id], onDelete: SetNull)
+  actorId         String?
+  actor           User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action          String
+  detail          String         @default("{}")
+  createdAt       DateTime       @default(now())
+
+  @@index([knowledgeBaseId, createdAt])
+  @@index([actorId, createdAt])
 }
 
 model UsageRecord {

@@ -3,7 +3,7 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
-  ArrowUp, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft, Plus,
+  ArrowUp, BookOpen, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft, Plus,
   Sparkles, Square, X,
 } from 'lucide-react';
 import {
@@ -11,7 +11,7 @@ import {
   useState, type DragEvent as ReactDragEvent, type ReactElement,
 } from 'react';
 import type {
-  Agent, Conversation, Message, ModelProviderConfig, SkillSummary, User, Workspace,
+  Agent, Conversation, KnowledgeBaseSummary, Message, ModelProviderConfig, SkillSummary, User, Workspace,
 } from '@oteam/shared';
 import { OteamLockup } from '@/components/brand/oteam-lockup';
 import { OteamMark } from '@/components/brand/oteam-mark';
@@ -59,11 +59,14 @@ import { SettingsDialog } from '@/components/settings/settings-dialog';
 import { SidebarUserMenu } from '@/components/chat/sidebar-user-menu';
 import { SkillPicker } from '@/components/skills/skill-picker';
 import { SkillsEmbedded } from '@/components/skills/skills-embedded';
+import { KnowledgePage } from '@/components/knowledge/knowledge-page';
+import { KnowledgePicker } from '@/components/knowledge/knowledge-picker';
 import { UsageEmbedded } from '@/components/usage/usage-embedded';
 import { parseSkillsPath, type EmbeddedSkillsRoute } from '@/components/skills/skills-route';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
 import { SKILLS_UPDATED_EVENT } from '@/lib/skill-events';
+import { KNOWLEDGE_UPDATED_EVENT } from '@/lib/knowledge-events';
 import { getToken } from '@/lib/auth';
 import { messageText } from '@/lib/message-text';
 import { copyText } from '@/lib/clipboard';
@@ -98,6 +101,8 @@ type ConversationEntry = {
 const AGENT_SKILLS_STORAGE_KEY = 'oteam_agent_skills';
 /** localStorage key: per-agent unchecked preset/published skill ids. */
 const AGENT_SKILL_EXCLUSIONS_STORAGE_KEY = 'oteam_agent_skill_exclusions';
+/** localStorage key: per-agent manually selected knowledge base ids. */
+const AGENT_KNOWLEDGE_STORAGE_KEY = 'oteam_agent_knowledge';
 
 /** Read a persisted per-agent skill id map; corrupt storage reads as empty. */
 function readAgentSkillIds(key: string): Record<string, string[]> {
@@ -190,6 +195,8 @@ interface ChatPanelProps {
   initialSkillsPath?: string;
   /** Boot with the embedded usage dashboard open (`/usage` route). */
   initialUsageOpen?: boolean;
+  initialKnowledgeOpen?: boolean;
+  initialKnowledgePath?: string;
 }
 
 export function ChatPanel({
@@ -200,15 +207,20 @@ export function ChatPanel({
   initialSkillsOpen = false,
   initialSkillsPath,
   initialUsageOpen = false,
+  initialKnowledgeOpen = false,
+  initialKnowledgePath,
 }: ChatPanelProps) {
   const { t, locale } = useI18n();
   const [agentId, setAgentId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Skills and usage render inside the chat content block; the nav stays visible.
-  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'usage'>(
-    initialUsageOpen ? 'usage' : initialSkillsOpen ? 'skills' : 'chat',
+  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'knowledge' | 'usage'>(
+    initialUsageOpen ? 'usage' : initialKnowledgeOpen ? 'knowledge' : initialSkillsOpen ? 'skills' : 'chat',
   );
   const skillsOpen = embeddedView === 'skills';
+  const [knowledgeBaseId, setKnowledgeBaseId] = useState<string | null>(() =>
+    initialKnowledgePath?.startsWith('/knowledge/') ? initialKnowledgePath.slice('/knowledge/'.length) : null,
+  );
   const [skillsVisited, setSkillsVisited] = useState(initialSkillsOpen);
   // Bumped when the sidebar 技能 button is clicked; the embedded view returns
   // to the list so the URL (`/skills`) and the visible view stay in sync.
@@ -232,6 +244,19 @@ export function ChatPanel({
     if (typeof window !== 'undefined' && window.location.pathname !== '/usage') {
       window.history.pushState({ usageView: true }, '', '/usage');
     }
+  }, []);
+
+  const openKnowledge = useCallback((): void => {
+    setKnowledgeBaseId(null);
+    setEmbeddedView('knowledge');
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/knowledge')) {
+      window.history.pushState({ knowledgeView: true }, '', '/knowledge');
+    }
+  }, []);
+
+  const closeKnowledge = useCallback((): void => {
+    setEmbeddedView('chat');
+    if (typeof window !== 'undefined') window.history.replaceState(null, '', '/chat');
   }, []);
 
   /** Close an embedded view and mirror the route back as `/chat`. */
@@ -300,6 +325,15 @@ export function ChatPanel({
   const [toast, setToast] = useState<string | null>(null);
   const [accessibleSkills, setAccessibleSkills] = useState<SkillSummary[]>([]);
   const [skillsLoadFailed, setSkillsLoadFailed] = useState(false);
+  const [knowledgeBases, setKnowledgeBases] = useState<KnowledgeBaseSummary[]>([]);
+  const [knowledgeLoadFailed, setKnowledgeLoadFailed] = useState(false);
+  const [knowledgeSelection, setKnowledgeSelection] = useState<Record<string, string[]>>(
+    () => readAgentSkillIds(AGENT_KNOWLEDGE_STORAGE_KEY),
+  );
+  const manualKnowledgeIds = useMemo(
+    () => knowledgeSelection[agentId] ?? [],
+    [knowledgeSelection, agentId],
+  );
   // Per-agent manual skill selection (composer), persisted in localStorage.
   const [skillSelection, setSkillSelection] = useState<Record<string, string[]>>(
     () => readAgentSkillIds(AGENT_SKILLS_STORAGE_KEY),
@@ -371,6 +405,8 @@ export function ChatPanel({
   manualSkillIdsRef.current = manualSkillIds;
   const excludedSkillIdsRef = useRef<string[]>(excludedSkillIds);
   excludedSkillIdsRef.current = excludedSkillIds;
+  const manualKnowledgeIdsRef = useRef<string[]>(manualKnowledgeIds);
+  manualKnowledgeIdsRef.current = manualKnowledgeIds;
   agentIdRef.current = agentId;
   workspaceRef.current = activeWorkspaceId;
   viewOptionsRef.current = viewOptions;
@@ -395,8 +431,10 @@ export function ChatPanel({
     const onPopState = (): void => {
       const path = window.location.pathname;
       const skills = path.startsWith('/skills');
+      const knowledge = path.startsWith('/knowledge');
       if (skills) setSkillsVisited(true);
-      setEmbeddedView(skills ? 'skills' : path === '/usage' ? 'usage' : 'chat');
+      setKnowledgeBaseId(knowledge && path !== '/knowledge' ? path.slice('/knowledge/'.length) : null);
+      setEmbeddedView(skills ? 'skills' : knowledge ? 'knowledge' : path === '/usage' ? 'usage' : 'chat');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -408,11 +446,12 @@ export function ChatPanel({
       if (event.key !== 'Escape') return;
       if (document.querySelector('[role="dialog"], [role="menu"]') !== null) return;
       if (embeddedView === 'usage') closeUsage();
+      else if (embeddedView === 'knowledge') closeKnowledge();
       else closeSkills();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [embeddedView, closeSkills, closeUsage]);
+  }, [embeddedView, closeKnowledge, closeSkills, closeUsage]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -442,6 +481,8 @@ export function ChatPanel({
             permission: permissionRef.current,
             skillIds: manualSkillIdsRef.current,
             excludedSkillIds: excludedSkillIdsRef.current,
+            knowledgeBaseIds: manualKnowledgeIdsRef.current,
+            excludedKnowledgeBaseIds: [],
             workspaceId: workspaceRef.current ?? undefined,
             token: getToken() ?? '',
             locale: localeRef.current,
@@ -749,6 +790,29 @@ export function ChatPanel({
     window.addEventListener(SKILLS_UPDATED_EVENT, handler);
     return () => window.removeEventListener(SKILLS_UPDATED_EVENT, handler);
   }, [loadSkills]);
+
+  const loadKnowledge = useCallback((): void => {
+    api.knowledgeBases()
+      .then((list) => {
+        setKnowledgeBases(Array.isArray(list) ? list : []);
+        setKnowledgeLoadFailed(false);
+      })
+      .catch(() => setKnowledgeLoadFailed(true));
+  }, []);
+
+  useEffect(() => {
+    loadKnowledge();
+    window.addEventListener(KNOWLEDGE_UPDATED_EVENT, loadKnowledge);
+    return () => window.removeEventListener(KNOWLEDGE_UPDATED_EVENT, loadKnowledge);
+  }, [loadKnowledge]);
+
+  function updateManualKnowledge(ids: string[]): void {
+    setKnowledgeSelection((current) => {
+      const next = { ...current, [agentId]: ids };
+      writeAgentSkillIds(AGENT_KNOWLEDGE_STORAGE_KEY, next);
+      return next;
+    });
+  }
 
   const modelGroups = useMemo<ModelOptionGroup[]>(
     () =>
@@ -2146,6 +2210,14 @@ export function ChatPanel({
     [activeSkillIds, accessibleSkills],
   );
 
+  const activeKnowledge = useMemo(() => {
+    const accessible = new Set(knowledgeBases.map((base) => base.id));
+    return manualKnowledgeIds
+      .filter((id) => accessible.has(id))
+      .map((id) => knowledgeBases.find((base) => base.id === id))
+      .filter((base): base is KnowledgeBaseSummary => base !== undefined);
+  }, [knowledgeBases, manualKnowledgeIds]);
+
   const selectedAgent = agents.find((agent) => agent.id === agentId);
 
   return (
@@ -2383,6 +2455,7 @@ export function ChatPanel({
             user={user}
             collapsed={navCollapsed}
             onOpenSkills={openSkills}
+            onOpenKnowledge={openKnowledge}
             onOpenUsage={openUsage}
             onOpenSettings={() => setSettingsOpen(true)}
             onLogout={onLogout}
@@ -2693,6 +2766,20 @@ export function ChatPanel({
                     })}
                   </div>
                 ) : null}
+                {activeKnowledge.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap items-center gap-1.5 pb-0.5 text-[11px] leading-4">
+                    <span className="text-[#81858C] dark:text-[#ADB2B8]">{t('chat.knowledge')}</span>
+                    {activeKnowledge.map((base) => (
+                      <span key={base.id} className="inline-flex items-center gap-1 rounded-md bg-[#F2F3F5] py-0.5 pl-1.5 pr-1 text-[#61666B] dark:bg-[#2C2C2E] dark:text-[#CFD3D6]">
+                        <BookOpen className="size-3 shrink-0" strokeWidth={1.8} />
+                        <span className="max-w-[160px] truncate">{base.name}</span>
+                        <button type="button" onClick={() => updateManualKnowledge(manualKnowledgeIds.filter((id) => id !== base.id))} aria-label={`${t('chat.knowledge')} ${base.name}`} className="grid size-3.5 shrink-0 cursor-pointer place-items-center rounded-full hover:bg-black/5 dark:hover:bg-white/10">
+                          <X className="size-2.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
                 <textarea
                   ref={textareaRef}
                   value={input}
@@ -2744,6 +2831,13 @@ export function ChatPanel({
                     }}
                   />
                   <PermissionPicker value={permission} onChange={selectPermission} />
+                  <KnowledgePicker
+                    bases={knowledgeBases}
+                    value={manualKnowledgeIds}
+                    onChange={updateManualKnowledge}
+                    onManage={openKnowledge}
+                    loadFailed={knowledgeLoadFailed}
+                  />
                   <SkillPicker
                     skills={accessibleSkills}
                     agentId={agentId}
@@ -2806,6 +2900,24 @@ export function ChatPanel({
             onExit={closeSkills}
             initialRoute={initialSkillsRoute}
             listNonce={skillsListNonce}
+          />
+        </div>
+      ) : null}
+
+      {embeddedView === 'knowledge' ? (
+        <div
+          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navCollapsed ? 56 : 256 }}
+        >
+          <KnowledgePage
+            agents={agents}
+            currentUserId={user?.id ?? ''}
+            initialBaseId={knowledgeBaseId ?? undefined}
+            onBaseOpen={(id) => {
+              setKnowledgeBaseId(id);
+              const href = id === null ? '/knowledge' : `/knowledge/${encodeURIComponent(id)}`;
+              if (window.location.pathname !== href) window.history.pushState({ knowledgeView: true }, '', href);
+            }}
           />
         </div>
       ) : null}

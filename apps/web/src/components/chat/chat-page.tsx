@@ -19,6 +19,9 @@ export interface ChatPageProps {
   initialSkillsPath?: string;
   /** Open the embedded usage dashboard on first render (`/usage` route). */
   initialUsageOpen?: boolean;
+  /** Open the embedded knowledge library on first render (`/knowledge` route). */
+  initialKnowledgeOpen?: boolean;
+  initialKnowledgePath?: string;
 }
 
 /**
@@ -32,6 +35,8 @@ export function ChatPage({
   initialSkillsOpen = false,
   initialSkillsPath,
   initialUsageOpen = false,
+  initialKnowledgeOpen = false,
+  initialKnowledgePath,
 }: ChatPageProps) {
   const router = useRouter();
   const { t } = useI18n();
@@ -86,6 +91,8 @@ export function ChatPage({
           initialSkillsOpen={initialSkillsOpen}
           initialSkillsPath={initialSkillsPath}
           initialUsageOpen={initialUsageOpen}
+          initialKnowledgeOpen={initialKnowledgeOpen}
+          initialKnowledgePath={initialKnowledgePath}
         />
       ) : null}
       {splashVisible ? <BrandSplash exiting={ready} label={t('chat.loading')} /> : null}

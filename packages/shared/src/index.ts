@@ -336,6 +336,75 @@ export interface AuthResponse {
   token: string;
 }
 
+export interface KnowledgeCitation {
+  id: string;
+  knowledgeBaseId: string;
+  knowledgeBaseName: string;
+  documentId: string;
+  documentName: string;
+  versionId: string;
+  pageIndex: number;
+  snippet: string;
+}
+
+export interface KnowledgeRetrievalTrace {
+  knowledgeBaseIds: string[];
+  citations: KnowledgeCitation[];
+  durationMs: number;
+  model?: string;
+  toolRounds?: number;
+  usage?: TokenUsage;
+}
+
+export interface KnowledgeBaseSummary {
+  id: string;
+  name: string;
+  description: string;
+  visibility: 'private' | 'team';
+  ownerId: string;
+  ownerName?: string;
+  enabled: boolean;
+  documentCount: number;
+  readyDocumentCount: number;
+  indexProviderKey?: string | null;
+  indexModel?: string | null;
+  retrievalProviderKey?: string | null;
+  retrievalModel?: string | null;
+  sharedWith?: { id: string; name: string; email: string }[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type KnowledgeDocumentStatus =
+  | 'uploaded'
+  | 'queued'
+  | 'indexing'
+  | 'processing'
+  | 'ready'
+  | 'failed'
+  | 'deleting'
+  | 'interrupted';
+
+export interface KnowledgeDocumentSummary {
+  id: string;
+  knowledgeBaseId: string;
+  originalName: string;
+  size: number;
+  pageCount: number;
+  status: KnowledgeDocumentStatus;
+  currentVersionId?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeSearchResult {
+  citations: KnowledgeCitation[];
+  durationMs: number;
+  model?: string;
+  toolRounds?: number;
+  usage?: TokenUsage;
+}
+
 export interface ChatRequest {
   agentId: string;
   conversationId?: string;
@@ -355,6 +424,10 @@ export interface ChatRequest {
    * for this turn. Subtracted from the server-side automatic merge.
    */
   excludedSkillIds?: string[];
+  /** Knowledge bases explicitly selected for this turn. */
+  knowledgeBaseIds?: string[];
+  /** Default/preset knowledge bases disabled for this turn. */
+  excludedKnowledgeBaseIds?: string[];
   message: string;
   /** Optional prior turns sent by the client for context. */
   history?: { role: MessageRole; content: string }[];
@@ -411,6 +484,8 @@ export interface AgentTurnTrace {
   files?: ChangedFile[];
   /** Skills that were active for this turn. */
   skills?: { id: string; name: string }[];
+  /** PageIndex evidence selected for this turn. */
+  knowledge?: KnowledgeRetrievalTrace;
   tools: AgentToolTrace[];
 }
 
@@ -425,6 +500,15 @@ export type ChatStreamEvent =
       permission?: PermissionMode;
     }
   | { type: 'reasoning-delta'; delta: string }
+  | {
+      type: 'knowledge-retrieval';
+      status: 'started' | 'completed' | 'failed';
+      knowledgeBaseIds?: string[];
+      citationCount?: number;
+      durationMs?: number;
+      message?: string;
+    }
+  | { type: 'citations'; citations: KnowledgeCitation[] }
   | { type: 'text-delta'; delta: string }
   | { type: 'tool-call'; toolCallId: string; name: string; args: unknown }
   | {
@@ -450,6 +534,8 @@ export type ChatStreamEvent =
 
 export type ChatWsEvent =
   | { type: 'status'; status: 'started' | 'completed' | 'failed'; conversationId: string; agentId: string }
+  | { type: 'knowledge-retrieval'; status: 'started' | 'completed' | 'failed'; knowledgeBaseIds?: string[]; citationCount?: number; durationMs?: number; message?: string }
+  | { type: 'citations'; citations: KnowledgeCitation[] }
   | { type: 'text-delta'; delta: string };
 
 export type UsageRangePreset =

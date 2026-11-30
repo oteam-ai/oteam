@@ -4,6 +4,7 @@ import type { ChatStreamEvent } from '@oteam/shared';
 import type { TranslateFn } from '../../i18n/messages';
 import { buildAgentEnv } from '../sandbox/env';
 import type { AgentAdapter, AgentRunContext } from './agent-adapter';
+import { formatKnowledgeSystemPrompt } from './knowledge-prompt';
 import { formatSkillPreamble } from './skill-prompt';
 
 interface CliConfig {
@@ -54,7 +55,19 @@ export class CliAdapter implements AgentAdapter {
     }
 
     // cwd and env come from the server-side run context, never from config.
-    const child = spawn(cfg.command, cfg.args ?? [], {
+    const knowledgePrompt = formatKnowledgeSystemPrompt(context.knowledge);
+    if (knowledgePrompt && cfg.command !== 'codex') {
+      yield {
+        type: 'error',
+        message: 'This CLI agent does not support isolated knowledge evidence instructions',
+      };
+      return;
+    }
+    const args = [...(cfg.args ?? [])];
+    if (knowledgePrompt) {
+      args.push('-c', `developer_instructions=${JSON.stringify(knowledgePrompt)}`);
+    }
+    const child = spawn(cfg.command, args, {
       cwd: context.cwd,
       env: buildAgentEnv({ home: context.userHome }),
       shell: false,
@@ -72,7 +85,10 @@ export class CliAdapter implements AgentAdapter {
     const timer = setTimeout(killGroup, CLI_TIMEOUT_MS);
     timer.unref?.();
 
-    const prompt = [formatSkillPreamble(context.skills ?? []), context.message]
+    const prompt = [
+      formatSkillPreamble(context.skills ?? []),
+      context.message,
+    ]
       .filter((part) => part !== '')
       .join('\n\n');
     child.stdin.write(`${prompt}\n`);

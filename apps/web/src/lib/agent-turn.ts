@@ -1,4 +1,4 @@
-import type { AgentToolTrace, AgentTurnTrace, ChangedFile, ChatStreamEvent, TokenUsage } from '@oteam/shared';
+import type { AgentToolTrace, AgentTurnTrace, ChangedFile, ChatStreamEvent, KnowledgeCitation, KnowledgeRetrievalTrace, TokenUsage } from '@oteam/shared';
 
 export type ToolStatus = 'running' | 'done' | 'error';
 
@@ -29,7 +29,10 @@ export interface AgentTurnSummary {
   files?: ChangedFile[];
   /** Skills active during the turn. */
   skills?: { id: string; name: string }[];
+  knowledge?: KnowledgeRetrievalTrace;
 }
+
+export type KnowledgeRetrievalStatus = 'started' | 'completed' | 'failed';
 
 /** UI message stream chunks this translator produces (subset of AI SDK chunks). */
 export type AgentUiChunk =
@@ -41,6 +44,8 @@ export type AgentUiChunk =
   | { type: 'text-end'; id: string }
   | { type: 'data-agent-tool'; id: string; data: AgentToolView }
   | { type: 'data-agent-summary'; data: AgentTurnSummary }
+  | { type: 'data-agent-citations'; data: KnowledgeCitation[] }
+  | { type: 'data-agent-knowledge'; data: { status: KnowledgeRetrievalStatus; citationCount?: number; durationMs?: number; message?: string } }
   | { type: 'error'; errorText: string };
 
 const TEXT_ID = 'agent-text';
@@ -69,6 +74,7 @@ export function viewsFromTrace(trace: AgentTurnTrace | undefined): {
       usage: trace.usage,
       files: trace.files,
       skills: trace.skills,
+      knowledge: trace.knowledge,
     },
   };
 }
@@ -95,6 +101,9 @@ export class AgentTurnTranslator {
   private summarySent = false;
   private serverTrace: AgentTurnTrace | undefined;
   private usage: TokenUsage | undefined;
+  private knowledge: KnowledgeRetrievalTrace | undefined;
+  private knowledgeStatus: AssistantTurnView['knowledgeStatus'];
+  private citations: KnowledgeCitation[] = [];
 
   private readonly startedAt: number;
   private readonly now: () => number;
@@ -122,6 +131,12 @@ export class AgentTurnTranslator {
       case 'usage':
         this.usage = event.usage;
         return [];
+      case 'knowledge-retrieval':
+        this.knowledgeStatus = event;
+        return [{ type: 'data-agent-knowledge', data: event }];
+      case 'citations':
+        this.citations = event.citations;
+        return [{ type: 'data-agent-citations', data: event.citations }];
       case 'done':
         this.serverTrace = event.trace;
         return this.finalize();
@@ -253,6 +268,7 @@ export class AgentTurnTranslator {
         usage: server.usage ?? this.usage,
         files: server.files,
         skills: server.skills,
+        knowledge: server.knowledge ?? this.knowledge,
       };
     }
     return {
@@ -275,6 +291,8 @@ export interface AssistantTurnView {
   reasoning: string;
   toolViews: AgentToolView[];
   summary?: AgentTurnSummary;
+  citations: KnowledgeCitation[];
+  knowledgeStatus?: Extract<ChatStreamEvent, { type: 'knowledge-retrieval' }>;
   streaming: boolean;
 }
 
@@ -300,6 +318,8 @@ export function viewFromParts(
   let text = '';
   let reasoning = '';
   let summary: AgentTurnSummary | undefined;
+  let citations: KnowledgeCitation[] = [];
+  let knowledgeStatus: AssistantTurnView['knowledgeStatus'];
   const toolMap = new Map<string, AgentToolView>();
   const toolOrder: string[] = [];
 
@@ -318,6 +338,11 @@ export function viewFromParts(
       }
     } else if (part.type === 'data-agent-summary') {
       summary = part.data as AgentTurnSummary;
+      citations = summary.knowledge?.citations ?? citations;
+    } else if (part.type === 'data-agent-citations') {
+      citations = Array.isArray(part.data) ? part.data as KnowledgeCitation[] : [];
+    } else if (part.type === 'data-agent-knowledge') {
+      knowledgeStatus = part.data as AssistantTurnView['knowledgeStatus'];
     }
   }
 
@@ -328,6 +353,8 @@ export function viewFromParts(
       .map((id) => toolMap.get(id))
       .filter((tool): tool is AgentToolView => tool !== undefined),
     summary,
+    citations,
+    knowledgeStatus,
     streaming,
   };
 }
@@ -339,7 +366,7 @@ export function viewFromHistoryMessage(message: {
 }): AssistantTurnView {
   const trace = parseAgentTrace(message.trace);
   if (trace === undefined) {
-    return { text: message.content, reasoning: '', toolViews: [], streaming: false };
+    return { text: message.content, reasoning: '', toolViews: [], citations: [], streaming: false };
   }
   const { toolViews, summary } = viewsFromTrace(trace);
   return {
@@ -347,6 +374,14 @@ export function viewFromHistoryMessage(message: {
     reasoning: trace.reasoning ?? '',
     toolViews,
     summary,
+    citations: trace.knowledge?.citations ?? [],
+    knowledgeStatus: trace.knowledge === undefined ? undefined : {
+      type: 'knowledge-retrieval',
+      status: 'completed',
+      knowledgeBaseIds: trace.knowledge.knowledgeBaseIds,
+      citationCount: trace.knowledge.citations.length,
+      durationMs: trace.knowledge.durationMs,
+    },
     streaming: false,
   };
 }

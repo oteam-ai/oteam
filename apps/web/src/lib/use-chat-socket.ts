@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
 import { browserWsBase } from './api-base';
+import { getToken } from './auth';
 
 const WS_URL = process.env.NEXT_PUBLIC_WS_URL || browserWsBase();
 
@@ -17,6 +18,7 @@ export function useChatSocket(conversationId: string | null) {
     const socket = io(WS_URL, {
       path: '/ws',
       transports: ['websocket', 'polling'],
+      auth: { token: getToken() },
     });
     socketRef.current = socket;
 

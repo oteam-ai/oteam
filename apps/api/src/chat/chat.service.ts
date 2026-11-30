@@ -12,6 +12,7 @@ import { clampPermission, maxPermissionFromEnv } from '../agents/permission-poli
 import { canonicalUserHome, verifyRootInside } from '../common/safe-path';
 import { getUserHome } from '../config/paths';
 import { I18nService } from '../i18n/i18n.service';
+import { KnowledgeService } from '../knowledge/knowledge.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ResolvedSkill } from '../skills/skills.service';
 import { SkillsService } from '../skills/skills.service';
@@ -28,6 +29,7 @@ export class ChatService {
     private readonly prisma: PrismaService,
     private readonly agents: AgentGateway,
     private readonly skills: SkillsService,
+    private readonly knowledge: KnowledgeService,
     private readonly i18n: I18nService,
     private readonly gateway: ChatGateway,
     private readonly usage: UsageService,
@@ -142,6 +144,62 @@ export class ChatService {
         );
       }
 
+      trace = createTurnTrace(Date.now());
+      if (skills.length > 0) {
+        trace.skills = skills.map((skill) => ({ id: skill.id, name: skill.name }));
+      }
+
+      let knowledge: AgentRunContext['knowledge'];
+      try {
+        const bases = await this.knowledge.resolveForTurn(
+          userId,
+          agent.id,
+          dto.knowledgeBaseIds ?? [],
+          dto.excludedKnowledgeBaseIds ?? [],
+        );
+        if (bases.length > 0) {
+          const knowledgeBaseIds = bases.map((base) => base.id);
+          const started = { type: 'knowledge-retrieval' as const, status: 'started' as const, knowledgeBaseIds };
+          yield started;
+          this.gateway.emit(conversation.id, started);
+          const result = await this.knowledge.search(
+            userId,
+            knowledgeBaseIds,
+            dto.message,
+            signal,
+          );
+          knowledge = { retrievalAttempted: true, evidence: result.citations };
+          trace.knowledge = {
+            knowledgeBaseIds,
+            citations: result.citations,
+            durationMs: result.durationMs,
+            model: result.model,
+            toolRounds: result.toolRounds,
+            usage: result.usage,
+          };
+          const completed = {
+            type: 'knowledge-retrieval' as const,
+            status: 'completed' as const,
+            knowledgeBaseIds,
+            citationCount: result.citations.length,
+            durationMs: result.durationMs,
+            message: result.citations.length === 0 ? 'noEvidence' : undefined,
+          };
+          yield completed;
+          this.gateway.emit(conversation.id, completed);
+          yield { type: 'citations', citations: result.citations };
+          this.gateway.emit(conversation.id, { type: 'citations', citations: result.citations });
+        }
+      } catch (err) {
+        if (signal?.aborted) return;
+        const message = err instanceof Error ? err.message : String(err);
+        const failed = { type: 'knowledge-retrieval' as const, status: 'failed' as const, message };
+        yield failed;
+        this.gateway.emit(conversation.id, failed);
+        yield { type: 'error', message };
+        return;
+      }
+
       let config: Record<string, unknown> = {};
       try {
         config = JSON.parse(agent.config) as Record<string, unknown>;
@@ -160,6 +218,7 @@ export class ChatService {
         model,
         permission,
         skills: skills.map((skill) => ({ ...skill })),
+        knowledge,
         userId,
         isAdmin,
         userHome,
@@ -187,12 +246,6 @@ export class ChatService {
         context,
       );
       let buffer = '';
-      const startedAt = Date.now();
-      trace = createTurnTrace(startedAt);
-      if (skills.length > 0) {
-        trace.skills = skills.map((skill) => ({ id: skill.id, name: skill.name }));
-      }
-
       for await (const event of stream) {
         if (signal?.aborted) break;
         // Fold every event into the turn trace. `done` only finishes the trace

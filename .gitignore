@@ -8,6 +8,7 @@ dist/
 out/
 build/
 .turbo/
+apps/api/resources/pageindex/runtime/
 
 # env
 .env

@@ -75,6 +75,18 @@ class ChatStreamDto {
   @IsString({ each: true })
   excludedSkillIds?: string[];
 
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  knowledgeBaseIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(32)
+  @IsString({ each: true })
+  excludedKnowledgeBaseIds?: string[];
+
   @IsString()
   message!: string;
 
@@ -138,6 +150,8 @@ export class ChatController {
       permission: dto.permission,
       skillIds: dto.skillIds,
       excludedSkillIds: dto.excludedSkillIds,
+      knowledgeBaseIds: dto.knowledgeBaseIds,
+      excludedKnowledgeBaseIds: dto.excludedKnowledgeBaseIds,
       message: dto.message,
       history: (dto.history ?? []).map((h) => ({
         role: h.role as MessageRole,

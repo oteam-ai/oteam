@@ -1,4 +1,4 @@
-import type { ChatStreamEvent, ModelDefinition, PermissionMode } from '@oteam/shared';
+import type { ChatStreamEvent, KnowledgeCitation, ModelDefinition, PermissionMode } from '@oteam/shared';
 
 /** A provider-configured model selected by the user for one chat turn. */
 export interface AgentModelSelection {
@@ -22,6 +22,12 @@ export interface AgentSkillRef {
   content: string;
 }
 
+/** Server-authorized PageIndex evidence available for one turn. */
+export interface AgentKnowledgeContext {
+  retrievalAttempted: boolean;
+  evidence: KnowledgeCitation[];
+}
+
 export interface AgentRunContext {
   agentId: string;
   agentSlug: string;
@@ -34,6 +40,8 @@ export interface AgentRunContext {
   permission?: PermissionMode;
   /** Skills enabled for this turn (composer picks, presets, global publishes). */
   skills?: AgentSkillRef[];
+  /** Authorized knowledge evidence; empty after retrieval means no supported answer. */
+  knowledge?: AgentKnowledgeContext;
   /** Owning user; adapters must never trust config for identity or paths. */
   userId: string;
   isAdmin: boolean;

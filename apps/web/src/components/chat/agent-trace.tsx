@@ -1,13 +1,14 @@
 'use client';
 
 import {
-  Brain, CheckCircle2, ChevronDown, Clock, Loader2, Sparkles, Wrench, XCircle,
+  Brain, BookOpen, CheckCircle2, ChevronDown, Clock, Loader2, Sparkles, Wrench, XCircle,
 } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
 import type { AgentToolView, AgentTurnSummary, AssistantTurnView } from '@/lib/agent-turn';
 import { formatDuration } from '@/lib/format-duration';
 import { copyText } from '@/lib/clipboard';
 import { ChangedFiles } from '@/components/chat/changed-files';
+import { CitationCard } from '@/components/knowledge/knowledge-page';
 import type { PreviewTarget } from '@/components/chat/file-preview';
 import { formatMessageTime, formatTokenUsage } from '@/lib/message-meta';
 import { DshBranch, DshCheck, DshCopy, DshDatabase } from '@/components/chat/dsh-icons';
@@ -38,6 +39,20 @@ export const AssistantTurn = memo(function AssistantTurn({
   return (
     <div className="oteam-message flex justify-start">
       <div className="flex w-full min-w-0 max-w-full flex-col gap-1">
+        {view.knowledgeStatus !== undefined ? (
+          <div role="status" className="flex items-center gap-1.5 self-start text-[13px] leading-5 text-muted-foreground">
+            {view.knowledgeStatus.status === 'started' ? <Loader2 className="size-3.5 animate-spin" /> : view.knowledgeStatus.status === 'failed' ? <XCircle className="size-3.5 text-destructive" /> : <BookOpen className="size-3.5" />}
+            <span>
+              {view.knowledgeStatus.status === 'started'
+                ? t('chat.knowledgeSearching')
+                : view.knowledgeStatus.status === 'failed'
+                  ? t('chat.knowledgeFailed')
+                  : (view.knowledgeStatus.citationCount ?? 0) === 0
+                    ? t('chat.knowledgeNoEvidence')
+                    : t('chat.knowledgeFound', { count: view.knowledgeStatus.citationCount ?? 0 })}
+            </span>
+          </div>
+        ) : null}
         {showReasoning ? (
           <ReasoningBlock
             text={view.reasoning}
@@ -55,6 +70,18 @@ export const AssistantTurn = memo(function AssistantTurn({
             ) : (
               <Markdown content={view.text} />
             )}
+          </div>
+        ) : null}
+        {view.citations.length > 0 ? (
+          <div className="mt-3 min-w-0 max-w-full self-start">
+            <p className="mb-1.5 text-[11px] leading-4 text-[#ADB2B8] dark:text-[#81858C]">
+              {t('knowledge.evidence')}
+            </p>
+            <div className="grid gap-1.5 sm:grid-cols-2">
+              {view.citations.map((citation, index) => (
+                <CitationCard key={citation.id} citation={citation} index={index + 1} />
+              ))}
+            </div>
           </div>
         ) : null}
         {view.streaming ? <WorkingIndicator startedAt={timestamp} /> : null}

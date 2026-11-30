@@ -194,6 +194,7 @@ export class PiSdkClient {
   async createSession(
     options: CreateAgentSessionOptions,
     resources?: {
+      appendSystemPrompt?: string;
       extensionFactories?: PiExtensionFactory[];
       skillPaths?: string[];
     },
@@ -226,6 +227,9 @@ export class PiSdkClient {
       noPromptTemplates: true,
       noThemes: true,
       disabledBuiltinExtensions: ['mcp'],
+      ...(resources?.appendSystemPrompt
+        ? { appendSystemPrompt: [resources.appendSystemPrompt] }
+        : {}),
       ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
       ...(skillPaths.length > 0 ? { additionalSkillPaths: skillPaths } : {}),
     });

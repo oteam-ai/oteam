@@ -11,6 +11,7 @@ import type { TranslateFn } from '../../../i18n/messages';
 import { approvalRegistry } from '../../../chat/approval-registry';
 import { previewValue } from '../../../chat/trace';
 import type { AgentAdapter, AgentRunContext } from '../agent-adapter';
+import { formatKnowledgeSystemPrompt } from '../knowledge-prompt';
 import { DEFAULT_PERMISSION } from '../../permission-policy';
 import { resolveSandboxPolicy } from '../../sandbox/policy';
 import { sandboxSettingsEnvOverlay } from '../../sandbox/settings';
@@ -45,10 +46,8 @@ function parseConfig(raw: Record<string, unknown>): PiConfig {
 function buildPrompt(
   message: string,
   history: AgentRunContext['history'],
-  policy?: string,
 ): string {
   const sections: string[] = [];
-  if (policy) sections.push(policy);
   if (history.length > 0) {
     const transcript = history
       .map((entry) => {
@@ -179,6 +178,11 @@ export class PiAdapter implements AgentAdapter {
       }
     }
 
+    const appendSystemPrompt = [
+      permissionPolicy,
+      formatKnowledgeSystemPrompt(context.knowledge),
+    ].filter((part): part is string => Boolean(part)).join('\n\n') || undefined;
+
     const baseOptions = {
       cwd,
       model,
@@ -199,6 +203,7 @@ export class PiAdapter implements AgentAdapter {
     let session: AgentSession;
     try {
       const created = await this.sdkClient.createSession(baseOptions, {
+        ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
         ...(restricted ? { extensionFactories: [approvalFactory] } : {}),
         ...(skillPaths.length > 0 ? { skillPaths } : {}),
       });
@@ -276,7 +281,7 @@ export class PiAdapter implements AgentAdapter {
 
     const run = (async (): Promise<void> => {
       try {
-        const prompt = buildPrompt(context.message, context.history, permissionPolicy);
+        const prompt = buildPrompt(context.message, context.history);
         await activeSession.prompt(prompt);
         await activeSession.waitForIdle();
       } catch (err) {

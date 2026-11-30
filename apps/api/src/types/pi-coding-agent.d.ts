@@ -103,6 +103,7 @@ declare module '@earendil-works/pi-coding-agent' {
     noPromptTemplates?: boolean;
     noThemes?: boolean;
     disabledBuiltinExtensions?: string[];
+  appendSystemPrompt?: string[];
   }
 
   export class DefaultResourceLoader {

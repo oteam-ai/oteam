@@ -2,6 +2,10 @@ import type {
   Agent,
   AuthResponse,
   Conversation,
+  KnowledgeBaseSummary,
+  KnowledgeCitation,
+  KnowledgeDocumentSummary,
+  KnowledgeSearchResult,
   MarketCategoryListResponse,
   MarketListResponse,
   MarketSkillDetail,
@@ -68,7 +72,8 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new Error(body.message ?? `request failed (${res.status})`);
   }
 
-  return (await res.json()) as T;
+  const body = await res.text();
+  return (body ? JSON.parse(body) : undefined) as T;
 }
 
 export const api = {
@@ -416,4 +421,87 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ key }),
     }),
+  knowledgeBases: () => request<KnowledgeBaseSummary[]>('/knowledge/bases'),
+  knowledgeBase: (id: string) =>
+    request<KnowledgeBaseSummary>(`/knowledge/bases/${encodeURIComponent(id)}`),
+  createKnowledgeBase: (data: { name: string; description?: string; visibility?: 'private' | 'team' }) =>
+    request<KnowledgeBaseSummary>('/knowledge/bases', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateKnowledgeBase: (
+    id: string,
+    data: { name?: string; description?: string; visibility?: 'private' | 'team'; enabled?: boolean },
+  ) =>
+    request<KnowledgeBaseSummary>(`/knowledge/bases/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteKnowledgeBase: (id: string) =>
+    request<{ ok: boolean }>(`/knowledge/bases/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  knowledgeColleagues: () => request<SkillColleague[]>('/knowledge/colleagues'),
+  setKnowledgeShares: (id: string, userIds: string[]) =>
+    request<KnowledgeBaseSummary>(`/knowledge/bases/${encodeURIComponent(id)}/shares`, {
+      method: 'PUT',
+      body: JSON.stringify({ userIds }),
+    }),
+  knowledgeAgents: (id: string) =>
+    request<string[]>(`/knowledge/bases/${encodeURIComponent(id)}/agents`),
+  setKnowledgeAgents: (id: string, agentIds: string[]) =>
+    request<void>(`/knowledge/bases/${encodeURIComponent(id)}/agents`, {
+      method: 'PUT',
+      body: JSON.stringify({ agentIds }),
+    }),
+  knowledgeDocuments: (id: string) =>
+    request<KnowledgeDocumentSummary[]>(`/knowledge/bases/${encodeURIComponent(id)}/documents`),
+  uploadKnowledgeDocument: (id: string, file: File) => {
+    const form = new FormData();
+    form.append('originalName', file.name);
+    form.append('file', file);
+    return request<KnowledgeDocumentSummary>(`/knowledge/bases/${encodeURIComponent(id)}/documents`, {
+      method: 'POST',
+      body: form,
+    });
+  },
+  reindexKnowledgeDocument: (id: string) =>
+    request<KnowledgeDocumentSummary>(`/knowledge/documents/${encodeURIComponent(id)}/reindex`, {
+      method: 'POST',
+    }),
+  deleteKnowledgeDocument: (id: string) =>
+    request<{ ok: boolean }>(`/knowledge/documents/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  searchKnowledge: (knowledgeBaseIds: string[], question: string) =>
+    request<KnowledgeSearchResult>('/knowledge/search', {
+      method: 'POST',
+      body: JSON.stringify({ knowledgeBaseIds, question }),
+    }),
+  knowledgeCitation: (documentId: string, citationId: string) =>
+    request<KnowledgeCitation>(
+      `/knowledge/documents/${encodeURIComponent(documentId)}/citations/${encodeURIComponent(citationId)}/content`,
+    ),
+  async openKnowledgePdf(documentId: string, pageIndex?: number): Promise<void> {
+    const token = getToken();
+    const preview = window.open('about:blank', '_blank');
+    if (preview) preview.opener = null;
+    try {
+      const res = await fetch(
+        `${BASE}/api/knowledge/documents/${encodeURIComponent(documentId)}/content`,
+        {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          credentials: 'include',
+        },
+      );
+      if (!res.ok) throw new Error(`PDF download failed (${res.status})`);
+      const fragment = pageIndex === undefined ? '' : `#page=${pageIndex}`;
+      const url = `${URL.createObjectURL(await res.blob())}${fragment}`;
+      if (preview) {
+        preview.location.replace(url);
+      } else {
+        window.location.assign(url);
+      }
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (error) {
+      preview?.close();
+      throw error;
+    }
+  },
 };
