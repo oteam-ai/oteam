@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PageIndexRuntimeService } from '../src/knowledge/pageindex-runtime.service.ts';
@@ -88,5 +88,43 @@ test('cancelling a queued worker task does not consume a slot later', async () =
     controllers[1].abort();
     assert.equal((await tasks[0]).code, 'CANCELLED');
     assert.equal((await tasks[1]).code, 'CANCELLED');
+  });
+});
+
+function countStarts(directory) {
+  try {
+    return readFileSync(join(directory, 'starts'), 'utf8').length;
+  } catch {
+    return 0;
+  }
+}
+
+test('index tasks run three at a time by default', async () => {
+  await withFakePython('printf x >> "$HOME/starts"\nexec sleep 30', async (service) => {
+    const directory = process.env.OTEAM_HOME;
+    const controllers = [0, 1, 2, 3].map(() => new AbortController());
+    const tasks = controllers.map((controller) =>
+      service.index({}, controller.signal).catch((error) => error),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(countStarts(directory), 3);
+    for (const controller of controllers) controller.abort();
+    for (const task of tasks) assert.equal((await task).code, 'CANCELLED');
+  });
+});
+
+test('knowledge-settings.json overrides the index concurrency limit', async () => {
+  await withFakePython('printf x >> "$HOME/starts"\nexec sleep 30', async (service) => {
+    const directory = process.env.OTEAM_HOME;
+    mkdirSync(join(directory, '.runtime'), { recursive: true });
+    writeFileSync(join(directory, '.runtime', 'knowledge-settings.json'), JSON.stringify({ indexConcurrency: 1 }));
+    const controllers = [0, 1].map(() => new AbortController());
+    const tasks = controllers.map((controller) =>
+      service.index({}, controller.signal).catch((error) => error),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal(countStarts(directory), 1);
+    for (const controller of controllers) controller.abort();
+    for (const task of tasks) assert.equal((await task).code, 'CANCELLED');
   });
 });

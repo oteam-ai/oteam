@@ -39,13 +39,21 @@ function check() {
   if (!existsSync(runtimePython)) {
     throw new Error('PageIndex runtime is missing. Run pnpm --filter @oteam/api knowledge:runtime:build');
   }
+  if (!existsSync(join(resourceRoot, 'fonts', 'WenQuanYiMicroHei.ttc'))) {
+    throw new Error('PageIndex document font is missing. Restore resources/pageindex/fonts.');
+  }
   const version = run(runtimePython, ['--version'], { capture: true }).stdout.trim();
   const sdk = run(
     runtimePython,
     ['-c', 'from importlib.metadata import version; print(version("pageindex"))'],
     { capture: true },
   ).stdout.trim();
-  console.log(`PageIndex runtime ${version}, SDK ${sdk}`);
+  const converter = run(
+    runtimePython,
+    ['-c', 'import olefile, reportlab, defusedxml, pypdfium2; print("ready")'],
+    { capture: true },
+  ).stdout.trim();
+  console.log(`PageIndex runtime ${version}, SDK ${sdk}, document converter ${converter}`);
 }
 
 const command = process.argv[2] || 'check';

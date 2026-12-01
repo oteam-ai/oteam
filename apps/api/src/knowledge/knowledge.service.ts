@@ -15,6 +15,10 @@ import type {
   KnowledgeDocumentSummary,
   KnowledgeSearchResult,
 } from '@oteam/shared';
+import {
+  KNOWLEDGE_DOCUMENT_EXTENSIONS,
+  KNOWLEDGE_SOURCE_FILENAMES,
+} from '@oteam/shared';
 import { getOteamHome } from '../config/paths';
 import { resolveExistingFile } from '../common/safe-path';
 import { PrismaService } from '../prisma/prisma.service';
@@ -25,6 +29,7 @@ import {
   UpdateKnowledgeBaseDto,
 } from './dto';
 import {
+  PageIndexRuntimeError,
   PageIndexRuntimeService,
   type PageIndexBackend,
 } from './pageindex-runtime.service';
@@ -41,6 +46,57 @@ export function decodeMultipartFilename(raw: string): string {
     return raw;
   }
   return decoded !== raw && /[^\u0000-\u024f]/.test(decoded) ? decoded : raw;
+}
+
+const DOCUMENT_EXTENSIONS = new Set<string>(KNOWLEDGE_DOCUMENT_EXTENSIONS);
+const SOURCE_FILENAMES = new Set<string>(KNOWLEDGE_SOURCE_FILENAMES);
+const OLE_HEADER = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+
+export interface KnowledgeDocumentFormat {
+  extension: string;
+  mimeType: string;
+  sourceName: string;
+}
+
+export function resolveKnowledgeDocumentFormat(rawName: string): KnowledgeDocumentFormat | null {
+  const name = decodeMultipartFilename(rawName);
+  const extension = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
+  if (!DOCUMENT_EXTENSIONS.has(extension) && !SOURCE_FILENAMES.has(name)) return null;
+  const mimeType = extension === 'pdf'
+    ? 'application/pdf'
+    : extension === 'doc'
+      ? 'application/msword'
+      : extension === 'docx'
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : extension === 'md' || extension === 'markdown'
+          ? 'text/markdown'
+          : extension === 'html' || extension === 'htm'
+            ? 'text/html'
+            : extension === 'json' || extension === 'jsonl'
+              ? 'application/json'
+              : 'text/plain';
+  return {
+    extension: SOURCE_FILENAMES.has(name) ? '' : extension,
+    mimeType,
+    sourceName: SOURCE_FILENAMES.has(name) ? 'source' : `source.${extension}`,
+  };
+}
+
+function assertKnowledgeDocumentHeader(format: KnowledgeDocumentFormat, buffer: Buffer): void {
+  if (format.extension === 'pdf' && !buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
+    throw new BadRequestException('Invalid PDF file');
+  }
+  if (format.extension === 'doc' && !buffer.subarray(0, 8).equals(OLE_HEADER)) {
+    throw new BadRequestException('Invalid DOC file');
+  }
+  if (format.extension === 'docx' && !buffer.subarray(0, 4).equals(Buffer.from('PK\x03\x04', 'binary'))) {
+    throw new BadRequestException('Invalid DOCX file');
+  }
+}
+
+function pdfDisplayName(name: string): string {
+  const safe = name.replace(/[\\/\u0000-\u001f<>:"|?*]/g, '_').replace(/^\.+/, '').trim().slice(0, 180);
+  return /\.pdf$/i.test(safe) ? safe : `${safe.replace(/\.[^.]+$/, '') || 'document'}.pdf`;
 }
 
 export interface UploadedKnowledgeFile {
@@ -338,29 +394,34 @@ export class KnowledgeService {
     file: UploadedKnowledgeFile | undefined,
   ): Promise<KnowledgeDocumentSummary> {
     const kb = await this.assertOwner(userId, knowledgeBaseId);
-    if (!file || file.buffer.length === 0) throw new BadRequestException('PDF file is required');
+    if (!file || file.buffer.length === 0) throw new BadRequestException('Document file is required');
     if (file.size > KNOWLEDGE_PDF_MAX_BYTES || file.buffer.length > KNOWLEDGE_PDF_MAX_BYTES) {
-      throw new BadRequestException('PDF exceeds the 50MB limit');
+      throw new BadRequestException('Document exceeds the 50MB limit');
     }
-    if (!file.originalname.toLowerCase().endsWith('.pdf') || !file.buffer.subarray(0, 5).equals(Buffer.from('%PDF-'))) {
-      throw new BadRequestException('Only PDF files are supported');
+    const format = resolveKnowledgeDocumentFormat(file.originalname);
+    if (!format) {
+      throw new BadRequestException('Unsupported document format. Upload PDF, Word, text, Markdown, or source-code files');
     }
+    assertKnowledgeDocumentHeader(format, file.buffer);
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     const duplicate = await this.prisma.knowledgeDocument.findFirst({
       where: { knowledgeBaseId, sha256 },
     });
     if (duplicate) return this.documentSummary(duplicate);
 
+    const originalName = this.safeName(file.originalname);
     const document = await this.prisma.knowledgeDocument.create({
       data: {
         knowledgeBaseId,
         ownerId: userId,
-        originalName: this.safeName(file.originalname),
+        originalName,
+        mimeType: format.mimeType,
         size: file.buffer.length,
         sha256,
         status: 'queued',
       },
     });
+    let directory: string | undefined;
     try {
       const version = await this.prisma.knowledgeDocumentVersion.create({
         data: {
@@ -368,15 +429,32 @@ export class KnowledgeService {
           version: 1,
           sourcePath: '',
           status: 'queued',
+          indexMode: format.extension === 'pdf' ? 'flash' : 'standard',
         },
       });
-      const directory = join(this.root(), 'documents', document.id, 'v1');
-      const sourcePath = join(directory, 'source.pdf');
+      directory = join(this.root(), 'documents', document.id, 'v1');
+      const originalPath = join(directory, format.sourceName);
+      const sourcePath = format.extension === 'pdf' ? originalPath : join(directory, 'source.pdf');
       await mkdir(directory, { recursive: true, mode: 0o700 });
-      await writeFile(sourcePath, file.buffer, { flag: 'wx', mode: 0o600 });
+      await writeFile(originalPath, file.buffer, { flag: 'wx', mode: 0o600 });
+      let converted: { pageCount: number } | undefined;
+      if (format.extension !== 'pdf') {
+        try {
+          converted = await this.runtime.convert({
+            sourcePath: originalPath,
+            outputPath: sourcePath,
+            originalName,
+          });
+        } catch (error) {
+          if (error instanceof PageIndexRuntimeError && error.code.startsWith('CONVERSION_')) {
+            throw new BadRequestException(error.message);
+          }
+          throw error;
+        }
+      }
       await this.prisma.knowledgeDocumentVersion.update({
         where: { id: version.id },
-        data: { sourcePath },
+        data: { sourcePath, pageCount: converted?.pageCount ?? 0 },
       });
       await this.prisma.knowledgeIndexJob.create({
         data: { documentVersionId: version.id, status: 'queued', attempt: 1 },
@@ -385,11 +463,13 @@ export class KnowledgeService {
         documentId: document.id,
         name: document.originalName,
         size: document.size,
+        format: format.extension || 'text',
       });
       this.scheduleIndex(version.id);
       return this.documentSummary({ ...document, status: 'queued' });
     } catch (error) {
       await this.prisma.knowledgeDocument.delete({ where: { id: document.id } }).catch(() => undefined);
+      if (directory) await rm(directory, { recursive: true, force: true }).catch(() => undefined);
       throw error;
     }
   }
@@ -486,7 +566,8 @@ export class KnowledgeService {
           indexModel: resolved.model,
         },
       });
-      const result = await this.runtime.index({
+      let mode: 'flash' | 'standard' = version.indexMode === 'standard' ? 'standard' : 'flash';
+      const input = {
         sourcePath: version.sourcePath,
         storagePath: this.storagePath(kb.id),
         documentId: version.documentId,
@@ -494,8 +575,28 @@ export class KnowledgeService {
         displayName: this.safeName(version.document.originalName),
         indexModel: resolved.model,
         backend: this.backend(resolved.provider),
-        mode: 'flash',
-      }, controller.signal);
+        mode,
+      };
+      let result;
+      try {
+        result = await this.runtime.index(input, controller.signal);
+      } catch (error) {
+        if (
+          mode !== 'flash'
+          || !(error instanceof PageIndexRuntimeError)
+          || error.code !== 'FLASH_NO_STRUCTURE'
+          || controller.signal.aborted
+        ) {
+          throw error;
+        }
+        mode = 'standard';
+        input.mode = mode;
+        await this.prisma.knowledgeDocumentVersion.update({
+          where: { id: version.id },
+          data: { indexMode: mode },
+        });
+        result = await this.runtime.index(input, controller.signal);
+      }
       const current = await this.prisma.knowledgeDocument.findUnique({
         where: { id: version.documentId },
         select: { status: true },
@@ -535,6 +636,7 @@ export class KnowledgeService {
         documentId: version.documentId,
         versionId: version.id,
         pageIndexDocId: result.pageIndexDocId,
+        indexMode: mode,
       });
     } catch (error) {
       const current = await this.prisma.knowledgeDocument.findUnique({
@@ -582,6 +684,7 @@ export class KnowledgeService {
         version: (latest?.version ?? 0) + 1,
         sourcePath,
         status: 'queued',
+        indexMode: latest?.indexMode === 'standard' ? 'standard' : 'flash',
       },
     });
     await this.prisma.knowledgeIndexJob.create({
@@ -600,6 +703,7 @@ export class KnowledgeService {
       id: row.id,
       knowledgeBaseId: row.knowledgeBaseId,
       originalName: this.safeName(row.originalName),
+      mimeType: row.mimeType,
       size: row.size,
       pageCount: row.pageCount,
       status: row.status as KnowledgeDocumentSummary['status'],
@@ -636,7 +740,7 @@ export class KnowledgeService {
     const root = join(this.root(), 'documents');
     const path = await resolveExistingFile(root, relative(root, version.sourcePath));
     const info = await stat(path);
-    return { path, name: this.safeName(row.originalName), size: info.size };
+    return { path, name: pdfDisplayName(row.originalName), size: info.size };
   }
 
   async deleteDocument(userId: string, documentId: string): Promise<void> {
@@ -754,7 +858,7 @@ export class KnowledgeService {
           question,
           retrievalModel: resolved.model,
           backend: this.backend(resolved.provider),
-          maxTurns: 6,
+          maxTurns: 10,
           maxPages: 12,
         }, signal);
         model = result.model ?? model;

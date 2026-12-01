@@ -6,7 +6,12 @@ import json
 import os
 import re
 import sys
+from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from document_converter import DocumentConversionError, convert_document
 
 os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
 
@@ -63,6 +68,7 @@ def _safe_error(exc: BaseException, backend: dict[str, Any]) -> dict[str, str]:
 
 def _index(payload: dict[str, Any]) -> dict[str, Any]:
     from pageindex import PageIndexClient
+    from pageindex.errors import PageIndexAPIError
 
     source_path = payload.get("sourcePath")
     storage_path = payload.get("storagePath")
@@ -76,15 +82,21 @@ def _index(payload: dict[str, Any]) -> dict[str, Any]:
         storage_path=storage_path,
         index_backend=backend,
     )
-    result = client.submit_document(
-        source_path,
-        mode=payload.get("mode") or "flash",
-        metadata={
-            "oteamDocumentId": payload.get("documentId"),
-            "oteamVersion": payload.get("version"),
-            "oteamDisplayName": payload.get("displayName"),
-        },
-    )
+    try:
+        result = client.submit_document(
+            source_path,
+            mode=payload.get("mode") or "flash",
+            metadata={
+                "oteamDocumentId": payload.get("documentId"),
+                "oteamVersion": payload.get("version"),
+                "oteamDisplayName": payload.get("displayName"),
+            },
+        )
+    except PageIndexAPIError as exc:
+        # Flash cannot build a tree for unstructured PDFs; Standard can index their text.
+        if "PageIndex Flash could not extract" in str(exc):
+            raise WorkerError("FLASH_NO_STRUCTURE", str(exc))
+        raise
     document = client.get_document(result["doc_id"])
     return {
         "pageIndexDocId": result["doc_id"],
@@ -110,6 +122,49 @@ def _tool_definitions() -> list[dict[str, Any]]:
     ]
 
 
+def _salvage_evidence(text: str) -> list[dict[str, Any]] | None:
+    start = text.find('"evidence"')
+    if start < 0:
+        return None
+    bracket = text.find("[", start)
+    if bracket < 0:
+        return None
+    items: list[dict[str, Any]] = []
+    depth = 0
+    obj_start = -1
+    in_string = False
+    escaped = False
+    for i in range(bracket + 1, len(text)):
+        char = text[i]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                obj_start = i
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0 and obj_start >= 0:
+                try:
+                    item = json.loads(text[obj_start : i + 1])
+                except ValueError:
+                    return items or None
+                if isinstance(item, dict):
+                    items.append(item)
+                obj_start = -1
+        elif char == "]" and depth == 0:
+            break
+    return items or None
+
+
 def _parse_selection(content: Any) -> list[dict[str, Any]]:
     if isinstance(content, list):
         content = "".join(
@@ -132,6 +187,9 @@ def _parse_selection(content: Any) -> list[dict[str, Any]]:
         items = value.get("evidence") if isinstance(value, dict) else value
         if isinstance(items, list):
             return items
+    salvaged = _salvage_evidence(text)
+    if salvaged:
+        return salvaged
     raise WorkerError("RETRIEVAL_INVALID", "retrieval selection is not valid JSON")
 
 
@@ -196,14 +254,18 @@ def _retrieve(payload: dict[str, Any]) -> dict[str, Any]:
     usage: dict[str, Any] = {}
     tool_rounds = 0
     selection: list[dict[str, Any]] | None = None
-    for _ in range(max_turns):
+    seen_calls: set[tuple[str, str]] = set()
+    max_output_tokens = int(payload.get("maxOutputTokens") or 4000)
+
+    def complete(history: list[dict[str, Any]], tool_choice: str) -> Any:
+        nonlocal usage
         response = litellm.completion(
             model=_normalize_model(model),
-            messages=messages,
+            messages=history,
             tools=_tool_definitions(),
-            tool_choice="auto",
+            tool_choice=tool_choice,
             temperature=0,
-            max_tokens=int(payload.get("maxOutputTokens") or 1800),
+            max_tokens=max_output_tokens,
             api_key=backend.get("api_key"),
             api_base=backend.get("api_base") or backend.get("base_url"),
             api_version=backend.get("api_version"),
@@ -213,6 +275,18 @@ def _retrieve(payload: dict[str, Any]) -> dict[str, Any]:
         raw_usage = getattr(response, "usage", None)
         if raw_usage is not None:
             usage = raw_usage.model_dump() if hasattr(raw_usage, "model_dump") else dict(raw_usage)
+        return response
+
+    for turn in range(max_turns):
+        final_turn = turn == max_turns - 1
+        if final_turn:
+            messages.append(
+                {
+                    "role": "user",
+                    "content": "Tool budget is exhausted. Reply now with the JSON evidence selection only.",
+                }
+            )
+        response = complete(messages, "none" if final_turn else "auto")
         message = response.choices[0].message
         assistant: dict[str, Any] = {
             "role": "assistant",
@@ -233,7 +307,26 @@ def _retrieve(payload: dict[str, Any]) -> dict[str, Any]:
             ]
         messages.append(assistant)
         if not tool_calls:
-            selection = _parse_selection(message.content)
+            try:
+                selection = _parse_selection(message.content)
+            except WorkerError as exc:
+                if exc.code not in ("RETRIEVAL_INVALID", "RETRIEVAL_EMPTY"):
+                    raise
+                repair = complete(
+                    messages
+                    + [
+                        {
+                            "role": "user",
+                            "content": (
+                                "Your previous reply was not valid JSON. Reply again with ONLY the JSON object "
+                                '{"evidence":[{"pageindex_doc_id":"...","node_id":null,"pages":[1],"reason":"..."}]}. '
+                                "No prose, no code fences."
+                            ),
+                        }
+                    ],
+                    "none",
+                )
+                selection = _parse_selection(repair.choices[0].message.content)
             break
         tool_rounds += 1
         for call in tool_calls:
@@ -241,12 +334,20 @@ def _retrieve(payload: dict[str, Any]) -> dict[str, Any]:
                 arguments = json.loads(call.function.arguments or "{}")
             except ValueError:
                 arguments = {}
-            text, is_error = call_tool(
-                client,
-                call.function.name,
-                arguments,
-                doc_ids=doc_ids,
-            )
+            call_key = (call.function.name, call.function.arguments or "")
+            if call_key in seen_calls:
+                text, is_error = (
+                    "Duplicate tool call; reuse the earlier result and finish with your JSON selection.",
+                    True,
+                )
+            else:
+                seen_calls.add(call_key)
+                text, is_error = call_tool(
+                    client,
+                    call.function.name,
+                    arguments,
+                    doc_ids=doc_ids,
+                )
             messages.append(
                 {
                     "role": "tool",
@@ -359,10 +460,23 @@ def _page(payload: dict[str, Any]) -> dict[str, Any]:
     return {"pageIndex": page, "text": result[0].get("markdown") or ""}
 
 
+def _convert(payload: dict[str, Any]) -> dict[str, Any]:
+    source_path = payload.get("sourcePath")
+    output_path = payload.get("outputPath")
+    original_name = payload.get("originalName")
+    if not all(isinstance(value, str) and value for value in (source_path, output_path, original_name)):
+        raise WorkerError("INVALID_INPUT", "sourcePath, outputPath and originalName are required")
+    return convert_document(source_path, output_path, original_name)
+
+
 def _health() -> dict[str, str]:
     from importlib.metadata import version
 
-    return {"version": sys.version.split()[0], "sdk": version("pageindex")}
+    return {
+        "version": sys.version.split()[0],
+        "sdk": version("pageindex"),
+        "converter": "ready",
+    }
 
 
 def main() -> int:
@@ -380,6 +494,8 @@ def main() -> int:
             operation = payload.get("operation")
             if operation == "health":
                 result = _health()
+            elif operation == "convert":
+                result = _convert(payload)
             elif operation == "delete":
                 result = _delete(payload)
             elif operation == "page":
@@ -393,6 +509,8 @@ def main() -> int:
             output = json.dumps({"ok": True, "result": result}, ensure_ascii=False)
     except BaseException as exc:
         if isinstance(exc, WorkerError):
+            error = {"code": exc.code, "message": str(exc)}
+        elif isinstance(exc, DocumentConversionError):
             error = {"code": exc.code, "message": str(exc)}
         else:
             error = _safe_error(exc, backend)

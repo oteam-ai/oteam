@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { getOteamHome } from '../config/paths';
+import { knowledgeIndexConcurrency } from './knowledge-settings';
 
 export interface PageIndexBackend {
   apiKey?: string;
@@ -9,6 +10,18 @@ export interface PageIndexBackend {
   apiVersion?: string;
   timeout?: number;
   maxRetries?: number;
+}
+
+export interface PageIndexConvertInput {
+  sourcePath: string;
+  outputPath: string;
+  originalName: string;
+}
+
+export interface PageIndexConvertResult {
+  format: string;
+  characters: number;
+  pageCount: number;
 }
 
 export interface PageIndexIndexInput {
@@ -116,7 +129,7 @@ export class PageIndexRuntimeService {
     const isIndex = kind === 'index';
     const active = () => (isIndex ? this.activeIndex : this.activeRetrieve);
     const waiters = isIndex ? this.indexWaiters : this.retrieveWaiters;
-    const limit = isIndex ? 1 : 2;
+    const limit = isIndex ? knowledgeIndexConcurrency(process.env) : 2;
     let acquired = false;
     if (active() < limit) {
       acquired = true;
@@ -286,15 +299,22 @@ export class PageIndexRuntimeService {
     });
   }
 
-  async health(): Promise<{ ready: boolean; version?: string; sdk?: string; error?: string }> {
+  async convert(input: PageIndexConvertInput): Promise<PageIndexConvertResult> {
+    return this.execute<PageIndexConvertResult>(
+      { operation: 'convert', ...input },
+      120_000,
+    );
+  }
+
+  async health(): Promise<{ ready: boolean; version?: string; sdk?: string; converter?: string; error?: string }> {
     const python = this.pythonPath();
     try {
       accessSync(python, constants.X_OK);
-      const result = await this.execute<{ version: string; sdk: string }>(
+      const result = await this.execute<{ version: string; sdk: string; converter?: string }>(
         { operation: 'health' },
         10_000,
       );
-      return { ready: true, version: result.version, sdk: result.sdk };
+      return { ready: true, version: result.version, sdk: result.sdk, converter: result.converter };
     } catch (error) {
       return {
         ready: false,

@@ -385,10 +385,31 @@ export type KnowledgeDocumentStatus =
   | 'deleting'
   | 'interrupted';
 
+export const KNOWLEDGE_DOCUMENT_EXTENSIONS = [
+  'pdf', 'txt', 'log', 'text', 'md', 'markdown', 'doc', 'docx',
+  'js', 'jsx', 'ts', 'tsx', 'mjs', 'cjs', 'json', 'jsonl', 'yaml', 'yml', 'toml',
+  'xml', 'html', 'htm', 'css', 'scss', 'sass', 'less', 'py', 'pyw', 'rb', 'php',
+  'java', 'kt', 'kts', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'cxx', 'hpp', 'hh', 'cs',
+  'fs', 'fsx', 'vb', 'swift', 'm', 'mm', 'scala', 'sh', 'bash', 'zsh', 'fish',
+  'ps1', 'bat', 'cmd', 'sql', 'lua', 'r', 'dart', 'ex', 'exs', 'erl', 'hrl',
+  'clj', 'cljs', 'cljc', 'edn', 'hs', 'lhs', 'ml', 'mli', 'pl', 'pm', 'groovy',
+  'gradle', 'vue', 'svelte', 'astro', 'ipynb',
+] as const;
+
+export const KNOWLEDGE_SOURCE_FILENAMES = [
+  'Dockerfile', 'Makefile', 'Rakefile', 'Gemfile', 'Procfile', 'Jenkinsfile',
+] as const;
+
+export const KNOWLEDGE_DOCUMENT_ACCEPT = [
+  ...KNOWLEDGE_DOCUMENT_EXTENSIONS.map((extension) => `.${extension}`),
+  ...KNOWLEDGE_SOURCE_FILENAMES,
+].join(',');
+
 export interface KnowledgeDocumentSummary {
   id: string;
   knowledgeBaseId: string;
   originalName: string;
+  mimeType: string;
   size: number;
   pageCount: number;
   status: KnowledgeDocumentStatus;

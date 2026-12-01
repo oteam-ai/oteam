@@ -9,6 +9,7 @@ import type {
   KnowledgeSearchResult,
 } from '@oteam/shared';
 import { BookOpen, FileText, Loader2, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { KNOWLEDGE_DOCUMENT_ACCEPT } from '@oteam/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -341,7 +342,7 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
           <input
             ref={fileRef}
             type="file"
-            accept="application/pdf,.pdf"
+            accept={KNOWLEDGE_DOCUMENT_ACCEPT}
             multiple
             className="hidden"
             onChange={(event) => {
