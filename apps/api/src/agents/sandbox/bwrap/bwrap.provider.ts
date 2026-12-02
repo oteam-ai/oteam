@@ -4,9 +4,8 @@
  * executes dist/agents/sandbox/bwrap/tool-host.child.js.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { SandboxError, sandboxViewPaths } from '../sandbox';
+import { dirname } from 'node:path';
+import { SandboxError, prepareSandboxIdentity, sandboxViewPaths } from '../sandbox';
 import type {
   SandboxPolicy,
   SandboxPreflightResult,
@@ -50,21 +49,7 @@ export class BwrapSandboxProvider implements SandboxProvider {
       throw new SandboxError('E_SANDBOX_START', 'bwrap provider requires the compiled dist (pnpm build)');
     }
     const sandboxScriptDir = dirname(__dirname);
-    const runtimeSandboxDir = join(policy.runtimeDir, 'sandbox');
-    mkdirSync(runtimeSandboxDir, { recursive: true, mode: 0o700 });
-    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-    const gid = typeof process.getgid === 'function' ? process.getgid() : 0;
-    const passwdFile = join(runtimeSandboxDir, 'passwd');
-    const groupFile = join(runtimeSandboxDir, 'group');
-    // Keep the real uid so bind-mounted files keep their owner and
-    // os.userInfo() works; no --uid remapping. The agent home is the /workspace
-    // view so os.userInfo().homedir matches HOME.
-    writeFileSync(
-      passwdFile,
-      `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${sandboxViewPaths(policy).home}:/bin/bash\n`,
-      { mode: 0o600 },
-    );
-    writeFileSync(groupFile, `root:x:0:\nagent:x:${gid}:\n`, { mode: 0o600 });
+    const { passwdFile, groupFile } = prepareSandboxIdentity(policy);
 
     const args = buildBwrapArgs(policy, {
       mergedUsr: detected.runtime.mergedUsr,

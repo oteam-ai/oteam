@@ -22,6 +22,10 @@ export interface ChatPageProps {
   /** Open the embedded knowledge library on first render (`/knowledge` route). */
   initialKnowledgeOpen?: boolean;
   initialKnowledgePath?: string;
+  /** Open the embedded MCP library on first render (`/mcp` route). */
+  initialMcpOpen?: boolean;
+  /** `/mcp` path (including query) to open, e.g. a detail deep link. */
+  initialMcpPath?: string;
 }
 
 /**
@@ -37,6 +41,8 @@ export function ChatPage({
   initialUsageOpen = false,
   initialKnowledgeOpen = false,
   initialKnowledgePath,
+  initialMcpOpen = false,
+  initialMcpPath,
 }: ChatPageProps) {
   const router = useRouter();
   const { t } = useI18n();
@@ -93,6 +99,8 @@ export function ChatPage({
           initialUsageOpen={initialUsageOpen}
           initialKnowledgeOpen={initialKnowledgeOpen}
           initialKnowledgePath={initialKnowledgePath}
+          initialMcpOpen={initialMcpOpen}
+          initialMcpPath={initialMcpPath}
         />
       ) : null}
       {splashVisible ? <BrandSplash exiting={ready} label={t('chat.loading')} /> : null}

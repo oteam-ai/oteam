@@ -39,7 +39,11 @@ function assertBuildPaths(policy: SandboxPolicy): void {
   }
 }
 
-export function buildDockerArgs(policy: SandboxPolicy, opts: DockerBuildOptions): string[] {
+/**
+ * Isolation prefix shared by the tool host and sandboxed MCP stdio servers:
+ * everything up to (and including) -w, without the image and child entrypoint.
+ */
+export function buildDockerIsolationArgs(policy: SandboxPolicy, opts: DockerBuildOptions): string[] {
   assertBuildPaths(policy);
   const readOnly = policy.permission === 'read-only';
   const view = sandboxViewPaths(policy);
@@ -68,14 +72,20 @@ export function buildDockerArgs(policy: SandboxPolicy, opts: DockerBuildOptions)
     args.push('-e', `${key}=${value}`);
   }
   args.push('-w', view.workspace);
+  assertNoForbiddenDockerMounts(args, policy);
+  return args;
+}
+
+export function buildDockerArgs(policy: SandboxPolicy, opts: DockerBuildOptions): string[] {
+  const args = buildDockerIsolationArgs(policy, opts);
+  const view = sandboxViewPaths(policy);
   const childConfig = JSON.stringify({
     userHome: view.home,
     workspacePath: view.workspace,
-    writable: !readOnly,
+    writable: policy.permission !== 'read-only',
     limits: policy.limits,
   });
   args.push(opts.image, 'node', DOCKER_CHILD_ENTRY, childConfig);
-  assertNoForbiddenDockerMounts(args, policy);
   return args;
 }
 

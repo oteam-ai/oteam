@@ -54,7 +54,21 @@ declare module '@earendil-works/pi-coding-agent' {
     dispose(): void;
     getLastAssistantText(): string | undefined;
     getActiveToolNames(): string[];
+    bindExtensions(bindings: ExtensionBindings): Promise<void>;
     readonly isIdle: boolean;
+  }
+
+  export interface ExtensionError {
+    extensionPath: string;
+    event: string;
+    error: string;
+    stack?: string;
+  }
+
+  export interface ExtensionBindings {
+    mode?: 'tui' | 'rpc' | 'json' | 'print';
+    onError?: (error: ExtensionError) => void;
+    abortHandler?: () => void;
   }
 
   export class SessionManager {
@@ -80,9 +94,67 @@ declare module '@earendil-works/pi-coding-agent' {
         event: PiToolCallEvent,
       ) => Promise<PiToolCallResult | void> | PiToolCallResult | void,
     ): void;
+    registerMcpServer(name: string, config: PiMcpServerConfig): void;
   }
 
-  export type PiExtensionFactory = (pi: PiExtensionAPI) => void;
+  export type PiExtensionFactory = (pi: PiExtensionAPI) => void | Promise<void>;
+
+  /** MCP server configuration accepted by pi.registerMcpServer. */
+  export interface PiMcpServerConfig {
+    type?: 'stdio' | 'http';
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    cwd?: string;
+    url?: string;
+    headers?: Record<string, string>;
+    exposure?: 'direct' | 'codemode' | 'hidden';
+    toolExposure?: Record<string, 'direct' | 'codemode' | 'hidden'>;
+    enabled?: boolean;
+    /** Per-request timeout in seconds. */
+    timeout?: number;
+    description?: string;
+  }
+
+  /** Structural subset of @earendil-works/pi-mcp's McpTransport. */
+  export interface PiMcpTransport {
+    start(): Promise<void>;
+    send(message: unknown, options?: { signal?: AbortSignal }): Promise<void>;
+    close(): Promise<void>;
+    onMessage(listener: (message: unknown) => void): () => void;
+    onError(listener: (error: Error) => void): () => void;
+    onClose(listener: () => void): () => void;
+    setProtocolVersion?(version: string): void;
+  }
+
+  export interface PiMcpServerEntry {
+    name: string;
+    config: PiMcpServerConfig;
+    source: string;
+    scope?: 'global' | 'project' | 'extension';
+  }
+
+  export type PiMcpTransportFactory = (
+    entry: PiMcpServerEntry,
+    cwd: string,
+    authProvider: unknown,
+  ) => PiMcpTransport;
+
+  export interface McpExtensionOptions {
+    loadConfig?: (ctx: unknown) => {
+      servers: PiMcpServerEntry[];
+      errors: string[];
+      autoEnableCodemode?: boolean;
+    };
+    createTransport?: PiMcpTransportFactory;
+    credentials?: unknown;
+    logPath?: string;
+    openUrl?: (url: string) => void;
+    updateConfig?: (entry: unknown, patch: unknown) => void;
+    startupWaitMs?: number;
+  }
+
+  export function createMcpExtension(options?: McpExtensionOptions): PiExtensionFactory;
 
   export class SettingsManager {
     static inMemory(

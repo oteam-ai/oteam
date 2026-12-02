@@ -63,6 +63,8 @@ import { KnowledgePage } from '@/components/knowledge/knowledge-page';
 import { KnowledgePicker } from '@/components/knowledge/knowledge-picker';
 import { UsageEmbedded } from '@/components/usage/usage-embedded';
 import { parseSkillsPath, type EmbeddedSkillsRoute } from '@/components/skills/skills-route';
+import { McpEmbedded } from '@/components/mcp/mcp-embedded';
+import { parseMcpPath, type EmbeddedMcpRoute } from '@/components/mcp/mcp-route';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
 import { SKILLS_UPDATED_EVENT } from '@/lib/skill-events';
@@ -78,7 +80,7 @@ import { useChatSocket } from '@/lib/use-chat-socket';
 import { useI18n } from '@/i18n';
 
 /** Files over this size are rejected by the composer's attach control. */
-const ATTACHMENT_MAX_BYTES = 25 * 1024 * 1024;
+const ATTACHMENT_MAX_BYTES = 200 * 1024 * 1024;
 const ATTACHMENT_MAX_COUNT = 5;
 
 /** Keep at most this many conversation columns mounted (LRU by lastUsed). */
@@ -197,6 +199,10 @@ interface ChatPanelProps {
   initialUsageOpen?: boolean;
   initialKnowledgeOpen?: boolean;
   initialKnowledgePath?: string;
+  /** Boot with the embedded MCP library open (`/mcp` route). */
+  initialMcpOpen?: boolean;
+  /** `/mcp` path (including query) to boot the MCP view on. */
+  initialMcpPath?: string;
 }
 
 export function ChatPanel({
@@ -209,15 +215,18 @@ export function ChatPanel({
   initialUsageOpen = false,
   initialKnowledgeOpen = false,
   initialKnowledgePath,
+  initialMcpOpen = false,
+  initialMcpPath,
 }: ChatPanelProps) {
   const { t, locale } = useI18n();
   const [agentId, setAgentId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Skills and usage render inside the chat content block; the nav stays visible.
-  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'knowledge' | 'usage'>(
-    initialUsageOpen ? 'usage' : initialKnowledgeOpen ? 'knowledge' : initialSkillsOpen ? 'skills' : 'chat',
+  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'knowledge' | 'usage' | 'mcp'>(
+    initialUsageOpen ? 'usage' : initialKnowledgeOpen ? 'knowledge' : initialMcpOpen ? 'mcp' : initialSkillsOpen ? 'skills' : 'chat',
   );
   const skillsOpen = embeddedView === 'skills';
+  const mcpOpen = embeddedView === 'mcp';
   const [knowledgeBaseId, setKnowledgeBaseId] = useState<string | null>(() =>
     initialKnowledgePath?.startsWith('/knowledge/') ? initialKnowledgePath.slice('/knowledge/'.length) : null,
   );
@@ -228,6 +237,26 @@ export function ChatPanel({
   const [initialSkillsRoute] = useState<EmbeddedSkillsRoute | undefined>(() =>
     initialSkillsPath === undefined ? undefined : parseSkillsPath(initialSkillsPath),
   );
+  const [mcpVisited, setMcpVisited] = useState(initialMcpOpen);
+  const [mcpListNonce, setMcpListNonce] = useState(0);
+  const [initialMcpRoute] = useState<EmbeddedMcpRoute | undefined>(() =>
+    initialMcpPath === undefined ? undefined : parseMcpPath(initialMcpPath),
+  );
+
+  /** Open the embedded MCP view and mirror the route as `/mcp`. */
+  const openMcp = useCallback((): void => {
+    setEmbeddedView('mcp');
+    setMcpVisited(true);
+    setMcpListNonce((value) => value + 1);
+    if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/mcp')) {
+      window.history.pushState({ mcpView: true }, '', '/mcp');
+    }
+  }, []);
+
+  const closeMcp = useCallback((): void => {
+    setEmbeddedView('chat');
+    if (typeof window !== 'undefined') window.history.replaceState(null, '', '/chat');
+  }, []);
 
   /** Open the embedded skills view and mirror the route as `/skills`. */
   const openSkills = useCallback((): void => {
@@ -432,9 +461,11 @@ export function ChatPanel({
       const path = window.location.pathname;
       const skills = path.startsWith('/skills');
       const knowledge = path.startsWith('/knowledge');
+      const mcp = path.startsWith('/mcp');
       if (skills) setSkillsVisited(true);
+      if (mcp) setMcpVisited(true);
       setKnowledgeBaseId(knowledge && path !== '/knowledge' ? path.slice('/knowledge/'.length) : null);
-      setEmbeddedView(skills ? 'skills' : knowledge ? 'knowledge' : path === '/usage' ? 'usage' : 'chat');
+      setEmbeddedView(skills ? 'skills' : knowledge ? 'knowledge' : mcp ? 'mcp' : path === '/usage' ? 'usage' : 'chat');
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -447,11 +478,12 @@ export function ChatPanel({
       if (document.querySelector('[role="dialog"], [role="menu"]') !== null) return;
       if (embeddedView === 'usage') closeUsage();
       else if (embeddedView === 'knowledge') closeKnowledge();
+      else if (embeddedView === 'mcp') closeMcp();
       else closeSkills();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [embeddedView, closeKnowledge, closeSkills, closeUsage]);
+  }, [embeddedView, closeKnowledge, closeSkills, closeUsage, closeMcp]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -2457,6 +2489,7 @@ export function ChatPanel({
             onOpenSkills={openSkills}
             onOpenKnowledge={openKnowledge}
             onOpenUsage={openUsage}
+            onOpenMcp={openMcp}
             onOpenSettings={() => setSettingsOpen(true)}
             onLogout={onLogout}
           />
@@ -2928,6 +2961,21 @@ export function ChatPanel({
           style={{ left: navCollapsed ? 56 : 256 }}
         >
           <UsageEmbedded user={user} onExit={closeUsage} />
+        </div>
+      ) : null}
+
+      {mcpVisited && user !== null ? (
+        <div
+          hidden={!mcpOpen}
+          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navCollapsed ? 56 : 256 }}
+        >
+          <McpEmbedded
+            me={user}
+            onExit={closeMcp}
+            initialRoute={initialMcpRoute}
+            listNonce={mcpListNonce}
+          />
         </div>
       ) : null}
 

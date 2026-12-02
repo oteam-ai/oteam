@@ -546,7 +546,7 @@ bwrap \
 | `find` | `createFindToolDefinition` + RPC | `glob` 用沙箱内 `fd`，无则 JS 递归 |
 | `bash` | `createBashToolDefinition` + RPC | 沙箱内 shell；超时/输出上限；环境白名单 |
 | `grep` | v1 暂时禁用；v1.1 RPC 实现 | 内置 grep 会在宿主 spawn `rg`，不能直接用 |
-| MCP/自定义扩展 | 禁用 | `disabledBuiltinExtensions: ['mcp']`，不加载用户扩展 |
+| MCP/自定义扩展 | 条件启用（见 7.15） | 内建 `mcp` 扩展仍禁用；经 `createMcpExtension` 注入沙箱 transport 工厂，stdio 在沙箱内 spawn |
 
 防漏措施：
 
@@ -711,6 +711,33 @@ NODE_OPTIONS / LD_PRELOAD / PYTHONPATH
 - Workspace 文件预览：宿主 API 仍需读用户文件，但必须经过 `safe-path`；预览生成（LibreOffice）P2 再沙箱化。
 - 现有会话/消息/DB 无 schema 变更（P0/P1）。
 - 现有 CLI agents：默认禁用；管理员可选择启用并验证。
+
+### 7.15 MCP 服务器
+
+首期仅 pi 运行时支持 MCP。配置两级：管理员全局共享（`scope=global`）+ 用户私有（`scope=user`），同名 user 覆盖 global。传输支持 stdio 与 Streamable HTTP。
+
+**组装方式**：不启用内建 `mcp` 扩展（`disabledBuiltinExtensions: ['mcp']` 保持不变），改用 SDK 公开导出的 `createMcpExtension(options)` 构造内联扩展，注入自定义 `createTransport` 工厂；服务器经 `pi.registerMcpServer(name, { exposure: 'direct' })` 注册。工具命名为 `mcp__<server>__<tool>`，走 pi 完整 tool pipeline（审批钩子/白名单/重连/超时复用）。
+
+**stdio 沙箱边界**：
+
+- stdio 子进程必须在沙箱内 spawn，与工具同后端。bwrap 复用 `buildBwrapIsolationArgs` 隔离前缀，argv 包装为 `bwrap [...隔离, --setenv ..., '--', 原command, ...args]`；stdio 管道天然穿越 namespace（与 tool-host 同模式）。docker 为每连接起独立容器 `oteam-mcp-<uuid>`，turn 结束补 `docker rm -f` 回收（SIGKILL docker CLI 不转发，`--rm` 不兜底）。
+- npx 解析：bwrap 内 `PATH` 追加 `/opt/oteam/node/bin`；npm 缓存落 userHome rw 挂载，跨 turn 持久。
+- **host 后端例外**：无沙箱后端（`host`）时与 bash 工具现状对齐，允许宿主 spawn 并打 audit 警告；`required` 模式下 provider 工厂已拒 host，fail-closed 由构造保证。
+
+**HTTP 出站边界**：Streamable HTTP 用宿主原生 transport 出站，与 LLM 调用同边界（宿主网络）。用户级 HTTP URL 做 SSRF 基础校验（拒私网/链路本地/环回/CGNAT/组播地址段，字面量 + DNS 解析）；管理员全局条目豁免。
+
+**配置值安全**：
+
+- 绝不用 SDK 默认 `createDefaultTransport`——它对 env 值做 `!cmd`/`${VAR}` 解析会 `execSync` 在宿主执行。自定义工厂里 env/headers 一律字面量处理。
+- CRUD 纵深防御：env/header 值拒 `!` 开头或含 `${`；key 须匹配 `ENV_KEY_PATTERN`/`HEADER_KEY_PATTERN`。
+- MCP env 字面量是用户自配凭据（如 `GITHUB_TOKEN`），绕过 `isDeniedEnvKey` 过滤；因不 spread 宿主 env，无泄漏面。
+- 凭据明文存 DB（仿 ModelProvider），响应按 owner/admin 脱敏（`hasSecrets` 标记）。
+
+**白名单 fail-closed**：allowlist 追加 `toolsCache` 中每个启用工具的精确名（不用通配，未验证新工具进不来）+ 三个资源工具名（`list_mcp_resources` 等）。工具名按 SDK 规则 sanitize（`[A-Za-z0-9_]`，超 64 字符 hash 截断）。`verified=false` 的 server 跳过；会话创建后 `getActiveToolNames()` 断言兜底。SDK 缺 `createMcpExtension`/`pi-mcp` 时报 `mcp.unsupported`，不退回宿主。
+
+**审批**：MCP 工具沿用现状默认放行（`permission.ts` 未知工具 `return false`），不改审批逻辑。
+
+**生命周期**：每 turn 新建会话。`createAgentSession` 不发 `session_start`，而 MCP 扩展只在该事件上发现/连接服务器，故会话创建后显式 `bindExtensions({ mode: 'print' })` 触发连接；首个 `prompt()` 经 `before_agent_start` 等待 direct 服务器就绪（上限 `startupWaitMs`）。dispose 自动断连杀进程；首期不做跨 turn 池化。
 
 ---
 

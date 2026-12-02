@@ -124,7 +124,17 @@ export type MessageKey =
   | 'field.ref'
   | 'field.key'
   | 'field.q'
-  | 'field.limit';
+  | 'field.limit'
+  | 'mcp.notFound'
+  | 'mcp.forbidden'
+  | 'mcp.notGlobal'
+  | 'mcp.duplicateName'
+  | 'mcp.invalidName'
+  | 'mcp.invalidConfig'
+  | 'mcp.urlDenied'
+  | 'mcp.unsupported'
+  | 'mcp.connectFailed'
+  | 'mcp.testTimeout';
 
 export type TranslateFn = (
   key: MessageKey,
@@ -176,6 +186,18 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
       'sandbox requirements not met, selection unchanged: {message}',
     'sandboxSettings.hostRequired':
       'the host backend is not allowed while OTEAM_SANDBOX=required (the default); choose bwrap or docker',
+    'mcp.notFound': 'MCP server not found',
+    'mcp.forbidden': 'you cannot manage this MCP server',
+    'mcp.notGlobal': 'only a team (global) MCP server can be added to your library',
+    'mcp.duplicateName': 'an MCP server named "{name}" already exists',
+    'mcp.invalidName':
+      'name must start with a letter and contain only letters, digits, "-" or "_"',
+    'mcp.invalidConfig': 'invalid MCP configuration: {message}',
+    'mcp.urlDenied':
+      'this URL points to a private or local network address and is not allowed',
+    'mcp.unsupported': 'the installed Pi SDK does not support MCP extensions',
+    'mcp.connectFailed': 'MCP connection failed: {message}',
+    'mcp.testTimeout': 'MCP connection test timed out',
     'usage.quotaExceeded': 'your monthly token quota has been exhausted',
     'usage.turnInProgress': 'another turn is already running for this account',
     'usage.reservationFailed': 'could not reserve a usage slot, please retry',
@@ -303,6 +325,16 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'sandbox.denied': '沙箱拒绝访问您用户目录之外的路径',
     'sandbox.timeout': '沙箱内命令执行超时',
     'sandbox.crashed': '代理沙箱意外退出，本轮已中止',
+    'mcp.notFound': 'MCP 服务器不存在',
+    'mcp.forbidden': '无权管理此 MCP 服务器',
+    'mcp.notGlobal': '只有团队（全局）MCP 服务器才能添加到我的库',
+    'mcp.duplicateName': '已存在名为 "{name}" 的 MCP 服务器',
+    'mcp.invalidName': '名称须以字母开头，仅包含字母、数字、"-" 或 "_"',
+    'mcp.invalidConfig': 'MCP 配置无效：{message}',
+    'mcp.urlDenied': '该 URL 指向私网或本地网络地址，已被拒绝',
+    'mcp.unsupported': '当前安装的 Pi SDK 不支持 MCP 扩展',
+    'mcp.connectFailed': 'MCP 连接失败：{message}',
+    'mcp.testTimeout': 'MCP 连接测试超时',
     'sandboxSettings.invalidBackend': '未知的沙箱后端',
     'sandboxSettings.unavailable': '系统条件不满足，未切换：{message}',
     'sandboxSettings.hostRequired':

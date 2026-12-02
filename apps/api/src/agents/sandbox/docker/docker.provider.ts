@@ -5,10 +5,9 @@
  */
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname } from 'node:path';
 import { ToolHostClient } from '../bwrap/tool-host.client';
-import { SandboxError, sandboxViewPaths } from '../sandbox';
+import { SandboxError, prepareSandboxIdentity, sandboxViewPaths } from '../sandbox';
 import type {
   SandboxPolicy,
   SandboxPreflightResult,
@@ -53,20 +52,7 @@ export class DockerSandboxProvider implements SandboxProvider {
       throw new SandboxError('E_SANDBOX_START', 'docker provider requires the compiled dist (pnpm build)');
     }
     const sandboxScriptDir = dirname(__dirname);
-    const runtimeSandboxDir = join(policy.runtimeDir, 'sandbox');
-    mkdirSync(runtimeSandboxDir, { recursive: true, mode: 0o700 });
-    const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
-    const gid = typeof process.getgid === 'function' ? process.getgid() : 0;
-    const passwdFile = join(runtimeSandboxDir, 'passwd');
-    const groupFile = join(runtimeSandboxDir, 'group');
-    // Keep the real uid so bind-mounted files keep their owner; the agent home
-    // is the /workspace view so os.userInfo().homedir matches HOME.
-    writeFileSync(
-      passwdFile,
-      `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${sandboxViewPaths(policy).home}:/bin/bash\n`,
-      { mode: 0o600 },
-    );
-    writeFileSync(groupFile, `root:x:0:\nagent:x:${gid}:\n`, { mode: 0o600 });
+    const { uid, gid, passwdFile, groupFile } = prepareSandboxIdentity(policy);
 
     const containerName = `oteam-sbx-${randomUUID().slice(0, 12)}`;
     const args = buildDockerArgs(policy, {

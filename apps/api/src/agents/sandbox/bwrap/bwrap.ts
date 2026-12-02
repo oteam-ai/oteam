@@ -37,7 +37,11 @@ function assertBuildPaths(policy: SandboxPolicy): void {
   }
 }
 
-export function buildBwrapArgs(policy: SandboxPolicy, opts: BwrapBuildOptions): string[] {
+/**
+ * Isolation prefix shared by the tool host and sandboxed MCP stdio servers:
+ * everything up to (and including) --chdir, without the child entrypoint.
+ */
+export function buildBwrapIsolationArgs(policy: SandboxPolicy, opts: BwrapBuildOptions): string[] {
   assertBuildPaths(policy);
   const readOnly = policy.permission === 'read-only';
   const args: string[] = [
@@ -87,14 +91,20 @@ export function buildBwrapArgs(policy: SandboxPolicy, opts: BwrapBuildOptions): 
     args.push('--setenv', key, value);
   }
   args.push('--chdir', view.workspace);
+  assertNoForbiddenMounts(args, policy);
+  return args;
+}
+
+export function buildBwrapArgs(policy: SandboxPolicy, opts: BwrapBuildOptions): string[] {
+  const args = buildBwrapIsolationArgs(policy, opts);
+  const view = sandboxViewPaths(policy);
   const childConfig = JSON.stringify({
     userHome: view.home,
     workspacePath: view.workspace,
-    writable: !readOnly,
+    writable: policy.permission !== 'read-only',
     limits: policy.limits,
   });
   args.push(join(SANDBOX_NODE_DIR, 'bin', 'node'), CHILD_ENTRY, childConfig);
-  assertNoForbiddenMounts(args, policy);
   return args;
 }
 

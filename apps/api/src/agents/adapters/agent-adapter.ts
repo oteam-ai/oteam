@@ -28,6 +28,23 @@ export interface AgentKnowledgeContext {
   evidence: KnowledgeCitation[];
 }
 
+/**
+ * One MCP server resolved for a chat turn. Includes secrets — never send this
+ * to clients. `tools` lists the exact enabled tool names (verified snapshot
+ * minus toolPolicy opt-outs) used to extend the adapter tool allowlist.
+ */
+export interface AgentMcpServerRef {
+  name: string;
+  description: string;
+  transport: 'stdio' | 'http';
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+  tools: string[];
+}
+
 export interface AgentRunContext {
   agentId: string;
   agentSlug: string;
@@ -42,6 +59,8 @@ export interface AgentRunContext {
   skills?: AgentSkillRef[];
   /** Authorized knowledge evidence; empty after retrieval means no supported answer. */
   knowledge?: AgentKnowledgeContext;
+  /** MCP servers enabled for this turn (global + personal, verified only). */
+  mcpServers?: AgentMcpServerRef[];
   /** Owning user; adapters must never trust config for identity or paths. */
   userId: string;
   isAdmin: boolean;

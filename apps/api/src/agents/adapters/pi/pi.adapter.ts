@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type { ChatStreamEvent } from '@oteam/shared';
 import type {
   AgentSessionEvent,
@@ -19,6 +20,8 @@ import { createSandboxProvider, lazySandboxSession } from '../../sandbox/provide
 import { sandboxToolNames } from '../../sandbox/sandbox';
 import type { SandboxSession } from '../../sandbox/sandbox';
 import { buildSandboxTools } from '../../sandbox/tools';
+import { createMcpSandbox } from '../../sandbox/mcp-transport';
+import type { McpSandboxHandle } from '../../sandbox/mcp-transport';
 import { PiSdkClient } from './pi-sdk.client';
 import type { AgentSession } from './pi-sdk.client';
 import { needsApproval, permissionPromptPolicy } from './permission';
@@ -28,6 +31,29 @@ interface PiConfig {
 }
 
 const THINKING_LEVELS: ThinkingLevel[] = ['minimal', 'low', 'medium', 'high'];
+
+// Non-prefixed tools the pi MCP extension registers when a server offers
+// resources. Allowlisted unconditionally; they stay inactive without resources.
+const MCP_RESOURCE_TOOLS = [
+  'list_mcp_resources',
+  'list_mcp_resource_templates',
+  'read_mcp_resource',
+];
+
+/** Mirrors the SDK's createMcpToolName (extensions/mcp/tools.js): sanitize to
+ * [A-Za-z0-9_], hash-suffix beyond 64 chars or on collision. The allowlist must
+ * match exactly or the fail-closed assertion rejects the session. */
+function mcpToolName(server: string, tool: string, taken: Set<string>): string {
+  const name = `mcp__${server}__${tool}`.replace(/[^A-Za-z0-9_]/g, '_');
+  if (name.length <= 64 && !taken.has(name)) {
+    taken.add(name);
+    return name;
+  }
+  const hash = createHash('sha256').update(`${server}\0${tool}`).digest('hex').slice(0, 8);
+  const shortened = `${name.slice(0, 64 - hash.length - 1)}_${hash}`;
+  taken.add(shortened);
+  return shortened;
+}
 
 // cwd/agentDir/tools/noTools/excludeTools from agent config are deliberately
 // ignored: the working directory comes from the chat context and the tool set
@@ -134,11 +160,12 @@ export class PiAdapter implements AgentAdapter {
     let sandbox: SandboxSession;
     let customTools: ToolDefinition[];
     let toolAllowlist: string[];
+    let sandboxBackend = 'host';
+    const audit = (message: string): void =>
+      console.warn(`[sandbox] user=${context.userId} conv=${context.conversationId} ${message}`);
     try {
-      const provider = await createSandboxProvider(sandboxPolicy, {
-        audit: (message) =>
-          console.warn(`[sandbox] user=${context.userId} conv=${context.conversationId} ${message}`),
-      });
+      const provider = await createSandboxProvider(sandboxPolicy, { audit });
+      sandboxBackend = provider.name;
       const view = provider.viewPaths(sandboxPolicy);
       cwd = view.workspace;
       permissionPolicy = permissionPromptPolicy(context.permission, cwd);
@@ -160,6 +187,67 @@ export class PiAdapter implements AgentAdapter {
       return;
     }
 
+    // MCP servers resolved for this turn (enabled + verified only). stdio
+    // transports spawn inside the same sandbox backend as the tools; HTTP
+    // egresses from the host like model calls. Fail closed on setup errors.
+    const mcpServers = context.mcpServers ?? [];
+    let mcpSandbox: McpSandboxHandle | null = null;
+    let mcpFactory: PiExtensionFactory | null = null;
+    if (mcpServers.length > 0) {
+      try {
+        const mcpModule = await this.sdkClient.mcpModule();
+        mcpSandbox = await createMcpSandbox(mcpModule, {
+          policy: sandboxPolicy,
+          backend: sandboxBackend,
+          audit,
+        });
+        const extension = await this.sdkClient.mcpExtension({
+          loadConfig: () => ({ servers: [], errors: [] }),
+          createTransport: mcpSandbox.createTransport,
+          // Servers come from the database with literal env/headers; no
+          // host-side OAuth browser flow or mcp.json persistence.
+          openUrl: () => undefined,
+          updateConfig: () => undefined,
+          logPath: join(sandboxPolicy.runtimeDir, 'mcp.log'),
+        });
+        const taken = new Set<string>();
+        for (const server of mcpServers) {
+          for (const tool of server.tools) {
+            toolAllowlist.push(mcpToolName(server.name, tool, taken));
+          }
+        }
+        toolAllowlist.push(...MCP_RESOURCE_TOOLS);
+        mcpFactory = (pi) => {
+          for (const server of mcpServers) {
+            pi.registerMcpServer(server.name, {
+              type: server.transport,
+              ...(server.transport === 'stdio'
+                ? { command: server.command, args: server.args, env: server.env }
+                : { url: server.url, headers: server.headers }),
+              exposure: 'direct',
+              ...(server.description ? { description: server.description } : {}),
+            });
+          }
+          return extension(pi);
+        };
+      } catch (err) {
+        await mcpSandbox?.dispose().catch(() => undefined);
+        await sandbox.dispose().catch(() => undefined);
+        // Capability-probe errors carry our own fixed strings from pi-sdk.client.
+        const unsupported =
+          err instanceof Error &&
+          (err.message.includes('does not support MCP') || err.message.includes('pi-mcp'));
+        yield {
+          type: 'error',
+          message: unsupported
+            ? (this.t?.('mcp.unsupported') ?? 'the installed Pi SDK does not support MCP extensions')
+            : (this.t?.('mcp.connectFailed', { message: this.describe(err) }) ??
+              `MCP connection failed: ${this.describe(err)}`),
+        };
+        return;
+      }
+    }
+
     let model: unknown;
     let modelRuntime: ModelRuntime | undefined;
     if (context.model) {
@@ -168,6 +256,8 @@ export class PiAdapter implements AgentAdapter {
         model = resolved.model;
         modelRuntime = resolved.runtime;
       } catch (err) {
+        await mcpSandbox?.dispose().catch(() => undefined);
+        await sandbox.dispose().catch(() => undefined);
         yield {
           type: 'error',
           message:
@@ -196,6 +286,9 @@ export class PiAdapter implements AgentAdapter {
     const skillPaths = (context.skills ?? []).map((skill) => skill.dir);
     const restricted =
       context.permission === 'read-only' || context.permission === 'workspace-write';
+    const extensionFactories: PiExtensionFactory[] = [];
+    if (restricted) extensionFactories.push(approvalFactory);
+    if (mcpFactory) extensionFactories.push(mcpFactory);
 
     // The resource loader is always hardened inside createSession (no
     // workspace extensions/context files/skills discovery). A failure aborts
@@ -204,7 +297,7 @@ export class PiAdapter implements AgentAdapter {
     try {
       const created = await this.sdkClient.createSession(baseOptions, {
         ...(appendSystemPrompt ? { appendSystemPrompt } : {}),
-        ...(restricted ? { extensionFactories: [approvalFactory] } : {}),
+        ...(extensionFactories.length > 0 ? { extensionFactories } : {}),
         ...(skillPaths.length > 0 ? { skillPaths } : {}),
       });
       session = created.session;
@@ -214,7 +307,16 @@ export class PiAdapter implements AgentAdapter {
       if (unexpected.length > 0) {
         throw new Error(`unexpected active tools: ${unexpected.join(', ')}`);
       }
+      // createAgentSession never emits session_start, and the MCP extension only
+      // discovers/connects its registered servers on that event. Bind the
+      // print-mode lifecycle so MCP servers connect; prompt() then waits for the
+      // direct ones (before_agent_start) before the first model request.
+      await session.bindExtensions({
+        mode: 'print',
+        onError: (error) => audit(`[mcp] extension error: ${error.error}`),
+      });
     } catch (err) {
+      await mcpSandbox?.dispose().catch(() => undefined);
       await sandbox.dispose().catch(() => undefined);
       yield {
         type: 'error',
@@ -325,6 +427,8 @@ export class PiAdapter implements AgentAdapter {
       unsubscribe();
       activeSession.dispose();
       await sandbox.dispose().catch(() => undefined);
+      // Reaps docker MCP containers; bwrap trees die with the parent already.
+      await mcpSandbox?.dispose().catch(() => undefined);
     }
   }
 

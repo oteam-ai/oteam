@@ -110,6 +110,127 @@ export interface ModelProviderConfig {
   updatedAt: string;
 }
 
+/** MCP transport: sandboxed local subprocess, or remote Streamable HTTP endpoint. */
+export type McpTransport = 'stdio' | 'http';
+
+/** "global" entries are admin-managed and shared; "user" entries are private. */
+export type McpScope = 'global' | 'user';
+
+/** One tool discovered from an MCP server (tools/list snapshot entry). */
+export interface McpToolInfo {
+  name: string;
+  description: string;
+}
+
+/** Per-tool override; tools absent from the policy map default to enabled. */
+export interface McpToolPolicyEntry {
+  enabled: boolean;
+}
+
+export interface McpServerConfig {
+  id: string;
+  scope: McpScope;
+  ownerId: string | null;
+  /** Normalized identifier ([a-z0-9_]); prefixes tool names as mcp__<name>__<tool>. */
+  name: string;
+  description: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  env: Record<string, string>;
+  url: string;
+  headers: Record<string, string>;
+  enabled: boolean;
+  toolPolicy: Record<string, McpToolPolicyEntry>;
+  verified: boolean;
+  toolsCache: McpToolInfo[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * API view of an MCP server. env/headers values are emptied for callers who
+ * neither own the entry nor are admin; hasSecrets flags that redaction happened.
+ */
+export interface McpServerView extends McpServerConfig {
+  hasSecrets: boolean;
+}
+
+/** Result of a connection test: the live tools/list snapshot. */
+export interface McpTestResult {
+  tools: McpToolInfo[];
+}
+
+/**
+ * One credential/argument the user must supply when quick-installing a market
+ * MCP server. Values are passed literally (no shell expansion).
+ */
+export interface McpMarketFieldSpec {
+  /** env variable or HTTP header key, e.g. GITHUB_PERSONAL_ACCESS_TOKEN. */
+  key: string;
+  /** Localized human label. */
+  label: string;
+  /** Localized help text shown under the input. */
+  hint: string;
+  /** Example placeholder value. */
+  placeholder: string;
+  /** Whether the value goes into env (stdio) or a request header (http). */
+  in: 'env' | 'header';
+  /** Required fields block installation until filled. */
+  required: boolean;
+  /** Secret fields render a masked input. */
+  secret: boolean;
+}
+
+/** One curated popular MCP server offered by the "MCP market" tab. */
+export interface McpMarketEntry {
+  /** Stable catalog id (kebab-case). */
+  id: string;
+  /** Localized display name. */
+  name: string;
+  /** Normalized server name created on install ([a-z0-9_]). */
+  serverName: string;
+  /** Localized one-line description. */
+  description: string;
+  /** Category key: browser | search | dev | data | productivity | cloud. */
+  category: string;
+  transport: McpTransport;
+  command: string;
+  args: string[];
+  url: string;
+  /** Credentials/arguments the user fills in the quick-setup dialog. */
+  fields: McpMarketFieldSpec[];
+  /** Popularity metric (GitHub stars) used for ranking and display. */
+  stars: number;
+  homepage: string | null;
+  tags: string[];
+  /** The current user's own server installed from this entry, if any. */
+  myServerId: string | null;
+}
+
+export interface McpMarketListResponse {
+  items: McpMarketEntry[];
+  total: number;
+}
+
+/** One first-level MCP market category (localized name). */
+export interface McpMarketCategory {
+  key: string;
+  name: string;
+}
+
+export interface McpMarketCategoryListResponse {
+  items: McpMarketCategory[];
+}
+
+/**
+ * A global ("team") MCP server shared by the admin, annotated with the
+ * viewer's own user-scope copy that shadows it by name, if any.
+ */
+export interface McpTeamServerView extends McpServerView {
+  myServerId: string | null;
+}
+
 /** How widely an installed skill is visible. */
 export type SkillVisibility = 'private' | 'team';
 

@@ -6,6 +6,7 @@ import { ChatModule } from './chat/chat.module';
 import { ConversationsModule } from './conversations/conversations.module';
 import { I18nModule } from './i18n/i18n.module';
 import { KnowledgeModule } from './knowledge/knowledge.module';
+import { McpModule } from './mcp/mcp.module';
 import { ModelProvidersModule } from './model-providers/model-providers.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SandboxSettingsModule } from './sandbox-settings/sandbox-settings.module';
@@ -26,6 +27,7 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     ConversationsModule,
     ChatModule,
     ModelProvidersModule,
+    McpModule,
     WorkspacesModule,
     UsersModule,
     SandboxSettingsModule,

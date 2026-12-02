@@ -22,7 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 export const WORKSPACE_NAME_MAX_LENGTH = 64;
 
 /** Maximum size of a composer attachment saved into a workspace. */
-export const WORKSPACE_FILE_MAX_BYTES = 25 * 1024 * 1024;
+export const WORKSPACE_FILE_MAX_BYTES = 200 * 1024 * 1024;
 
 /** Maximum entries returned by one directory listing. */
 const DIR_LISTING_MAX_ENTRIES = 1000;

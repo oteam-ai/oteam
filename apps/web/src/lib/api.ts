@@ -10,6 +10,11 @@ import type {
   MarketListResponse,
   MarketSkillDetail,
   MarketSource,
+  McpMarketCategoryListResponse,
+  McpMarketListResponse,
+  McpServerView,
+  McpTeamServerView,
+  McpTestResult,
   Message,
   ModelDefinition,
   ModelProviderConfig,
@@ -164,6 +169,72 @@ export const api = {
     request<void>(`/model-providers/${encodeURIComponent(key)}`, {
       method: 'DELETE',
     }),
+  mcpServers: () => request<McpServerView[]>('/mcp/servers'),
+  createMcpServer: (data: {
+    scope?: 'global' | 'user';
+    name: string;
+    description?: string;
+    transport: 'stdio' | 'http';
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    url?: string;
+    headers?: Record<string, string>;
+    enabled?: boolean;
+  }) =>
+    request<McpServerView>('/mcp/servers', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  updateMcpServer: (
+    id: string,
+    data: {
+      description?: string;
+      transport?: 'stdio' | 'http';
+      command?: string;
+      args?: string[];
+      env?: Record<string, string>;
+      url?: string;
+      headers?: Record<string, string>;
+      enabled?: boolean;
+      toolPolicy?: Record<string, { enabled: boolean }>;
+    },
+  ) =>
+    request<McpServerView>(`/mcp/servers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+  deleteMcpServer: (id: string) =>
+    request<void>(`/mcp/servers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  testMcpServer: (id: string) =>
+    request<McpTestResult>(`/mcp/servers/${encodeURIComponent(id)}/test`, {
+      method: 'POST',
+    }),
+  mcpServer: (id: string) =>
+    request<McpServerView>(`/mcp/servers/${encodeURIComponent(id)}`),
+  mcpMine: () => request<McpServerView[]>('/mcp/mine'),
+  mcpTeam: (q?: string) => {
+    const query = q !== undefined && q !== '' ? `?q=${encodeURIComponent(q)}` : '';
+    return request<McpTeamServerView[]>(`/mcp/team${query}`);
+  },
+  installMcpTeam: (id: string) =>
+    request<McpServerView>('/mcp/team/install', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
+  mcpMarket: (options?: { q?: string; category?: string }) => {
+    const params = new URLSearchParams();
+    if (options?.q !== undefined && options.q !== '') params.set('q', options.q);
+    if (options?.category !== undefined && options.category !== '') {
+      params.set('category', options.category);
+    }
+    const query = params.toString();
+    return request<McpMarketListResponse>(`/mcp/market${query === '' ? '' : `?${query}`}`);
+  },
+  mcpMarketCategories: () =>
+    request<McpMarketCategoryListResponse>('/mcp/market/categories'),
   agents: () => request<Agent[]>('/agents'),
   createConversation: (data: {
     agentId?: string;

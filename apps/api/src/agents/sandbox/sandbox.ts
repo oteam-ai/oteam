@@ -6,6 +6,7 @@
  * Dependency-free and type-strip compatible so .mjs tests can import it
  * directly; the sandbox child may also import the error types.
  */
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { PermissionMode } from '@oteam/shared';
 
@@ -83,6 +84,32 @@ export function sandboxViewPaths(policy: SandboxPolicy): SandboxViewPaths {
   const rel = relative(policy.userHome, policy.workspacePath);
   const workspace = rel === '' ? SANDBOX_WORKSPACE_DIR : join(SANDBOX_WORKSPACE_DIR, rel);
   return { home: SANDBOX_WORKSPACE_DIR, workspace };
+}
+
+/**
+ * Synthetic passwd/group for isolated backends. Keeps the real uid so
+ * bind-mounted files keep their owner and os.userInfo() works; HOME points at
+ * the /workspace view. Shared by the tool-host providers and MCP transports.
+ */
+export function prepareSandboxIdentity(policy: SandboxPolicy): {
+  uid: number;
+  gid: number;
+  passwdFile: string;
+  groupFile: string;
+} {
+  const runtimeSandboxDir = join(policy.runtimeDir, 'sandbox');
+  mkdirSync(runtimeSandboxDir, { recursive: true, mode: 0o700 });
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 0;
+  const gid = typeof process.getgid === 'function' ? process.getgid() : 0;
+  const passwdFile = join(runtimeSandboxDir, 'passwd');
+  const groupFile = join(runtimeSandboxDir, 'group');
+  writeFileSync(
+    passwdFile,
+    `root:x:0:0:root:/root:/bin/bash\nagent:x:${uid}:${gid}:agent:${sandboxViewPaths(policy).home}:/bin/bash\n`,
+    { mode: 0o600 },
+  );
+  writeFileSync(groupFile, `root:x:0:\nagent:x:${gid}:\n`, { mode: 0o600 });
+  return { uid, gid, passwdFile, groupFile };
 }
 
 export interface SandboxProvider {

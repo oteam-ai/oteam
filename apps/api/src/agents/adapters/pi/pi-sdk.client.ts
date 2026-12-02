@@ -4,10 +4,12 @@ import path from 'node:path';
 import type { ModelDefinition } from '@oteam/shared';
 import { getModelsRuntimeDir, getPiAgentDir } from '../../../config/paths';
 import type { SandboxToolFactories } from '../../sandbox/tools';
+import type { PiMcpModule } from '../../sandbox/mcp-transport';
 import type {
   AgentSession,
   CreateAgentSessionOptions,
   CreateAgentSessionResult,
+  McpExtensionOptions,
   ModelRuntime,
   PiExtensionFactory,
   PiResourceLoaderOptions,
@@ -113,6 +115,7 @@ interface PiSdk {
       refreshOnCreate?: boolean;
     }): Promise<ModelRuntime>;
   };
+  createMcpExtension?: (options?: McpExtensionOptions) => PiExtensionFactory;
 }
 
 // The SDK ships as ESM while this NestJS app compiles to CommonJS. A plain
@@ -134,6 +137,9 @@ const nativeImport = new Function(
  */
 export class PiSdkClient {
   private sdk: PiSdk | null = null;
+  /** Package directory of the loaded SDK, used to locate its bundled pi-mcp. */
+  private sdkDir: string | null = null;
+  private mcp: PiMcpModule | null = null;
   private readonly runtimeCache = new Map<string, Promise<ModelRuntime>>();
 
   async load(): Promise<PiSdk> {
@@ -152,6 +158,7 @@ export class PiSdkClient {
 
     try {
       this.sdk = (await nativeImport(PI_PACKAGE_NAME)) as unknown as PiSdk;
+      this.sdkDir = this.resolveInstalledDir();
       return this.sdk;
     } catch (err) {
       errors.push(err);
@@ -309,7 +316,88 @@ export class PiSdkClient {
     if (!entry) {
       throw new Error(`invalid Pi SDK path: ${candidate}`);
     }
-    return (await nativeImport(entry)) as unknown as PiSdk;
+    const sdk = (await nativeImport(entry)) as unknown as PiSdk;
+    this.sdkDir = entry.endsWith(`${path.sep}dist${path.sep}index.js`)
+      ? path.dirname(path.dirname(entry))
+      : path.dirname(entry);
+    return sdk;
+  }
+
+  /** Best-effort package dir when the SDK loaded via bare specifier. */
+  private resolveInstalledDir(): string | null {
+    try {
+      const entry = require.resolve(PI_PACKAGE_NAME);
+      return entry.endsWith(`${path.sep}dist${path.sep}index.js`)
+        ? path.dirname(path.dirname(entry))
+        : path.dirname(entry);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The SDK's bundled MCP client (transports + McpClient). Loaded from the
+   * SDK's own node_modules first so client and extension never drift apart.
+   * Fail closed when unavailable.
+   */
+  async mcpModule(): Promise<PiMcpModule> {
+    if (this.mcp) return this.mcp;
+    await this.load();
+
+    const candidates: string[] = [];
+    const pushNested = (dir: string): void => {
+      candidates.push(
+        path.join(dir, 'node_modules', '@earendil-works', 'pi-mcp', 'dist', 'index.js'),
+      );
+    };
+    if (this.sdkDir) pushNested(this.sdkDir);
+    if (process.env.PI_SDK_PATH) {
+      const raw = process.env.PI_SDK_PATH;
+      pushNested(raw.endsWith('.js') ? path.dirname(path.dirname(raw)) : raw);
+    }
+    for (const dir of this.discoverPackageDirs()) pushNested(dir);
+    const nodeRoot = path.dirname(path.dirname(process.execPath));
+    candidates.push(
+      path.join(nodeRoot, 'lib', 'node_modules', '@earendil-works', 'pi-mcp', 'dist', 'index.js'),
+    );
+
+    const errors: unknown[] = [];
+    for (const entry of candidates) {
+      if (!existsSync(entry)) continue;
+      try {
+        this.mcp = await this.importMcp(entry);
+        return this.mcp;
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+    try {
+      this.mcp = await this.importMcp('@earendil-works/pi-mcp');
+      return this.mcp;
+    } catch (err) {
+      errors.push(err);
+    }
+    const detail = errors.map((err) => this.describe(err)).join('; ');
+    throw new Error(`unable to load pi-mcp from the Pi SDK: ${detail || 'not found'}`);
+  }
+
+  private async importMcp(specifier: string): Promise<PiMcpModule> {
+    const mod = await nativeImport(specifier);
+    for (const name of ['StdioTransport', 'StreamableHttpTransport', 'McpClient'] as const) {
+      if (typeof mod[name] !== 'function') {
+        throw new Error(`pi-mcp does not export ${name}`);
+      }
+    }
+    return mod as unknown as PiMcpModule;
+  }
+
+  /** MCP extension factory; fail closed when the SDK lacks MCP support. */
+  async mcpExtension(options: McpExtensionOptions): Promise<PiExtensionFactory> {
+    const sdk = await this.load();
+    if (typeof sdk.createMcpExtension !== 'function') {
+      throw new Error('Pi SDK does not support MCP extensions');
+    }
+    return sdk.createMcpExtension(options);
   }
 
   private resolveEntry(candidate: string): string | null {

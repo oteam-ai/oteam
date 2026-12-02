@@ -31,6 +31,7 @@ model User {
   knowledgeShares      KnowledgeShare[]
   knowledgeBindings    AgentKnowledgeBinding[]
   knowledgeAuditEvents KnowledgeAuditEvent[]
+  mcpServers           McpServer[]             @relation("McpServerOwner")
 }
 
 model Workspace {
@@ -116,6 +117,43 @@ model ModelProvider {
   enabled   Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+/// MCP server configuration. "global" entries are admin-managed and shared by
+/// all users; "user" entries are private to their owner. stdio commands run
+/// inside the agent sandbox; HTTP endpoints are reached from the API host.
+/// Secrets (env/headers) follow the ModelProvider convention: plaintext at
+/// rest, redacted in API responses for non-owners.
+model McpServer {
+  id          String   @id @default(cuid())
+  /// "global" or "user".
+  scope       String   @default("user")
+  ownerId     String?
+  owner       User?    @relation("McpServerOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  /// Normalized identifier ([a-z0-9_]); prefixes tool names as mcp__<name>__<tool>.
+  name        String
+  description String   @default("")
+  /// "stdio" or "http".
+  transport   String   @default("http")
+  command     String   @default("")
+  /// JSON-encoded string[].
+  args        String   @default("[]")
+  /// JSON-encoded Record<string, string>; literal values only (no !cmd / ${VAR}).
+  env         String   @default("{}")
+  url         String   @default("")
+  /// JSON-encoded Record<string, string>; literal values only.
+  headers     String   @default("{}")
+  enabled     Boolean  @default(false)
+  /// JSON-encoded Record<toolName, { enabled: boolean }>; absent tools default to enabled.
+  toolPolicy  String   @default("{}")
+  verified    Boolean  @default(false)
+  /// JSON-encoded tools/list snapshot: [{ name, description }].
+  toolsCache  String   @default("[]")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([scope, ownerId, name])
+  @@index([ownerId])
 }
 
 /// A skill installed by one user from the built-in catalog or authored

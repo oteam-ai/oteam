@@ -13,6 +13,7 @@ import { canonicalUserHome, verifyRootInside } from '../common/safe-path';
 import { getUserHome } from '../config/paths';
 import { I18nService } from '../i18n/i18n.service';
 import { KnowledgeService } from '../knowledge/knowledge.service';
+import { McpService } from '../mcp/mcp.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ResolvedSkill } from '../skills/skills.service';
 import { SkillsService } from '../skills/skills.service';
@@ -30,6 +31,7 @@ export class ChatService {
     private readonly agents: AgentGateway,
     private readonly skills: SkillsService,
     private readonly knowledge: KnowledgeService,
+    private readonly mcp: McpService,
     private readonly i18n: I18nService,
     private readonly gateway: ChatGateway,
     private readonly usage: UsageService,
@@ -144,6 +146,16 @@ export class ChatService {
         );
       }
 
+      let mcpServers: AgentRunContext['mcpServers'] = [];
+      try {
+        mcpServers = await this.mcp.resolveForTurn(userId);
+      } catch (err) {
+        console.warn(
+          '[chat] failed to resolve MCP servers:',
+          err instanceof Error ? err.message : String(err),
+        );
+      }
+
       trace = createTurnTrace(Date.now());
       if (skills.length > 0) {
         trace.skills = skills.map((skill) => ({ id: skill.id, name: skill.name }));
@@ -219,6 +231,7 @@ export class ChatService {
         permission,
         skills: skills.map((skill) => ({ ...skill })),
         knowledge,
+        mcpServers,
         userId,
         isAdmin,
         userHome,

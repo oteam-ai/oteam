@@ -1,6 +1,6 @@
 'use client';
 
-import { BarChart3, BookOpen, LogOut, Settings, Sparkles } from 'lucide-react';
+import { BarChart3, BookOpen, LogOut, Plug, Settings, Sparkles } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { User } from '@oteam/shared';
@@ -14,6 +14,7 @@ interface SidebarUserMenuProps {
   onOpenSkills: () => void;
   onOpenKnowledge: () => void;
   onOpenUsage: () => void;
+  onOpenMcp: () => void;
   onLogout: () => void;
 }
 
@@ -24,6 +25,7 @@ export function SidebarUserMenu({
   onOpenSkills,
   onOpenKnowledge,
   onOpenUsage,
+  onOpenMcp,
   onLogout,
 }: SidebarUserMenuProps) {
   const { t } = useI18n();
@@ -73,6 +75,7 @@ export function SidebarUserMenu({
 
   const items = [
     { key: 'skills', label: t('chat.skills'), Icon: Sparkles, run: onOpenSkills },
+    { key: 'mcp', label: t('chat.mcp'), Icon: Plug, run: onOpenMcp },
     { key: 'knowledge', label: t('chat.knowledge'), Icon: BookOpen, run: onOpenKnowledge },
     { key: 'usage', label: t('chat.usage'), Icon: BarChart3, run: onOpenUsage },
     ...(collapsed
