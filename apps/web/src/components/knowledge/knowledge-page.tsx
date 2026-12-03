@@ -8,7 +8,7 @@ import type {
   KnowledgeDocumentSummary,
   KnowledgeSearchResult,
 } from '@oteam/shared';
-import { BookOpen, FileText, Loader2, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react';
+import { BookOpen, FileText, Loader2, Lock, Plus, RefreshCw, Search, Trash2, Upload, Users } from 'lucide-react';
 import { KNOWLEDGE_DOCUMENT_ACCEPT } from '@oteam/shared';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -17,6 +17,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { api } from '@/lib/api';
+import { SkillsPageHeader } from '@/components/skills/skills-page-header';
 import { KNOWLEDGE_UPDATED_EVENT, notifyKnowledgeUpdated } from '@/lib/knowledge-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -26,6 +27,9 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
+
+const KNOWLEDGE_FIELD_CLASS =
+  'border-[0.5px] border-[#D9DCE1] shadow-none focus-visible:border-[#B9BEC4] focus-visible:ring-0 dark:border-[#43454A] dark:focus-visible:border-[#5A5D63]';
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -47,17 +51,32 @@ export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen
   const [selectedId, setSelectedId] = useState<string | null>(initialBaseId ?? null);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingBase, setEditingBase] = useState<KnowledgeBaseSummary | undefined>();
+  const [toast, setToast] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setError('');
+  const load = useCallback(async (): Promise<boolean> => {
     try {
-      setBases(await api.knowledgeBases());
+      const next = await api.knowledgeBases();
+      setBases(next);
+      setError('');
+      return true;
     } catch (err) {
       setError(errorMessage(err));
+      return false;
     } finally {
       setLoading(false);
     }
   }, []);
+
+  async function refresh(): Promise<void> {
+    const ok = await load();
+    setToast(ok ? t('knowledge.refreshSuccess') : t('knowledge.refreshFailed'));
+  }
+
+  useEffect(() => {
+    if (toast === null) return undefined;
+    const timer = window.setTimeout(() => setToast(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     void load();
@@ -75,58 +94,69 @@ export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen
   }
 
   const selected = bases.find((base) => base.id === selectedId);
+
+  // The embedded knowledge view owns the browser tab title while it is open.
+  useEffect(() => {
+    document.title = selected ? `${selected.name} - oteam` : `${t('knowledge.title')} - oteam`;
+  }, [selected, t]);
+
   const visible = bases.filter((base) =>
     `${base.name} ${base.description}`.toLowerCase().includes(query.toLowerCase()),
   );
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
-            <BookOpen className="size-6 text-primary" />
-            {t('knowledge.title')}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('knowledge.manage')}</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" size="icon" onClick={() => void load()} aria-label={t('knowledge.refresh')}>
-            <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
-          </Button>
-          <Button onClick={() => { setEditingBase(undefined); setEditorOpen(true); }}>
-            <Plus className="mr-1.5 size-4" />
-            {t('knowledge.create')}
-          </Button>
-        </div>
-      </div>
-
+    <>
       {selected !== undefined ? (
-        <KnowledgeDetail
-          base={selected}
-          isOwner={selected.ownerId === currentUserId}
-          agents={agents}
-          onBack={() => selectBase(null)}
-          onEdit={() => { setEditingBase(selected); setEditorOpen(true); }}
-          onDeleted={() => {
-            selectBase(null);
-            notifyKnowledgeUpdated();
-            void load();
-          }}
-          onChanged={() => {
-            notifyKnowledgeUpdated();
-            void load();
-          }}
-        />
-      ) : (
         <>
-          <div className="relative mb-5 max-w-md">
-            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('knowledge.searchPlaceholder')}
-              className="pl-9"
+          <SkillsPageHeader right={null} backLabel={t('knowledge.back')} onBack={() => selectBase(null)} />
+          <div className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
+            <KnowledgeDetail
+              base={selected}
+              isOwner={selected.ownerId === currentUserId}
+              agents={agents}
+              onEdit={() => { setEditingBase(selected); setEditorOpen(true); }}
+              onDeleted={() => {
+                selectBase(null);
+                notifyKnowledgeUpdated();
+                void load();
+              }}
+              onChanged={() => {
+                notifyKnowledgeUpdated();
+                void load();
+              }}
             />
+          </div>
+        </>
+      ) : (
+        <div className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6">
+          <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-tight">
+                <BookOpen className="size-6 text-primary" />
+                {t('knowledge.title')}
+              </h1>
+              <p className="mt-1 text-sm text-muted-foreground">{t('knowledge.manage')}</p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="outline" size="icon" onClick={() => void refresh()} aria-label={t('knowledge.refresh')} className="cursor-pointer">
+                <RefreshCw className={cn('size-4', loading && 'animate-spin')} />
+              </Button>
+              <Button className="cursor-pointer" onClick={() => { setEditingBase(undefined); setEditorOpen(true); }}>
+                <Plus className="mr-1.5 size-4" />
+                {t('knowledge.create')}
+              </Button>
+            </div>
+          </div>
+          <div className="mb-5 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t('knowledge.searchPlaceholder')}
+                className="h-10 rounded-xl border-[0.5px] border-[#D9DCE1] pl-9 text-sm font-normal shadow-none placeholder:font-normal focus-visible:border-[#B9BEC4] focus-visible:ring-0 dark:border-[#43454A] dark:focus-visible:border-[#5A5D63]"
+              />
+            </div>
           </div>
           {error !== '' ? (
             <Card className="border-destructive/40">
@@ -148,7 +178,7 @@ export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen
                   key={base.id}
                   type="button"
                   onClick={() => selectBase(base.id)}
-                  className="rounded-2xl border bg-card p-5 text-left transition-colors hover:border-primary/40 hover:bg-accent/40"
+                  className="cursor-pointer rounded-2xl border bg-card p-5 text-left transition-colors hover:border-primary/40 hover:bg-accent/40"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <CardTitle className="text-base">{base.name}</CardTitle>
@@ -164,7 +194,7 @@ export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen
               ))}
             </div>
           )}
-        </>
+        </div>
       )}
 
       <KnowledgeBaseEditor base={editingBase} open={editorOpen} onClose={() => setEditorOpen(false)} onSaved={() => {
@@ -172,7 +202,13 @@ export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen
         notifyKnowledgeUpdated();
         void load();
       }} />
-    </div>
+
+      {toast ? (
+        <div className="fixed bottom-6 left-1/2 z-[70] -translate-x-1/2 rounded-full bg-[#0F1115] px-4 py-2 text-xs text-white shadow-lg dark:bg-[#F9FAFB] dark:text-[#0F1115]">
+          {toast}
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -215,14 +251,37 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
       <DialogContent>
         <DialogHeader><DialogTitle>{base ? t('knowledge.editTitle') : t('knowledge.createTitle')}</DialogTitle></DialogHeader>
         <div className="space-y-4">
-          <div className="space-y-2"><Label htmlFor="kb-name">{t('knowledge.name')}</Label><Input id="kb-name" value={name} onChange={(event) => setName(event.target.value)} /></div>
-          <div className="space-y-2"><Label htmlFor="kb-description">{t('knowledge.description')}</Label><Textarea id="kb-description" value={description} onChange={(event) => setDescription(event.target.value)} /></div>
+          <div className="space-y-2"><Label htmlFor="kb-name">{t('knowledge.name')}</Label><Input id="kb-name" value={name} onChange={(event) => setName(event.target.value)} className={KNOWLEDGE_FIELD_CLASS} /></div>
+          <div className="space-y-2"><Label htmlFor="kb-description">{t('knowledge.description')}</Label><Textarea id="kb-description" value={description} onChange={(event) => setDescription(event.target.value)} className={KNOWLEDGE_FIELD_CLASS} /></div>
           <div className="space-y-2">
-            <Label htmlFor="kb-visibility">{t('knowledge.visibility')}</Label>
-            <select id="kb-visibility" value={visibility} onChange={(event) => setVisibility(event.target.value as 'private' | 'team')} className="h-10 w-full rounded-md border bg-background px-3 text-sm">
-              <option value="private">{t('knowledge.visibility.private')}</option>
-              <option value="team">{t('knowledge.visibility.team')}</option>
-            </select>
+            <Label>{t('knowledge.visibility')}</Label>
+            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('knowledge.visibility')}>
+              {(['private', 'team'] as const).map((option) => {
+                const active = visibility === option;
+                const Icon = option === 'private' ? Lock : Users;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => setVisibility(option)}
+                    className={cn(
+                      'flex cursor-pointer items-start gap-2.5 rounded-xl border-[0.5px] px-3 py-2.5 text-left text-sm transition-colors',
+                      active
+                        ? 'border-transparent bg-[var(--oteam-nav-hover)] text-foreground'
+                        : 'border-[#D9DCE1] bg-background text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground dark:border-[#43454A]',
+                    )}
+                  >
+                    <Icon className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block font-medium">{t(`knowledge.visibility.${option}`)}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">{t(`knowledge.visibility.${option}Hint`)}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
           {error !== '' ? <p className="text-sm text-destructive">{error}</p> : null}
           <div className="flex justify-end gap-2">
@@ -235,11 +294,10 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
   );
 }
 
-function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onChanged }: {
+function KnowledgeDetail({ base, isOwner, agents, onEdit, onDeleted, onChanged }: {
   base: KnowledgeBaseSummary;
   isOwner: boolean;
   agents: Agent[];
-  onBack: () => void;
   onEdit: () => void;
   onDeleted: () => void;
   onChanged: () => void;
@@ -254,6 +312,12 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
   const [result, setResult] = useState<KnowledgeSearchResult | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteName, setDeleteName] = useState('');
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteDoc, setDeleteDoc] = useState<KnowledgeDocumentSummary | null>(null);
+  const [deletingDoc, setDeletingDoc] = useState(false);
+  const [deleteDocError, setDeleteDocError] = useState('');
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -308,35 +372,51 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
   }
 
   async function removeBase(): Promise<void> {
-    if (!window.confirm(t('knowledge.deleteBaseConfirm'))) return;
+    if (deleteName !== base.name) return;
     setDeleting(true);
-    setError('');
+    setDeleteError('');
     try {
       await api.deleteKnowledgeBase(base.id);
+      setDeleteOpen(false);
       onDeleted();
     } catch (err) {
-      setError(errorMessage(err));
+      setDeleteError(errorMessage(err));
     } finally {
       setDeleting(false);
     }
   }
 
+  async function removeDocument(): Promise<void> {
+    if (deleteDoc === null) return;
+    setDeletingDoc(true);
+    setDeleteDocError('');
+    try {
+      await api.deleteKnowledgeDocument(deleteDoc.id);
+      setDeleteDoc(null);
+      onChanged();
+      await load();
+    } catch (err) {
+      setDeleteDocError(errorMessage(err));
+    } finally {
+      setDeletingDoc(false);
+    }
+  }
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Button variant="ghost" size="sm" onClick={onBack}>← {t('knowledge.back')}</Button>
-          <h2 className="mt-1 text-xl font-semibold">{base.name}</h2>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-xl font-semibold">{base.name}</h2>
           <p className="text-sm text-muted-foreground">{base.description}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {isOwner ? <Button variant="outline" onClick={onEdit}>{t('knowledge.edit')}</Button> : null}
-          {isOwner ? <Button variant="outline" onClick={() => setShareOpen(true)}>{t('knowledge.share')}</Button> : null}
-          {isOwner ? <Button disabled={uploading} onClick={() => fileRef.current?.click()}>
+          {isOwner ? <Button variant="outline" className="cursor-pointer" onClick={onEdit}>{t('knowledge.edit')}</Button> : null}
+          {isOwner ? <Button variant="outline" className="cursor-pointer" onClick={() => setShareOpen(true)}>{t('knowledge.share')}</Button> : null}
+          {isOwner ? <Button className="cursor-pointer" disabled={uploading} onClick={() => fileRef.current?.click()}>
             {uploading ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Upload className="mr-1.5 size-4" />}
             {t('knowledge.upload')}
           </Button> : null}
-          {isOwner ? <Button variant="ghost" size="icon" aria-label={t('knowledge.deleteBase')} disabled={deleting} onClick={() => void removeBase()}>
+          {isOwner ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label={t('knowledge.deleteBase')} disabled={deleting} onClick={() => { setDeleteName(''); setDeleteError(''); setDeleteOpen(true); }}>
             {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4 text-destructive" />}
           </Button> : null}
           <input
@@ -372,9 +452,9 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
                   </div>
                 </div>
                 <div className="flex gap-1">
-                  {doc.pageCount > 0 ? <Button variant="ghost" size="sm" onClick={() => void api.openKnowledgePdf(doc.id).catch((err) => setError(errorMessage(err)))}>{t('knowledge.openPdf')}</Button> : null}
-                  {doc.status === 'failed' ? <Button variant="outline" size="sm" onClick={() => void api.reindexKnowledgeDocument(doc.id).then(() => { onChanged(); void load(); }).catch((err) => setError(errorMessage(err)))}>{t('knowledge.retry')}</Button> : null}
-                  {isOwner ? <Button variant="ghost" size="icon" aria-label={t('knowledge.delete')} onClick={() => { if (window.confirm(t('knowledge.deleteConfirm'))) void api.deleteKnowledgeDocument(doc.id).then(() => { onChanged(); void load(); }).catch((err) => setError(errorMessage(err))); }}><Trash2 className="size-4 text-destructive" /></Button> : null}
+                  {doc.pageCount > 0 ? <Button variant="ghost" size="sm" className="cursor-pointer" onClick={() => void api.openKnowledgePdf(doc.id).catch((err) => setError(errorMessage(err)))}>{t('knowledge.openPdf')}</Button> : null}
+                  {doc.status === 'failed' ? <Button variant="outline" size="sm" className="cursor-pointer" onClick={() => void api.reindexKnowledgeDocument(doc.id).then(() => { onChanged(); void load(); }).catch((err) => setError(errorMessage(err)))}>{t('knowledge.retry')}</Button> : null}
+                  {isOwner ? <Button variant="ghost" size="icon" className="cursor-pointer" aria-label={t('knowledge.delete')} onClick={() => { setDeleteDocError(''); setDeleteDoc(doc); }}><Trash2 className="size-4 text-destructive" /></Button> : null}
                 </div>
               </div>
             ))}
@@ -384,8 +464,8 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
         <Card>
           <CardHeader><CardTitle className="text-base">{t('knowledge.test')}</CardTitle></CardHeader>
           <CardContent className="space-y-3">
-            <Textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={t('knowledge.questionPlaceholder')} rows={4} />
-            <Button className="w-full" disabled={searching || !question.trim()} onClick={() => void search()}>
+            <Textarea value={question} onChange={(event) => setQuestion(event.target.value)} placeholder={t('knowledge.questionPlaceholder')} rows={4} className={KNOWLEDGE_FIELD_CLASS} />
+            <Button className="w-full cursor-pointer" disabled={searching || !question.trim()} onClick={() => void search()}>
               {searching ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Search className="mr-1.5 size-4" />}
               {t('knowledge.search')}
             </Button>
@@ -401,6 +481,51 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
       </div>
 
       <KnowledgeShareDialog base={base} agents={agents} open={shareOpen} onClose={() => setShareOpen(false)} onSaved={() => { setShareOpen(false); onChanged(); }} />
+
+      <Dialog open={deleteOpen} onOpenChange={(next) => { if (!next && !deleting) setDeleteOpen(false); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{t('knowledge.deleteBaseTitle')}</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t('knowledge.deleteBaseWarning', { name: base.name })}</p>
+            <div className="space-y-2">
+              <Label htmlFor="kb-delete-name">{t('knowledge.deleteBaseInputLabel')}</Label>
+              <Input
+                id="kb-delete-name"
+                value={deleteName}
+                onChange={(event) => setDeleteName(event.target.value)}
+                placeholder={base.name}
+                autoComplete="off"
+                className={KNOWLEDGE_FIELD_CLASS}
+              />
+            </div>
+            {deleteError !== '' ? <p className="text-sm text-destructive">{deleteError}</p> : null}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" className="cursor-pointer" disabled={deleting} onClick={() => setDeleteOpen(false)}>{t('knowledge.cancel')}</Button>
+              <Button variant="destructive" className="cursor-pointer" disabled={deleting || deleteName !== base.name} onClick={() => void removeBase()}>
+                {deleting ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : null}
+                {t('knowledge.deleteBaseAction')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={deleteDoc !== null} onOpenChange={(next) => { if (!next && !deletingDoc) setDeleteDoc(null); }}>
+        <DialogContent>
+          <DialogHeader><DialogTitle>{t('knowledge.deleteDocTitle')}</DialogTitle></DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t('knowledge.deleteDocWarning', { name: deleteDoc?.originalName ?? '' })}</p>
+            {deleteDocError !== '' ? <p className="text-sm text-destructive">{deleteDocError}</p> : null}
+            <div className="flex justify-end gap-2">
+              <Button variant="outline" className="cursor-pointer" disabled={deletingDoc} onClick={() => setDeleteDoc(null)}>{t('knowledge.cancel')}</Button>
+              <Button variant="destructive" className="cursor-pointer" disabled={deletingDoc} onClick={() => void removeDocument()}>
+                {deletingDoc ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : null}
+                {t('knowledge.deleteBaseAction')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -408,7 +533,7 @@ function KnowledgeDetail({ base, isOwner, agents, onBack, onEdit, onDeleted, onC
 export function CitationCard({ citation, index }: { citation: KnowledgeCitation; index?: number }): ReactElement {
   const { t } = useI18n();
   return (
-    <button type="button" onClick={() => void api.openKnowledgePdf(citation.documentId, citation.pageIndex).catch(() => undefined)} className="w-full rounded-xl border p-3 text-left transition-colors hover:bg-accent/50">
+    <button type="button" onClick={() => void api.openKnowledgePdf(citation.documentId, citation.pageIndex).catch(() => undefined)} className="w-full cursor-pointer rounded-xl border p-3 text-left transition-colors hover:bg-accent/50">
       <p className="text-xs font-medium">{index === undefined ? null : `[${index}] `}{citation.documentName} · {t('knowledge.page', { page: citation.pageIndex })}</p>
       <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-xs text-muted-foreground">{citation.snippet}</p>
     </button>
