@@ -59,6 +59,48 @@ export interface McpSandboxHandle {
   dispose(): Promise<void>;
 }
 
+/**
+ * The Pi SDK's convertMcpResult reads `result.content.length` unguarded, but the
+ * MCP spec lets a tool return only `structuredContent` (no `content`). Normalize
+ * tools/call responses at the transport boundary so such results carry an empty
+ * content array and the SDK falls back to structuredContent instead of throwing.
+ */
+function withNormalizedToolResults(inner: PiMcpTransport): PiMcpTransport {
+  const toolCallIds = new Set<unknown>();
+  const wrapped: PiMcpTransport = {
+    start: () => inner.start(),
+    send: (message, options) => {
+      const req = message as { id?: unknown; method?: string } | null;
+      if (req && req.method === 'tools/call' && req.id !== undefined) {
+        toolCallIds.add(req.id);
+      }
+      return inner.send(message, options);
+    },
+    close: () => inner.close(),
+    onMessage: (listener) =>
+      inner.onMessage((message) => {
+        const res = message as { id?: unknown; result?: Record<string, unknown> } | null;
+        if (
+          res &&
+          res.id !== undefined &&
+          toolCallIds.delete(res.id) &&
+          res.result &&
+          typeof res.result === 'object' &&
+          !Array.isArray(res.result.content)
+        ) {
+          res.result.content = [];
+        }
+        listener(message);
+      }),
+    onError: (listener) => inner.onError(listener),
+    onClose: (listener) => inner.onClose(listener),
+  };
+  if (inner.setProtocolVersion) {
+    wrapped.setProtocolVersion = (version) => inner.setProtocolVersion?.(version);
+  }
+  return wrapped;
+}
+
 export async function createMcpSandbox(
   mcp: PiMcpModule,
   opts: McpSandboxOptions,
@@ -113,10 +155,12 @@ export async function createMcpSandbox(
   const createTransport: PiMcpTransportFactory = (entry) => {
     const config = entry.config;
     if (config.url) {
-      return new mcp.StreamableHttpTransport({
-        url: config.url,
-        headers: config.headers ?? {},
-      });
+      return withNormalizedToolResults(
+        new mcp.StreamableHttpTransport({
+          url: config.url,
+          headers: config.headers ?? {},
+        }),
+      );
     }
     const command = config.command ?? '';
     const args = config.args ?? [];
@@ -131,11 +175,13 @@ export async function createMcpSandbox(
         argv.push('--setenv', key, value);
       }
       argv.push('--', command, ...args);
-      return new mcp.StdioTransport({
-        command: bwrapRuntime.bwrapPath,
-        args: argv,
-        stderr: 'pipe',
-      });
+      return withNormalizedToolResults(
+        new mcp.StdioTransport({
+          command: bwrapRuntime.bwrapPath,
+          args: argv,
+          stderr: 'pipe',
+        }),
+      );
     }
 
     if (dockerRuntime) {
@@ -155,26 +201,30 @@ export async function createMcpSandbox(
       }
       argv.push(dockerRuntime.image, command, ...args);
       containers.push(containerName);
-      return new mcp.StdioTransport({
-        command: dockerRuntime.dockerPath,
-        args: argv,
-        stderr: 'pipe',
-      });
+      return withNormalizedToolResults(
+        new mcp.StdioTransport({
+          command: dockerRuntime.dockerPath,
+          args: argv,
+          stderr: 'pipe',
+        }),
+      );
     }
 
     // Host backend: same whitelisted env as host bash tools, plus the
     // user-configured literals. No host process.env spread.
-    return new mcp.StdioTransport({
-      command,
-      args,
-      cwd: policy.workspacePath,
-      env: {
-        ...buildAgentEnv({ home: policy.userHome, pathPrefix: dirname(process.execPath) }),
-        ...env,
-      },
-      inheritEnv: false,
-      stderr: 'pipe',
-    });
+    return withNormalizedToolResults(
+      new mcp.StdioTransport({
+        command,
+        args,
+        cwd: policy.workspacePath,
+        env: {
+          ...buildAgentEnv({ home: policy.userHome, pathPrefix: dirname(process.execPath) }),
+          ...env,
+        },
+        inheritEnv: false,
+        stderr: 'pipe',
+      }),
+    );
   };
 
   return {
