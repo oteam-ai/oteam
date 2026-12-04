@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import type {
-  Agent,
   KnowledgeBaseSummary,
   KnowledgeCitation,
   KnowledgeDocumentSummary,
@@ -36,13 +35,12 @@ function errorMessage(error: unknown): string {
 }
 
 export interface KnowledgePageProps {
-  agents: Agent[];
   currentUserId: string;
   initialBaseId?: string;
   onBaseOpen?: (id: string | null) => void;
 }
 
-export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen }: KnowledgePageProps): ReactElement {
+export function KnowledgePage({ currentUserId, initialBaseId, onBaseOpen }: KnowledgePageProps): ReactElement {
   const { t } = useI18n();
   const [bases, setBases] = useState<KnowledgeBaseSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -113,7 +111,6 @@ export function KnowledgePage({ agents, currentUserId, initialBaseId, onBaseOpen
             <KnowledgeDetail
               base={selected}
               isOwner={selected.ownerId === currentUserId}
-              agents={agents}
               onEdit={() => { setEditingBase(selected); setEditorOpen(true); }}
               onDeleted={() => {
                 selectBase(null);
@@ -219,6 +216,7 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
   const [visibility, setVisibility] = useState<'private' | 'team'>('private');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [teamConfirmOpen, setTeamConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -226,7 +224,19 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
     setDescription(base?.description ?? '');
     setVisibility(base?.visibility ?? 'private');
     setError('');
+    setTeamConfirmOpen(false);
   }, [base, open]);
+
+  const lockedTeam = base?.visibility === 'team';
+
+  function pickVisibility(option: 'private' | 'team'): void {
+    if (option === 'private' && lockedTeam) return;
+    if (option === 'team' && base?.visibility === 'private') {
+      setTeamConfirmOpen(true);
+      return;
+    }
+    setVisibility(option);
+  }
 
   async function save(): Promise<void> {
     if (!name.trim()) return;
@@ -247,6 +257,7 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
   }
 
   return (
+    <>
     <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>{base ? t('knowledge.editTitle') : t('knowledge.createTitle')}</DialogTitle></DialogHeader>
@@ -258,6 +269,7 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={t('knowledge.visibility')}>
               {(['private', 'team'] as const).map((option) => {
                 const active = visibility === option;
+                const locked = option === 'private' && lockedTeam;
                 const Icon = option === 'private' ? Lock : Users;
                 return (
                   <button
@@ -265,18 +277,27 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    onClick={() => setVisibility(option)}
+                    aria-disabled={locked}
+                    disabled={locked}
+                    onClick={() => pickVisibility(option)}
                     className={cn(
-                      'flex cursor-pointer items-start gap-2.5 rounded-xl border-[0.5px] px-3 py-2.5 text-left text-sm transition-colors',
+                      'flex items-start gap-2.5 rounded-xl border-[0.5px] px-3 py-2.5 text-left text-sm transition-colors',
+                      locked
+                        ? 'cursor-not-allowed border-[#D9DCE1] bg-background opacity-60 dark:border-[#43454A]'
+                        : 'cursor-pointer',
                       active
                         ? 'border-transparent bg-[var(--oteam-nav-hover)] text-foreground'
-                        : 'border-[#D9DCE1] bg-background text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground dark:border-[#43454A]',
+                        : locked
+                          ? 'text-muted-foreground'
+                          : 'border-[#D9DCE1] bg-background text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground dark:border-[#43454A]',
                     )}
                   >
                     <Icon className="mt-0.5 size-4 shrink-0" />
                     <span className="min-w-0">
                       <span className="block font-medium">{t(`knowledge.visibility.${option}`)}</span>
-                      <span className="mt-0.5 block text-xs text-muted-foreground">{t(`knowledge.visibility.${option}Hint`)}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {locked ? t('knowledge.visibility.lockedHint') : t(`knowledge.visibility.${option}Hint`)}
+                      </span>
                     </span>
                   </button>
                 );
@@ -291,13 +312,26 @@ function KnowledgeBaseEditor({ base, open, onClose, onSaved }: { base?: Knowledg
         </div>
       </DialogContent>
     </Dialog>
+
+    <Dialog open={teamConfirmOpen} onOpenChange={setTeamConfirmOpen}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>{t('knowledge.visibility.teamConfirmTitle')}</DialogTitle></DialogHeader>
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">{t('knowledge.visibility.teamConfirmBody')}</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" className="cursor-pointer" onClick={() => setTeamConfirmOpen(false)}>{t('knowledge.cancel')}</Button>
+            <Button className="cursor-pointer" onClick={() => { setVisibility('team'); setTeamConfirmOpen(false); }}>{t('knowledge.visibility.teamConfirmAction')}</Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }
 
-function KnowledgeDetail({ base, isOwner, agents, onEdit, onDeleted, onChanged }: {
+function KnowledgeDetail({ base, isOwner, onEdit, onDeleted, onChanged }: {
   base: KnowledgeBaseSummary;
   isOwner: boolean;
-  agents: Agent[];
   onEdit: () => void;
   onDeleted: () => void;
   onChanged: () => void;
@@ -310,7 +344,6 @@ function KnowledgeDetail({ base, isOwner, agents, onEdit, onDeleted, onChanged }
   const [question, setQuestion] = useState('');
   const [searching, setSearching] = useState(false);
   const [result, setResult] = useState<KnowledgeSearchResult | null>(null);
-  const [shareOpen, setShareOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteName, setDeleteName] = useState('');
@@ -411,7 +444,6 @@ function KnowledgeDetail({ base, isOwner, agents, onEdit, onDeleted, onChanged }
         </div>
         <div className="flex flex-wrap gap-2">
           {isOwner ? <Button variant="outline" className="cursor-pointer" onClick={onEdit}>{t('knowledge.edit')}</Button> : null}
-          {isOwner ? <Button variant="outline" className="cursor-pointer" onClick={() => setShareOpen(true)}>{t('knowledge.share')}</Button> : null}
           {isOwner ? <Button className="cursor-pointer" disabled={uploading} onClick={() => fileRef.current?.click()}>
             {uploading ? <Loader2 className="mr-1.5 size-4 animate-spin" /> : <Upload className="mr-1.5 size-4" />}
             {t('knowledge.upload')}
@@ -480,8 +512,6 @@ function KnowledgeDetail({ base, isOwner, agents, onEdit, onDeleted, onChanged }
         </Card>
       </div>
 
-      <KnowledgeShareDialog base={base} agents={agents} open={shareOpen} onClose={() => setShareOpen(false)} onSaved={() => { setShareOpen(false); onChanged(); }} />
-
       <Dialog open={deleteOpen} onOpenChange={(next) => { if (!next && !deleting) setDeleteOpen(false); }}>
         <DialogContent>
           <DialogHeader><DialogTitle>{t('knowledge.deleteBaseTitle')}</DialogTitle></DialogHeader>
@@ -537,83 +567,5 @@ export function CitationCard({ citation, index }: { citation: KnowledgeCitation;
       <p className="text-xs font-medium">{index === undefined ? null : `[${index}] `}{citation.documentName} · {t('knowledge.page', { page: citation.pageIndex })}</p>
       <p className="mt-1 line-clamp-4 whitespace-pre-wrap text-xs text-muted-foreground">{citation.snippet}</p>
     </button>
-  );
-}
-
-function KnowledgeShareDialog({ base, agents, open, onClose, onSaved }: {
-  base: KnowledgeBaseSummary;
-  agents: Agent[];
-  open: boolean;
-  onClose: () => void;
-  onSaved: () => void;
-}): ReactElement {
-  const { t } = useI18n();
-  const [colleagues, setColleagues] = useState<{ id: string; name: string; email: string }[]>([]);
-  const [selectedUsers, setSelectedUsers] = useState<string[]>(base.sharedWith?.map((user) => user.id) ?? []);
-  const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-
-  useEffect(() => {
-    if (!open) return;
-    setError('');
-    setSelectedUsers(base.sharedWith?.map((user) => user.id) ?? []);
-    void Promise.all([api.knowledgeColleagues(), api.knowledgeAgents(base.id)])
-      .then(([users, agentIds]) => {
-        setColleagues(users);
-        setSelectedAgents(agentIds);
-      })
-      .catch((err) => setError(errorMessage(err)));
-  }, [base.id, base.sharedWith, open]);
-
-  async function save(): Promise<void> {
-    setSaving(true);
-    setError('');
-    try {
-      await api.setKnowledgeShares(base.id, selectedUsers);
-      await api.setKnowledgeAgents(base.id, selectedAgents);
-      onSaved();
-    } catch (err) {
-      setError(errorMessage(err));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
-      <DialogContent className="max-h-[85dvh] overflow-y-auto">
-        <DialogHeader><DialogTitle>{t('knowledge.shareTitle')}</DialogTitle></DialogHeader>
-        <div className="space-y-5">
-          <div>
-            <p className="mb-2 text-sm font-medium">{t('knowledge.shareUsers')}</p>
-            <div className="space-y-2">
-              {colleagues.map((user) => (
-                <label key={user.id} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={selectedUsers.includes(user.id)} onChange={(event) => setSelectedUsers((ids) => event.target.checked ? [...ids, user.id] : ids.filter((id) => id !== user.id))} />
-                  <span>{user.name}</span><span className="text-xs text-muted-foreground">{user.email}</span>
-                </label>
-              ))}
-            </div>
-          </div>
-          <div>
-            <p className="mb-2 text-sm font-medium">{t('knowledge.myAgents')}</p>
-            <div className="space-y-2">
-              {agents.map((agent) => (
-                <label key={agent.id} className="flex items-center gap-2 text-sm">
-                  <input type="checkbox" checked={selectedAgents.includes(agent.id)} onChange={(event) => setSelectedAgents((ids) => event.target.checked ? [...ids, agent.id] : ids.filter((id) => id !== agent.id))} />
-                  {agent.name}
-                </label>
-              ))}
-            </div>
-          </div>
-          {error !== '' ? <p className="text-sm text-destructive">{error}</p> : null}
-          <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={onClose}>{t('knowledge.cancel')}</Button>
-            <Button disabled={saving} onClick={() => void save()}>{saving ? t('knowledge.saving') : t('knowledge.save')}</Button>
-          </div>
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }

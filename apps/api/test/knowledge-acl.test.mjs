@@ -68,6 +68,51 @@ test('search drops evidence when access is revoked during retrieval', async () =
   assert.equal(queries, 2);
 });
 
+test('team knowledge base cannot be changed to private', async () => {
+  let updated = false;
+  const prisma = {
+    knowledgeBase: {
+      findUnique: async () => ({ id: 'kb1', ownerId: 'u1', visibility: 'team' }),
+      update: async () => {
+        updated = true;
+        return {};
+      },
+    },
+  };
+  const service = new KnowledgeService(prisma, {});
+  await assert.rejects(service.update('u1', 'kb1', { visibility: 'private' }), /cannot be changed to private/);
+  assert.equal(updated, false);
+});
+
+test('private knowledge base can be changed to team', async () => {
+  let updateData;
+  const now = new Date();
+  const prisma = {
+    knowledgeBase: {
+      findUnique: async () => ({ id: 'kb1', ownerId: 'u1', visibility: 'private' }),
+      update: async ({ data }) => {
+        updateData = data;
+        return {
+          id: 'kb1',
+          name: 'kb',
+          description: '',
+          visibility: data.visibility,
+          ownerId: 'u1',
+          enabled: true,
+          documents: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+      },
+    },
+    knowledgeAuditEvent: { create: async () => ({}) },
+  };
+  const service = new KnowledgeService(prisma, {});
+  const summary = await service.update('u1', 'kb1', { visibility: 'team' });
+  assert.equal(updateData.visibility, 'team');
+  assert.equal(summary.visibility, 'team');
+});
+
 test('deleting a knowledge base writes an audit event without a dangling foreign key', async () => {
   const root = await mkdtemp(join(tmpdir(), 'oteam-knowledge-delete-'));
   let auditData;

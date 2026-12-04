@@ -2943,7 +2943,6 @@ export function ChatPanel({
           style={{ left: navCollapsed ? 56 : 256 }}
         >
           <KnowledgePage
-            agents={agents}
             currentUserId={user?.id ?? ''}
             initialBaseId={knowledgeBaseId ?? undefined}
             onBaseOpen={(id) => {

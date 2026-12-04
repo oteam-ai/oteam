@@ -290,7 +290,10 @@ export class KnowledgeService {
   }
 
   async update(userId: string, id: string, dto: UpdateKnowledgeBaseDto): Promise<KnowledgeBaseSummary> {
-    await this.assertOwner(userId, id);
+    const current = await this.assertOwner(userId, id);
+    if (current.visibility === 'team' && dto.visibility === 'private') {
+      throw new BadRequestException('A team knowledge base cannot be changed to private');
+    }
     const row = await this.prisma.knowledgeBase.update({
       where: { id },
       data: {
