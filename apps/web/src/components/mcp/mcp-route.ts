@@ -5,10 +5,17 @@ import type { McpTab } from './mcp-page';
  * mirror the `/mcp` URLs shown in the address bar.
  *
  * List URLs: `/mcp` (market), `/mcp/team`, `/mcp/me`.
- * Detail URL: `/mcp/me/$id` (a private server).
+ * Detail URLs: `/mcp/me/$id` (private server), `/mcp/team/$id` (team server).
  * Filters: `?q=` (search) and `?category=` (market category).
  */
-export type EmbeddedMcpRoute = McpListRoute | { kind: 'mine'; serverId: string };
+export type EmbeddedMcpRoute = McpListRoute | McpDetailRoute;
+
+export interface McpDetailRoute {
+  kind: 'detail';
+  serverId: string;
+  /** Which list the detail page belongs to (drives the back link). */
+  listTab: 'team' | 'mine';
+}
 
 export interface McpListRoute {
   kind: 'list';
@@ -27,6 +34,11 @@ const DEFAULT_ROUTE: EmbeddedMcpRoute = {
 /** Address-bar path for a private MCP server, `/mcp/me/$id`. */
 export function mineMcpPath(serverId: string): string {
   return `/mcp/me/${encodeURIComponent(serverId)}`;
+}
+
+/** Address-bar path for a team (global) MCP server, `/mcp/team/$id`. */
+export function teamMcpPath(serverId: string): string {
+  return `/mcp/team/${encodeURIComponent(serverId)}`;
 }
 
 export function mcpListRoute(
@@ -77,7 +89,11 @@ export function parseMcpRoute(
   }
   if (segments[0] === 'me') {
     const serverId = segments.slice(1).join('/');
-    return serverId === '' ? null : { kind: 'mine', serverId };
+    return serverId === '' ? null : { kind: 'detail', serverId, listTab: 'mine' };
+  }
+  if (segments[0] === 'team') {
+    const serverId = segments.slice(1).join('/');
+    return serverId === '' ? null : { kind: 'detail', serverId, listTab: 'team' };
   }
   if (segments[0] === 'market' && segments.length === 1) {
     return listFromSearch('market', searchParams);
@@ -105,7 +121,9 @@ export function mcpListPath(route: Partial<Omit<McpListRoute, 'kind'>>): string 
 /** Canonical URL for an embedded MCP route, as shown in the address bar. */
 export function mcpRouteHref(route: EmbeddedMcpRoute): string {
   if (route.kind === 'list') return mcpListPath(route);
-  return mineMcpPath(route.serverId);
+  return route.listTab === 'team'
+    ? teamMcpPath(route.serverId)
+    : mineMcpPath(route.serverId);
 }
 
 /** Parse a URL path (with optional `?search`) into an embedded route. */

@@ -1,11 +1,4 @@
-import {
-  BadRequestException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-} from '@nestjs/common';
-import { lookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { McpServer as McpServerRow } from '@prisma/client';
 import type {
   McpMarketCategoryListResponse,
@@ -17,6 +10,7 @@ import type {
   McpToolInfo,
   McpToolPolicyEntry,
   McpTransport,
+  TeamInstaller,
 } from '@oteam/shared';
 import type { AgentMcpServerRef } from '../agents/adapters/agent-adapter';
 import type { RequestUser } from '../auth/current-user.decorator';
@@ -72,17 +66,69 @@ export class McpService {
       where: { scope: 'global' },
       orderBy: { name: 'asc' },
     });
-    const mine = await this.prisma.mcpServer.findMany({
-      where: { scope: 'user', ownerId: viewer.id },
-      select: { id: true, name: true },
-    });
+    const names = rows.map((row) => row.name);
+    const selfUserIds = [
+      ...new Set(
+        rows
+          .filter((row) => row.enabled && row.enabledFor)
+          .map((row) => row.enabledFor as string),
+      ),
+    ];
+    const [mine, installs, selfUsers] = await Promise.all([
+      this.prisma.mcpServer.findMany({
+        where: { scope: 'user', ownerId: viewer.id },
+        select: { id: true, name: true },
+      }),
+      names.length === 0
+        ? Promise.resolve([])
+        : this.prisma.mcpServer.findMany({
+            where: { scope: 'user', enabled: true, name: { in: names } },
+            select: {
+              name: true,
+              owner: { select: { id: true, name: true, avatar: true } },
+            },
+          }),
+      selfUserIds.length === 0
+        ? Promise.resolve([])
+        : this.prisma.user.findMany({
+            where: { id: { in: selfUserIds } },
+            select: { id: true, name: true, avatar: true },
+          }),
+    ]);
+    const userById = new Map(selfUsers.map((user) => [user.id, user]));
     const mineByName = new Map(mine.map((row) => [row.name, row.id]));
+    // Members who enabled their private copy, one entry per owner.
+    const installersByName = new Map<string, Map<string, TeamInstaller>>();
+    for (const install of installs) {
+      if (!install.owner) continue;
+      const owners = installersByName.get(install.name) ?? new Map<string, TeamInstaller>();
+      owners.set(install.owner.id, {
+        id: install.owner.id,
+        name: install.owner.name,
+        avatar: install.owner.avatar,
+      });
+      installersByName.set(install.name, owners);
+    }
+    // A creator's own "private enable" lives on the global row, not a copy.
+    for (const row of rows) {
+      if (!row.enabled || !row.enabledFor) continue;
+      const user = userById.get(row.enabledFor);
+      if (!user) continue;
+      const owners = installersByName.get(row.name) ?? new Map<string, TeamInstaller>();
+      owners.set(user.id, { id: user.id, name: user.name, avatar: user.avatar });
+      installersByName.set(row.name, owners);
+    }
     const query = (q ?? '').trim().toLowerCase();
     return rows
-      .map((row) => ({
-        ...this.toView(row, viewer),
-        myServerId: mineByName.get(row.name) ?? null,
-      }))
+      .map((row) => {
+        const installers = [...(installersByName.get(row.name)?.values() ?? [])];
+        return {
+          ...this.toView(row, viewer),
+          myServerId: mineByName.get(row.name) ?? null,
+          installCount: installers.length,
+          installers: installers.slice(0, 8),
+        };
+      })
       .filter(
         (view) =>
           query === '' ||
@@ -199,7 +245,7 @@ export class McpService {
       throw new ForbiddenException(this.i18n.t('auth.adminOnly'));
     }
     const name = this.normalizeName(dto.name);
-    const ownerId = scope === 'user' ? viewer.id : null;
+    const ownerId = viewer.id;
     await this.assertNameFree(scope, ownerId, name);
 
     const config = this.validateConfig(
@@ -212,8 +258,6 @@ export class McpService {
         headers: this.toStringRecord(dto.headers, 'headers'),
       },
     );
-    await this.assertNotPrivateUrl(config.url);
-
     const row = await this.prisma.mcpServer.create({
       data: {
         scope,
@@ -240,19 +284,30 @@ export class McpService {
   ): Promise<McpServerView> {
     const row = await this.requireManageable(viewer, id);
     const data: Record<string, unknown> = {};
+    const nextScope: McpScope = dto.scope ?? (row.scope as McpScope);
+    if (nextScope !== row.scope) {
+      if (row.scope === 'global') {
+        throw new BadRequestException(this.i18n.t('mcp.scopeDowngrade'));
+      }
+      // Private → team: keep the creator as owner and preserve a private enable.
+      await this.assertNameFree('global', null, row.name);
+      data.scope = 'global';
+      data.ownerId = row.ownerId ?? viewer.id;
+      if (row.enabled && row.enabledFor === null) data.enabledFor = data.ownerId;
+    }
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.enabled !== undefined) data.enabled = dto.enabled;
     if (dto.privateEnable !== undefined) {
-      data.enabledFor = row.scope === 'global' && dto.privateEnable ? viewer.id : null;
+      data.enabledFor = nextScope === 'global' && dto.privateEnable ? viewer.id : null;
     }
     const nextEnabled = dto.enabled ?? row.enabled;
     const nextEnabledFor =
       dto.privateEnable !== undefined
-        ? row.scope === 'global' && dto.privateEnable
+        ? nextScope === 'global' && dto.privateEnable
           ? viewer.id
           : null
-        : row.enabledFor;
-    if (row.scope === 'global' && nextEnabled && nextEnabledFor === null && !viewer.isAdmin) {
+        : (data.enabledFor as string | null | undefined) ?? row.enabledFor;
+    if (nextScope === 'global' && nextEnabled && nextEnabledFor === null && !viewer.isAdmin) {
       throw new ForbiddenException(this.i18n.t('auth.adminOnly'));
     }
     if (dto.toolPolicy !== undefined) {
@@ -281,7 +336,6 @@ export class McpService {
               : this.parseJson(row.headers, {}),
         },
       );
-      await this.assertNotPrivateUrl(config.url);
       data.transport = transport;
       data.command = config.command;
       data.args = JSON.stringify(config.args);
@@ -361,8 +415,7 @@ export class McpService {
   ): Promise<McpServerRow> {
     const row = await this.prisma.mcpServer.findUnique({ where: { id } });
     if (!row) throw new NotFoundException(this.i18n.t('mcp.notFound'));
-    const allowed =
-      viewer.isAdmin || (row.scope === 'user' && row.ownerId === viewer.id);
+    const allowed = viewer.isAdmin || row.ownerId === viewer.id;
     if (!allowed) throw new ForbiddenException(this.i18n.t('mcp.forbidden'));
     return row;
   }
@@ -372,10 +425,10 @@ export class McpService {
     ownerId: string | null,
     name: string,
   ): Promise<void> {
-    // SQLite unique indexes treat NULLs as distinct, so global names are
-    // checked here instead of relying on the database constraint.
+    // Global names stay unique across the whole team (creators differ because
+    // every row records its caller as owner); user names are per owner.
     const existing = await this.prisma.mcpServer.findFirst({
-      where: { scope, ownerId, name },
+      where: scope === 'global' ? { scope, name } : { scope, ownerId, name },
     });
     if (existing) {
       throw new BadRequestException(this.i18n.t('mcp.duplicateName', { name }));
@@ -450,26 +503,6 @@ export class McpService {
     return { ...config, url: url.toString(), command: '', args: [], env: {} };
   }
 
-  /**
-   * Basic SSRF guard for user-owned HTTP endpoints: reject private, loopback
-   * and link-local targets (literal or resolved). Admin globals are exempt —
-   * admins already control deployment-level settings.
-   */
-  private async assertNotPrivateUrl(url: string): Promise<void> {
-    if (!url) return;
-    const hostname = new URL(url).hostname.replace(/^\[|\]$/g, '');
-    const candidates = isIP(hostname)
-      ? [hostname]
-      : await lookup(hostname, { all: true })
-          .then((addresses) => addresses.map((entry) => entry.address))
-          .catch(() => {
-            throw this.invalidConfig(`cannot resolve host "${hostname}"`);
-          });
-    if (candidates.some((address) => isPrivateAddress(address))) {
-      throw new BadRequestException(this.i18n.t('mcp.urlDenied'));
-    }
-  }
-
   private normalizeToolPolicy(raw: Record<string, unknown>): Record<string, McpToolPolicyEntry> {
     const out: Record<string, McpToolPolicyEntry> = {};
     for (const [name, value] of Object.entries(raw)) {
@@ -515,28 +548,4 @@ export class McpService {
       updatedAt: row.updatedAt.toISOString(),
     };
   }
-}
-
-function isPrivateAddress(address: string): boolean {
-  const ip = address.toLowerCase();
-  if (ip.includes(':')) {
-    if (ip === '::1' || ip === '::') return true;
-    if (ip.startsWith('fe80') || ip.startsWith('fc') || ip.startsWith('fd')) return true;
-    const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (mapped) return isPrivateAddress(mapped[1]);
-    return false;
-  }
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
-  const [a, b] = parts;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    a >= 224
-  );
 }

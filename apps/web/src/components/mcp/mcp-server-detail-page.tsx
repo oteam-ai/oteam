@@ -1,10 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { McpServerView, User } from '@oteam/shared';
-import { Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Check, Loader2, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Button, buttonVariants } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -19,7 +20,7 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { SkillsPageHeader } from '@/components/skills/skills-page-header';
 import { McpLetterIcon } from './mcp-icon';
-import { mcpListPath } from './mcp-route';
+import { mcpListPath, mineMcpPath } from './mcp-route';
 import { McpSetupDialog } from './mcp-setup-dialog';
 import { McpToolsDialog } from './mcp-tools-dialog';
 
@@ -58,8 +59,36 @@ export function McpServerDetailPage({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const [addError, setAddError] = useState('');
+  /** The viewer's private copy of a global server, if any. */
+  const [myCopyId, setMyCopyId] = useState<string | null>(null);
+  /** Popup explaining why enabling is unavailable. */
+  const [enableBlock, setEnableBlock] = useState<'verify' | 'tool' | 'team' | null>(null);
 
   const canManage = server !== null && (me.isAdmin || server.ownerId === me.id);
+  const teamEnabled =
+    server !== null && server.scope === 'global' && server.enabled && server.enabledFor === null;
+  const enabledToolCount =
+    server === null
+      ? 0
+      : server.toolsCache.filter((tool) => server.toolPolicy[tool.name]?.enabled !== false).length;
+  /** Enabling requires a verified connection that keeps at least one tool. */
+  const canEnable = server !== null && server.verified && enabledToolCount > 0;
+  const enableOn = server !== null && canEnable && server.enabled;
+  /** Current segmented value (user-scope "on" means private to the owner). */
+  const enableMode: 'off' | 'private' | 'team' =
+    server === null || !server.enabled
+      ? 'off'
+      : server.scope === 'global' && server.enabledFor === null
+        ? 'team'
+        : 'private';
+  const teamOptionAllowed = server !== null && server.scope === 'global' && me.isAdmin;
+  /** Non-admin creators cannot change an admin's whole-team enable. */
+  const teamLockedForViewer =
+    server !== null &&
+    !me.isAdmin &&
+    server.scope === 'global' &&
+    server.enabled &&
+    server.enabledFor === null;
 
   useEffect(() => {
     if (!getToken()) {
@@ -79,8 +108,17 @@ export function McpServerDetailPage({
     setError('');
     api
       .mcpServer(serverId)
-      .then((row) => {
-        if (!cancelled) setServer(row);
+      .then(async (row) => {
+        if (cancelled) return;
+        setServer(row);
+        if (row.scope !== 'global') {
+          setMyCopyId(null);
+          return;
+        }
+        const mine = await api.mcpMine().catch(() => []);
+        if (!cancelled) {
+          setMyCopyId(mine.find((entry) => entry.name === row.name)?.id ?? null);
+        }
       })
       .catch(() => {
         if (!cancelled) {
@@ -101,8 +139,48 @@ export function McpServerDetailPage({
     return load();
   }, [ready, load, nonce]);
 
+  async function setEnableMode(mode: 'off' | 'private' | 'team'): Promise<void> {
+    if (server === null) return;
+    if (teamLockedForViewer) {
+      setEnableBlock('team');
+      return;
+    }
+    if (mode !== 'off' && !server.verified) {
+      setEnableBlock('verify');
+      return;
+    }
+    if (mode !== 'off' && enabledToolCount === 0) {
+      setEnableBlock('tool');
+      return;
+    }
+    setEnableBlock(null);
+    try {
+      const updated = await api.updateMcpServer(server.id, {
+        enabled: mode !== 'off',
+        privateEnable: mode === 'private',
+      });
+      setServer(updated);
+      notifyMcpUpdated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('settings.updateFailed'));
+    }
+  }
+
   async function toggleEnabled(): Promise<void> {
     if (server === null) return;
+    if (teamLockedForViewer) {
+      setEnableBlock('team');
+      return;
+    }
+    if (!server.verified) {
+      setEnableBlock('verify');
+      return;
+    }
+    if (enabledToolCount === 0) {
+      setEnableBlock('tool');
+      return;
+    }
+    setEnableBlock(null);
     try {
       const updated = await api.updateMcpServer(server.id, { enabled: !server.enabled });
       setServer(updated);
@@ -200,24 +278,93 @@ export function McpServerDetailPage({
                 ) : null}
               </div>
               {canManage ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={server.enabled}
-                  aria-label={t('settings.mcp.enabled')}
-                  onClick={() => void toggleEnabled()}
-                  className={cn(
-                    'relative mt-1 h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors',
-                    server.enabled ? 'bg-foreground' : 'bg-muted',
-                  )}
-                >
-                  <span
+                me.isAdmin || teamLockedForViewer ? (
+                  <div
+                    role="radiogroup"
+                    aria-label={t('settings.mcp.enabled')}
+                    className="mt-1 inline-flex shrink-0 items-center rounded-lg border-input [border-width:0.5px] p-0.5"
+                  >
+                    {(['off', 'private', 'team'] as const).map((mode) => {
+                      const locked =
+                        teamLockedForViewer || (mode === 'team' && !teamOptionAllowed);
+                      const active = enableMode === mode;
+                      const label =
+                        mode === 'off'
+                          ? t('settings.mcp.enableOff')
+                          : mode === 'private'
+                            ? t('settings.mcp.enablePrivate')
+                            : t('settings.mcp.enabledTeam');
+                      return (
+                        <button
+                          key={mode}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          aria-disabled={locked}
+                          title={
+                            teamLockedForViewer
+                              ? t('mcp.detail.teamLocked')
+                              : locked || mode === 'off'
+                                ? undefined
+                                : !server.verified
+                                  ? t('mcp.detail.testFirst')
+                                  : enabledToolCount === 0
+                                    ? t('mcp.detail.needTool')
+                                    : undefined
+                          }
+                          onClick={() => {
+                            if (teamLockedForViewer) {
+                              setEnableBlock('team');
+                              return;
+                            }
+                            if (!locked) void setEnableMode(mode);
+                          }}
+                          className={cn(
+                            'rounded-md px-2.5 py-1 text-xs transition-colors',
+                            locked
+                              ? 'cursor-not-allowed text-muted-foreground/50'
+                              : active
+                                ? 'cursor-pointer bg-[var(--oteam-nav-hover)] text-foreground'
+                                : 'cursor-pointer text-muted-foreground hover:text-foreground',
+                          )}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={enableOn}
+                    aria-label={t('settings.mcp.enabled')}
+                    aria-disabled={!canEnable}
+                    title={
+                      !server.verified
+                        ? t('mcp.detail.testFirst')
+                        : !canEnable
+                          ? t('mcp.detail.needTool')
+                          : undefined
+                    }
+                    onClick={() => void toggleEnabled()}
                     className={cn(
-                      'absolute left-0.5 top-0.5 size-4 rounded-full bg-background shadow transition-transform',
-                      server.enabled && 'translate-x-4',
+                      'relative mt-1 h-5 w-9 shrink-0 rounded-full transition-colors',
+                      !canEnable
+                        ? 'cursor-not-allowed bg-muted opacity-60'
+                        : enableOn
+                          ? 'cursor-pointer bg-foreground'
+                          : 'cursor-pointer bg-muted',
                     )}
-                  />
-                </button>
+                  >
+                    <span
+                      className={cn(
+                        'absolute left-0.5 top-0.5 size-4 rounded-full bg-background shadow transition-transform',
+                        enableOn && 'translate-x-4',
+                      )}
+                    />
+                  </button>
+                )
               ) : null}
             </section>
 
@@ -325,10 +472,20 @@ export function McpServerDetailPage({
                   </Button>
                 </>
               ) : server.scope === 'global' ? (
-                <Button type="button" variant="outline" disabled={adding} onClick={() => void addToMine()}>
-                  {adding ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-                  {adding ? t('mcp.team.adding') : t('mcp.team.addToMine')}
-                </Button>
+                teamEnabled ? null : myCopyId !== null ? (
+                  <Link
+                    href={mineMcpPath(myCopyId)}
+                    className={cn(buttonVariants({ variant: 'outline' }), 'inline-flex items-center gap-2')}
+                  >
+                    <Check className="size-4" />
+                    {t('mcp.market.installed')}
+                  </Link>
+                ) : (
+                  <Button type="button" variant="outline" disabled={adding} onClick={() => void addToMine()}>
+                    {adding ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+                    {adding ? t('mcp.team.adding') : t('mcp.team.addToMine')}
+                  </Button>
+                )
               ) : (
                 <span className="text-sm text-muted-foreground">{t('settings.mcp.readOnly')}</span>
               )}
@@ -385,6 +542,33 @@ export function McpServerDetailPage({
             >
               {t('settings.mcp.deleteConfirm', { name: server?.name ?? '' })}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={enableBlock !== null}
+        onOpenChange={(open) => {
+          if (!open) setEnableBlock(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('mcp.detail.blockedTitle')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">
+              {enableBlock === 'team'
+                ? t('mcp.detail.teamLocked')
+                : enableBlock === 'tool'
+                  ? t('mcp.detail.needTool')
+                  : t('mcp.detail.testFirst')}
+            </p>
+            <div className="flex justify-end">
+              <Button type="button" onClick={() => setEnableBlock(null)}>
+                {t('mcp.detail.gotIt')}
+              </Button>
+            </div>
           </div>
         </DialogContent>
       </Dialog>

@@ -310,7 +310,7 @@ export function McpPage({
     return (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {filteredTeam.map((item) => (
-          <McpTeamCard key={item.id} item={item} canManage={me.isAdmin} />
+          <McpTeamCard key={item.id} item={item} canManage={me.isAdmin || item.ownerId === me.id} />
         ))}
       </div>
     );
@@ -334,7 +334,7 @@ export function McpPage({
 
   return (
     <div className="min-h-dvh bg-background">
-      <SkillsPageHeader title={t('mcp.title')} subtitle={t('mcp.manage')} />
+      <SkillsPageHeader title={t('mcp.title')} subtitle={t('mcp.manage')} right={null} />
       <main className="mx-auto w-full max-w-6xl px-4 pb-16 pt-5 sm:px-6 sm:pt-6">
         {!ready ? (
           <div className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">

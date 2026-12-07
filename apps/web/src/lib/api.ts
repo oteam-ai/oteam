@@ -14,7 +14,7 @@ import type {
   McpMarketListResponse,
   McpServerView,
   McpTeamServerView,
-  McpTestResult,
+  McpTestStatus,
   Message,
   ModelDefinition,
   ModelProviderConfig,
@@ -53,20 +53,41 @@ export interface SkillPackagePreview {
   files: { relPath: string; bytes: number }[];
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  init: RequestInit = {},
+  networkRetries = 0,
+): Promise<T> {
   const token = getToken();
-  const res = await fetch(`${BASE}/api${path}`, {
-    ...init,
-    headers: {
-      ...(init.body instanceof FormData
-        ? {}
-        : { 'Content-Type': 'application/json' }),
-      'Accept-Language': acceptLanguage(),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init.headers ?? {}),
-    },
-    credentials: 'include',
-  });
+  const headers: Record<string, string> = {
+    ...(init.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+    'Accept-Language': acceptLanguage(),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...((init.headers as Record<string, string> | undefined) ?? {}),
+  };
+
+  let res: Response | undefined;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      res = await fetch(`${BASE}/api${path}`, {
+        ...init,
+        headers,
+        credentials: 'include',
+      });
+      break;
+    } catch (err) {
+      // Browsers surface dropped/reset connections as a TypeError
+      // ("NetworkError when attempting to fetch resource" in Firefox).
+      // Long MCP stdio tests are the most likely to be cut mid-flight.
+      if (attempt < networkRetries && err instanceof TypeError) {
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  if (!res) throw new Error('request failed (no response)');
 
   if (res.status === 204) {
     return undefined as T;
@@ -79,6 +100,27 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   const body = await res.text();
   return (body ? JSON.parse(body) : undefined) as T;
+}
+
+/**
+ * Polls a background MCP connection test until it finishes. Each poll is a
+ * short request, so transient network drops are tolerated instead of failing
+ * the whole test like one long request would.
+ */
+export async function pollMcpTest(id: string): Promise<void> {
+  const deadline = Date.now() + 180_000;
+  for (;;) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (Date.now() > deadline) throw new Error('MCP test timed out');
+    let status: McpTestStatus;
+    try {
+      status = await api.mcpTestStatus(id);
+    } catch {
+      continue;
+    }
+    if (status.state === 'ok') return;
+    if (status.state === 'error') throw new Error(status.message ?? 'MCP test failed');
+  }
 }
 
 export const api = {
@@ -190,6 +232,7 @@ export const api = {
   updateMcpServer: (
     id: string,
     data: {
+      scope?: 'global' | 'user';
       description?: string;
       transport?: 'stdio' | 'http';
       command?: string;
@@ -211,9 +254,13 @@ export const api = {
       method: 'DELETE',
     }),
   testMcpServer: (id: string) =>
-    request<McpTestResult>(`/mcp/servers/${encodeURIComponent(id)}/test`, {
-      method: 'POST',
-    }),
+    request<McpTestStatus>(
+      `/mcp/servers/${encodeURIComponent(id)}/test`,
+      { method: 'POST' },
+      1,
+    ),
+  mcpTestStatus: (id: string) =>
+    request<McpTestStatus>(`/mcp/servers/${encodeURIComponent(id)}/test`),
   mcpServer: (id: string) =>
     request<McpServerView>(`/mcp/servers/${encodeURIComponent(id)}`),
   mcpMine: () => request<McpServerView[]>('/mcp/mine'),

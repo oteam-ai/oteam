@@ -35,7 +35,11 @@ export function McpEmbedded({ me, onExit, initialRoute, listNonce }: McpEmbedded
   const [route, setRoute] = useState<EmbeddedMcpRoute>(initialRoute ?? mcpListRoute());
   const [listEpoch, setListEpoch] = useState(0);
   const listSnapshot = useRef<McpListRoute>(
-    initialRoute?.kind === 'list' ? initialRoute : mcpListRoute(),
+    initialRoute?.kind === 'list'
+      ? initialRoute
+      : initialRoute?.kind === 'detail'
+        ? mcpListRoute({ tab: initialRoute.listTab })
+        : mcpListRoute(),
   );
   if (route.kind === 'list') listSnapshot.current = route;
   const [listKey, setListKey] = useState(0);
@@ -149,7 +153,10 @@ export function McpEmbedded({ me, onExit, initialRoute, listNonce }: McpEmbedded
     navigate(next);
   }
 
-  const listHref = mcpListPath(listSnapshot.current);
+  const listHref =
+    route.kind === 'detail'
+      ? mcpListPath({ tab: route.listTab })
+      : mcpListPath(listSnapshot.current);
 
   return (
     <div ref={containerRef} className="min-h-dvh bg-background" onClickCapture={handleClickCapture}>
@@ -159,16 +166,20 @@ export function McpEmbedded({ me, onExit, initialRoute, listNonce }: McpEmbedded
           me={me}
           initialList={route.kind === 'list' ? route : listSnapshot.current}
           listEpoch={listEpoch}
-          onListChange={writeListUrl}
+          onListChange={(next) => {
+            // The hidden list also mounts while a detail page is shown; it
+            // must not overwrite the detail URL with a list URL.
+            if (route.kind === 'list') writeListUrl(next, 'push');
+          }}
           active={route.kind === 'list'}
         />
       </div>
-      {route.kind === 'mine' ? (
+      {route.kind === 'detail' ? (
         <McpServerDetailPage
           serverId={route.serverId}
           me={me}
           listHref={listHref}
-          onDeleted={() => navigate(mcpListRoute({ tab: 'mine' }))}
+          onDeleted={() => navigate(mcpListRoute({ tab: route.listTab }))}
         />
       ) : null}
     </div>

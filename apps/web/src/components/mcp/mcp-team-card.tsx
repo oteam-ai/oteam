@@ -9,8 +9,9 @@ import { notifyMcpUpdated } from '@/lib/mcp-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { errorMessage } from '@/components/skills/skills-format';
+import { InstallerAvatars } from '@/components/skills/installer-avatars';
 import { McpLetterIcon } from './mcp-icon';
-import { mineMcpPath } from './mcp-route';
+import { mineMcpPath, teamMcpPath } from './mcp-route';
 
 export interface McpTeamCardProps {
   item: McpTeamServerView;
@@ -25,6 +26,7 @@ export function McpTeamCard({ item, canManage, onAdded }: McpTeamCardProps): Rea
   const [adding, setAdding] = useState(false);
   const [addedId, setAddedId] = useState<string | null>(item.myServerId);
   const [error, setError] = useState('');
+  const teamEnabled = item.enabled && item.enabledFor === null;
 
   async function add(): Promise<void> {
     if (adding) return;
@@ -48,13 +50,15 @@ export function McpTeamCard({ item, canManage, onAdded }: McpTeamCardProps): Rea
         <McpLetterIcon name={item.name} seed={item.id} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
-            <Link href={mineMcpPath(item.id)} className="min-w-0 flex-1">
+            <Link href={teamMcpPath(item.id)} className="min-w-0 flex-1">
               <h2 className="truncate text-sm font-medium group-hover/card:underline">
                 {item.name}
               </h2>
             </Link>
             <span className="inline-flex shrink-0 items-center rounded-md border px-2 py-0.5 text-[11px] leading-none text-muted-foreground">
-              {t('mcp.team.badge')}
+              {item.transport === 'stdio'
+                ? t('settings.mcp.transportStdio')
+                : t('settings.mcp.transportHttp')}
             </span>
             <span
               className={cn(
@@ -64,7 +68,7 @@ export function McpTeamCard({ item, canManage, onAdded }: McpTeamCardProps): Rea
               title={item.verified ? t('settings.mcp.verified') : t('settings.mcp.unverified')}
             />
           </div>
-          <Link href={mineMcpPath(item.id)} className="block min-w-0">
+          <Link href={teamMcpPath(item.id)} className="block min-w-0">
             <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
               {item.description || t('settings.mcp.descriptionPlaceholder')}
             </p>
@@ -72,12 +76,21 @@ export function McpTeamCard({ item, canManage, onAdded }: McpTeamCardProps): Rea
         </div>
       </div>
 
-      <div className="mt-3 flex items-center justify-between">
-        <span className="rounded-md border px-1.5 py-0.5 text-[11px] leading-none text-muted-foreground">
-          {item.transport === 'stdio'
-            ? t('settings.mcp.transportStdio')
-            : t('settings.mcp.transportHttp')}
-        </span>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {teamEnabled ? (
+            <span className="min-w-0 truncate text-[11px] leading-none text-muted-foreground">
+              {t('settings.mcp.enabledTeam')}
+            </span>
+          ) : (
+            <>
+              <InstallerAvatars installers={item.installers} max={4} />
+              <span className="min-w-0 truncate text-[11px] leading-none text-muted-foreground">
+                {t('mcp.team.enabledBy', { count: item.installCount })}
+              </span>
+            </>
+          )}
+        </div>
         {addedId !== null ? (
           <Link
             href={mineMcpPath(addedId)}
@@ -88,12 +101,12 @@ export function McpTeamCard({ item, canManage, onAdded }: McpTeamCardProps): Rea
           </Link>
         ) : canManage ? (
           <Link
-            href={mineMcpPath(item.id)}
+            href={teamMcpPath(item.id)}
             className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[11px] leading-none text-muted-foreground transition-colors hover:bg-[#0F1115] hover:text-white group-hover/card:bg-[#0F1115] group-hover/card:text-white dark:group-hover/card:bg-[#F9FAFB] dark:group-hover/card:text-[#0F1115]"
           >
             {t('mcp.team.manage')}
           </Link>
-        ) : (
+        ) : teamEnabled ? null : (
           <button
             type="button"
             onClick={() => void add()}

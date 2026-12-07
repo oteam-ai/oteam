@@ -90,7 +90,12 @@ export class McpController {
   }
 
   @Post('servers/:id/test')
-  test(@CurrentUser() user: RequestUser, @Param('id') id: string) {
-    return this.mcpTest.test(user, id);
+  startTest(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.mcpTest.startTest(user, id);
+  }
+
+  @Get('servers/:id/test')
+  testStatus(@CurrentUser() user: RequestUser, @Param('id') id: string) {
+    return this.mcpTest.testStatus(user, id);
   }
 }

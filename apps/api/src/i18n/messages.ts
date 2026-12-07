@@ -131,7 +131,7 @@ export type MessageKey =
   | 'mcp.duplicateName'
   | 'mcp.invalidName'
   | 'mcp.invalidConfig'
-  | 'mcp.urlDenied'
+  | 'mcp.scopeDowngrade'
   | 'mcp.unsupported'
   | 'mcp.connectFailed'
   | 'mcp.testTimeout';
@@ -193,8 +193,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'mcp.invalidName':
       'name must start with a letter and contain only letters, digits, "-" or "_"',
     'mcp.invalidConfig': 'invalid MCP configuration: {message}',
-    'mcp.urlDenied':
-      'this URL points to a private or local network address and is not allowed',
+    'mcp.scopeDowngrade': 'a team MCP server cannot be changed back to private',
     'mcp.unsupported': 'the installed Pi SDK does not support MCP extensions',
     'mcp.connectFailed': 'MCP connection failed: {message}',
     'mcp.testTimeout': 'MCP connection test timed out',
@@ -331,7 +330,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'mcp.duplicateName': '已存在名为 "{name}" 的 MCP 服务器',
     'mcp.invalidName': '名称须以字母开头，仅包含字母、数字、"-" 或 "_"',
     'mcp.invalidConfig': 'MCP 配置无效：{message}',
-    'mcp.urlDenied': '该 URL 指向私网或本地网络地址，已被拒绝',
+    'mcp.scopeDowngrade': '团队 MCP 服务器不可改为私有',
     'mcp.unsupported': '当前安装的 Pi SDK 不支持 MCP 扩展',
     'mcp.connectFailed': 'MCP 连接失败：{message}',
     'mcp.testTimeout': 'MCP 连接测试超时',

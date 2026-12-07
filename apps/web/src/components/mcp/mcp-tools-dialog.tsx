@@ -11,7 +11,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { OteamMark } from '@/components/brand/oteam-mark';
-import { api } from '@/lib/api';
+import { api, pollMcpTest } from '@/lib/api';
 import { notifyMcpUpdated } from '@/lib/mcp-events';
 import { useI18n } from '@/i18n';
 
@@ -55,12 +55,15 @@ export function McpToolsDialog({
     setLoading(true);
     setError('');
     try {
-      const result = await api.testMcpServer(server.id);
-      setTools(result.tools);
+      await api.testMcpServer(server.id);
+      await pollMcpTest(server.id);
+      const fresh = await api.mcpServer(server.id);
+      const tools = fresh.toolsCache;
+      setTools(tools);
       setDisabled((prev) => {
         const next = new Set<string>();
         for (const name of prev) {
-          if (result.tools.some((tool) => tool.name === name)) next.add(name);
+          if (tools.some((tool) => tool.name === name)) next.add(name);
         }
         return next;
       });

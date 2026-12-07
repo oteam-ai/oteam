@@ -163,6 +163,13 @@ export interface McpTestResult {
   tools: McpToolInfo[];
 }
 
+/** Background connection-test state, polled by the UI (long stdio starts). */
+export interface McpTestStatus {
+  state: 'idle' | 'running' | 'ok' | 'error';
+  /** Human-readable failure reason when state === 'error'. */
+  message?: string;
+}
+
 /**
  * One credential/argument the user must supply when quick-installing a market
  * MCP server. Values are passed literally (no shell expansion).
@@ -231,6 +238,9 @@ export interface McpMarketCategoryListResponse {
  */
 export interface McpTeamServerView extends McpServerView {
   myServerId: string | null;
+  /** Members with an enabled private copy of this server. */
+  installCount: number;
+  installers: TeamInstaller[];
 }
 
 /** How widely an installed skill is visible. */

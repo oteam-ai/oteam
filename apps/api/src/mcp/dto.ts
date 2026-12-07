@@ -62,6 +62,10 @@ export class CreateMcpServerDto {
 
 export class UpdateMcpServerDto {
   @IsOptional()
+  @IsIn(['global', 'user'])
+  scope?: 'global' | 'user';
+
+  @IsOptional()
   @IsString()
   @MaxLength(500)
   description?: string;

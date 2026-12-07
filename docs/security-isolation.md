@@ -724,7 +724,7 @@ NODE_OPTIONS / LD_PRELOAD / PYTHONPATH
 - npx 解析：bwrap 内 `PATH` 追加 `/opt/oteam/node/bin`；npm 缓存落 userHome rw 挂载，跨 turn 持久。
 - **host 后端例外**：无沙箱后端（`host`）时与 bash 工具现状对齐，允许宿主 spawn 并打 audit 警告；`required` 模式下 provider 工厂已拒 host，fail-closed 由构造保证。
 
-**HTTP 出站边界**：Streamable HTTP 用宿主原生 transport 出站，与 LLM 调用同边界（宿主网络）。用户级 HTTP URL 做 SSRF 基础校验（拒私网/链路本地/环回/CGNAT/组播地址段，字面量 + DNS 解析）；管理员全局条目豁免。
+**HTTP 出站边界**：Streamable HTTP 用宿主原生 transport 出站，与 LLM 调用同边界（宿主网络）。默认不再校验目标地址：允许指向私网/本地网络的内网 MCP 服务（按产品需求放开），部署方需自行评估内网暴露风险。
 
 **配置值安全**：
 

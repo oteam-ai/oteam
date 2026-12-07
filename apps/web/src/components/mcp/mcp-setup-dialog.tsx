@@ -14,7 +14,7 @@ import {
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { api } from '@/lib/api';
+import { api, pollMcpTest } from '@/lib/api';
 import { notifyMcpUpdated } from '@/lib/mcp-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -25,6 +25,14 @@ const FIELD_LABEL =
 const FIELD_INPUT =
   'h-9 rounded-lg border-input [border-width:0.5px] text-xs text-foreground shadow-none placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:ring-0';
 const FIELD_AREA = cn(FIELD_INPUT, 'h-auto min-h-[72px]');
+
+/** Browsers surface dropped connections as TypeError with engine-specific text. */
+function isNetworkError(err: unknown): boolean {
+  return (
+    err instanceof TypeError ||
+    (err instanceof Error && /NetworkError|Failed to fetch|Load failed/i.test(err.message))
+  );
+}
 
 /** Card style shared by the visibility / transport radiogroups (matches knowledge). */
 function radioCardClass(active: boolean, locked: boolean): string {
@@ -209,7 +217,7 @@ export function McpSetupDialog({
   const editing = mode === 'edit' && server != null;
 
   const [scope, setScope] = useState<'global' | 'user'>(
-    editing ? server.scope : mode === 'add' ? 'global' : 'user',
+    editing ? server.scope : 'global',
   );
   const [name, setName] = useState(
     editing ? server.name : quick ? market.serverName : '',
@@ -242,7 +250,19 @@ export function McpSetupDialog({
         : 'off',
   );
   const teamAllowed = scope === 'global' && isAdmin;
-  const enableValue = enableMode === 'team' && !teamAllowed ? 'off' : enableMode;
+  // An admin enabled this server for the whole team: the creator cannot change it.
+  const teamLocked =
+    editing &&
+    !isAdmin &&
+    server.scope === 'global' &&
+    server.enabled &&
+    server.enabledFor === null;
+  const enableValue = teamLocked
+    ? 'team'
+    : enableMode === 'team' && !teamAllowed
+      ? 'off'
+      : enableMode;
+  const [enableLockedOpen, setEnableLockedOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -310,9 +330,9 @@ export function McpSetupDialog({
       const privateEnable = enableValue === 'private';
       const row = editing
         ? await api.updateMcpServer(server.id, {
+            ...(scope !== server.scope ? { scope } : {}),
             description: description.trim(),
-            enabled: enabledValue,
-            privateEnable,
+            ...(teamLocked ? {} : { enabled: enabledValue, privateEnable }),
             ...connection,
           })
         : await api.createMcpServer({
@@ -336,11 +356,15 @@ export function McpSetupDialog({
       setTesting(true);
       try {
         await api.testMcpServer(row.id);
+        await pollMcpTest(row.id);
+        const fresh = await api.mcpServer(row.id).catch(() => row);
         notifyMcpUpdated();
-        onSaved(row);
+        onSaved(fresh);
         onClose();
       } catch (err) {
-        setTestError(err instanceof Error ? err.message : t('mcp.setup.testFailed'));
+        setTestError(
+          isNetworkError(err) ? t('mcp.setup.networkInterrupted') : err instanceof Error ? err.message : t('mcp.setup.testFailed'),
+        );
         setTesting(false);
       }
     } catch (err) {
@@ -382,48 +406,50 @@ export function McpSetupDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
-          {mode === 'add' ? (
-            <div className="space-y-1.5">
-              <Label className={FIELD_LABEL}>{t('settings.mcp.scope')}</Label>
-              <div
-                className="grid grid-cols-2 gap-2"
-                role="radiogroup"
-                aria-label={t('settings.mcp.scope')}
-              >
-                {(['user', 'global'] as const).map((option) => {
-                  const active = scope === option;
-                  const locked = busy;
-                  const Icon = option === 'user' ? Lock : Users;
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      aria-disabled={locked}
-                      disabled={locked}
-                      onClick={() => changeScope(option)}
-                      className={radioCardClass(active, locked)}
-                    >
-                      <Icon className="mt-0.5 size-4 shrink-0" />
-                      <span className="min-w-0">
-                        <span className="block font-medium">
-                          {t(option === 'user' ? 'settings.mcp.scopeUser' : 'settings.mcp.scopeGlobal')}
-                        </span>
-                        <span className="mt-0.5 block text-xs text-muted-foreground">
-                          {t(
-                            option === 'user'
-                              ? 'settings.mcp.scopeUserHint'
-                              : 'settings.mcp.scopeGlobalHint',
-                          )}
-                        </span>
+          <div className="space-y-1.5">
+            <Label className={FIELD_LABEL}>{t('settings.mcp.scope')}</Label>
+            <div
+              className="grid grid-cols-2 gap-2"
+              role="radiogroup"
+              aria-label={t('settings.mcp.scope')}
+            >
+              {(['user', 'global'] as const).map((option) => {
+                const active = scope === option;
+                // A team server cannot be changed back to private.
+                const downgradeLocked = editing && server.scope === 'global' && option === 'user';
+                const locked = busy || downgradeLocked;
+                const Icon = option === 'user' ? Lock : Users;
+                return (
+                  <button
+                    key={option}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-disabled={locked}
+                    disabled={locked}
+                    onClick={() => changeScope(option)}
+                    className={radioCardClass(active, locked)}
+                  >
+                    <Icon className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block font-medium">
+                        {t(option === 'user' ? 'settings.mcp.scopeUser' : 'settings.mcp.scopeGlobal')}
                       </span>
-                    </button>
-                  );
-                })}
-              </div>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {t(
+                          option === 'user'
+                            ? downgradeLocked
+                              ? 'settings.mcp.scopePrivateLocked'
+                              : 'settings.mcp.scopeUserHint'
+                            : 'settings.mcp.scopeGlobalHint',
+                        )}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-          ) : null}
+          </div>
 
           {!editing ? (
             <div className="space-y-1.5">
@@ -576,7 +602,7 @@ export function McpSetupDialog({
               className="inline-flex items-center rounded-lg border-input [border-width:0.5px] p-0.5"
             >
               {(['off', 'private', 'team'] as const).map((mode) => {
-                const locked = mode === 'team' ? !teamAllowed : false;
+                const locked = teamLocked || (mode === 'team' ? !teamAllowed : false);
                 const active = enableValue === mode;
                 return (
                   <button
@@ -584,9 +610,15 @@ export function McpSetupDialog({
                     type="button"
                     role="radio"
                     aria-checked={active}
-                    aria-disabled={locked}
-                    disabled={locked || busy}
-                    onClick={() => setEnableMode(mode)}
+                    aria-disabled={locked || busy}
+                    disabled={!teamLocked && (locked || busy)}
+                    onClick={() => {
+                      if (teamLocked) {
+                        setEnableLockedOpen(true);
+                        return;
+                      }
+                      setEnableMode(mode);
+                    }}
                     className={cn(
                       'rounded-md px-2.5 py-1 text-xs transition-colors',
                       locked
@@ -666,6 +698,27 @@ export function McpSetupDialog({
           )}
         </div>
       </DialogContent>
+
+      <Dialog
+        open={enableLockedOpen}
+        onOpenChange={(open) => {
+          if (!open) setEnableLockedOpen(false);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('mcp.detail.blockedTitle')}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4">
+            <p className="text-sm text-muted-foreground">{t('mcp.detail.teamLocked')}</p>
+            <div className="flex justify-end">
+              <Button type="button" onClick={() => setEnableLockedOpen(false)}>
+                {t('mcp.detail.gotIt')}
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </Dialog>
   );
 }
