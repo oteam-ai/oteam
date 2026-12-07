@@ -141,6 +141,8 @@ export interface McpServerConfig {
   url: string;
   headers: Record<string, string>;
   enabled: boolean;
+  /** null = enabled for the whole team; a userId = enabled only for that user. */
+  enabledFor: string | null;
   toolPolicy: Record<string, McpToolPolicyEntry>;
   verified: boolean;
   toolsCache: McpToolInfo[];

@@ -181,6 +181,7 @@ export const api = {
     url?: string;
     headers?: Record<string, string>;
     enabled?: boolean;
+    privateEnable?: boolean;
   }) =>
     request<McpServerView>('/mcp/servers', {
       method: 'POST',
@@ -197,6 +198,7 @@ export const api = {
       url?: string;
       headers?: Record<string, string>;
       enabled?: boolean;
+      privateEnable?: boolean;
       toolPolicy?: Record<string, { enabled: boolean }>;
     },
   ) =>

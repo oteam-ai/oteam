@@ -192,7 +192,10 @@ export class McpService {
 
   async create(viewer: RequestUser, dto: CreateMcpServerDto): Promise<McpServerView> {
     const scope: McpScope = dto.scope ?? 'user';
-    if (scope === 'global' && !viewer.isAdmin) {
+    const privateEnable = dto.privateEnable === true;
+    const enabled = dto.enabled ?? false;
+    // Team-wide enable of a shared server is an admin action; private use is not.
+    if (scope === 'global' && enabled && !privateEnable && !viewer.isAdmin) {
       throw new ForbiddenException(this.i18n.t('auth.adminOnly'));
     }
     const name = this.normalizeName(dto.name);
@@ -209,7 +212,7 @@ export class McpService {
         headers: this.toStringRecord(dto.headers, 'headers'),
       },
     );
-    await this.assertNotPrivateUrl(config.url, scope);
+    await this.assertNotPrivateUrl(config.url);
 
     const row = await this.prisma.mcpServer.create({
       data: {
@@ -223,7 +226,8 @@ export class McpService {
         env: JSON.stringify(config.env),
         url: config.url,
         headers: JSON.stringify(config.headers),
-        enabled: dto.enabled ?? false,
+        enabled,
+        enabledFor: scope === 'global' && privateEnable ? viewer.id : null,
       },
     });
     return this.toView(row, viewer);
@@ -238,6 +242,19 @@ export class McpService {
     const data: Record<string, unknown> = {};
     if (dto.description !== undefined) data.description = dto.description;
     if (dto.enabled !== undefined) data.enabled = dto.enabled;
+    if (dto.privateEnable !== undefined) {
+      data.enabledFor = row.scope === 'global' && dto.privateEnable ? viewer.id : null;
+    }
+    const nextEnabled = dto.enabled ?? row.enabled;
+    const nextEnabledFor =
+      dto.privateEnable !== undefined
+        ? row.scope === 'global' && dto.privateEnable
+          ? viewer.id
+          : null
+        : row.enabledFor;
+    if (row.scope === 'global' && nextEnabled && nextEnabledFor === null && !viewer.isAdmin) {
+      throw new ForbiddenException(this.i18n.t('auth.adminOnly'));
+    }
     if (dto.toolPolicy !== undefined) {
       data.toolPolicy = JSON.stringify(this.normalizeToolPolicy(dto.toolPolicy));
     }
@@ -264,7 +281,7 @@ export class McpService {
               : this.parseJson(row.headers, {}),
         },
       );
-      await this.assertNotPrivateUrl(config.url, row.scope as McpScope);
+      await this.assertNotPrivateUrl(config.url);
       data.transport = transport;
       data.command = config.command;
       data.args = JSON.stringify(config.args);
@@ -301,13 +318,17 @@ export class McpService {
    * own entries; a personal entry shadows a global with the same name.
    */
   async resolveForTurn(userId: string): Promise<AgentMcpServerRef[]> {
-    const rows = await this.prisma.mcpServer.findMany({
-      where: {
-        enabled: true,
-        verified: true,
-        OR: [{ scope: 'global' }, { ownerId: userId }],
-      },
-    });
+    const rows = (
+      await this.prisma.mcpServer.findMany({
+        where: {
+          enabled: true,
+          verified: true,
+          OR: [{ scope: 'global' }, { ownerId: userId }],
+        },
+      })
+    ).filter(
+      (row) => row.scope !== 'global' || row.enabledFor === null || row.enabledFor === userId,
+    );
     const byName = new Map<string, McpServerRow>();
     for (const row of rows) {
       const existing = byName.get(row.name);
@@ -434,8 +455,8 @@ export class McpService {
    * and link-local targets (literal or resolved). Admin globals are exempt —
    * admins already control deployment-level settings.
    */
-  private async assertNotPrivateUrl(url: string, scope: McpScope): Promise<void> {
-    if (scope !== 'user' || !url) return;
+  private async assertNotPrivateUrl(url: string): Promise<void> {
+    if (!url) return;
     const hostname = new URL(url).hostname.replace(/^\[|\]$/g, '');
     const candidates = isIP(hostname)
       ? [hostname]
@@ -485,6 +506,7 @@ export class McpService {
       url: row.url,
       headers: canSeeSecrets ? headers : {},
       enabled: row.enabled,
+      enabledFor: row.enabledFor,
       toolPolicy: this.parseJson(row.toolPolicy, {}),
       verified: row.verified,
       toolsCache: this.parseJson<McpToolInfo[]>(row.toolsCache, []),

@@ -1,8 +1,8 @@
 'use client';
 
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { McpMarketEntry, McpServerView } from '@oteam/shared';
-import { ChevronDown, ExternalLink, Loader2 } from 'lucide-react';
+import { ChevronDown, ExternalLink, Globe, Loader2, Lock, SquareTerminal, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -12,6 +12,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { api } from '@/lib/api';
 import { notifyMcpUpdated } from '@/lib/mcp-events';
@@ -23,8 +24,130 @@ const FIELD_LABEL =
   'text-xs font-normal leading-none text-[#61666B] dark:text-muted-foreground';
 const FIELD_INPUT =
   'h-9 rounded-lg border-input [border-width:0.5px] text-xs text-foreground shadow-none placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:ring-0';
-const FIELD_AREA =
-  'min-h-[72px] rounded-lg border-input [border-width:0.5px] text-xs text-foreground shadow-none placeholder:text-muted-foreground/70 focus-visible:border-foreground/30 focus-visible:ring-0';
+const FIELD_AREA = cn(FIELD_INPUT, 'h-auto min-h-[72px]');
+
+/** Card style shared by the visibility / transport radiogroups (matches knowledge). */
+function radioCardClass(active: boolean, locked: boolean): string {
+  return cn(
+    'flex items-start gap-2.5 rounded-xl border-[0.5px] px-3 py-2.5 text-left text-sm transition-colors',
+    locked
+      ? 'cursor-not-allowed border-[#D9DCE1] bg-background opacity-60 dark:border-[#43454A]'
+      : 'cursor-pointer',
+    active
+      ? 'border-transparent bg-[var(--oteam-nav-hover)] text-foreground'
+      : locked
+        ? 'text-muted-foreground'
+        : 'border-[#D9DCE1] bg-background text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground dark:border-[#43454A]',
+  );
+}
+
+const TRANSPORT_OPTIONS = [
+  {
+    key: 'stdio',
+    Icon: SquareTerminal,
+    title: 'settings.mcp.transportStdio',
+    hint: 'settings.mcp.transportStdioHint',
+  },
+  {
+    key: 'http',
+    Icon: Globe,
+    title: 'settings.mcp.transportHttp',
+    hint: 'settings.mcp.transportHttpHint',
+  },
+] as const;
+
+interface TransportSelectProps {
+  value: 'stdio' | 'http';
+  onChange: (value: 'stdio' | 'http') => void;
+  disabled?: boolean;
+}
+
+/** Custom select keeping icon + title + subtitle in trigger and options. */
+function TransportSelect({ value, onChange, disabled }: TransportSelectProps): ReactElement {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: MouseEvent): void => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [open]);
+
+  const current = TRANSPORT_OPTIONS.find((option) => option.key === value) ?? TRANSPORT_OPTIONS[0];
+  const CurrentIcon = current.Icon;
+  return (
+    <div
+      ref={rootRef}
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') {
+          event.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        role="combobox"
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        aria-label={t('settings.mcp.transport')}
+        disabled={disabled}
+        onClick={() => setOpen((prev) => !prev)}
+        className={cn(FIELD_INPUT, 'flex h-auto w-full items-center gap-2.5 px-3 py-2 text-left')}
+      >
+        <CurrentIcon className="size-4 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-foreground">{t(current.title)}</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">{t(current.hint)}</span>
+        </span>
+        <ChevronDown
+          className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-180')}
+        />
+      </button>
+      {open ? (
+        <div
+          role="listbox"
+          aria-label={t('settings.mcp.transport')}
+          className="absolute left-0 right-0 top-full z-50 mt-1 rounded-lg border-input [border-width:0.5px] bg-background p-1 shadow-md"
+        >
+          {TRANSPORT_OPTIONS.map((option) => {
+            const Icon = option.Icon;
+            const active = option.key === value;
+            return (
+              <button
+                key={option.key}
+                type="button"
+                role="option"
+                aria-selected={active}
+                onClick={() => {
+                  onChange(option.key);
+                  setOpen(false);
+                }}
+                className={cn(
+                  'flex w-full items-start gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors',
+                  active
+                    ? 'bg-[var(--oteam-nav-hover)] text-foreground'
+                    : 'text-muted-foreground hover:bg-[var(--oteam-nav-hover)] hover:text-foreground',
+                )}
+              >
+                <Icon className="mt-0.5 size-4 shrink-0" />
+                <span className="min-w-0">
+                  <span className="block font-medium">{t(option.title)}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{t(option.hint)}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 /** args: one argument per line (preserves spaces within an argument). */
 function parseArgs(raw: string): string[] {
@@ -86,7 +209,7 @@ export function McpSetupDialog({
   const editing = mode === 'edit' && server != null;
 
   const [scope, setScope] = useState<'global' | 'user'>(
-    editing ? server.scope : isAdmin && mode === 'add' ? 'global' : 'user',
+    editing ? server.scope : mode === 'add' ? 'global' : 'user',
   );
   const [name, setName] = useState(
     editing ? server.name : quick ? market.serverName : '',
@@ -107,7 +230,19 @@ export function McpSetupDialog({
   const [env, setEnv] = useState(editing ? formatPairs(server.env) : '');
   const [headers, setHeaders] = useState(editing ? formatPairs(server.headers) : '');
   const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
-  const [enabled, setEnabled] = useState(editing ? server.enabled : quick);
+  const [enableMode, setEnableMode] = useState<'off' | 'private' | 'team'>(
+    editing
+      ? server.enabled
+        ? server.scope === 'global' && !server.enabledFor
+          ? 'team'
+          : 'private'
+        : 'off'
+      : quick
+        ? 'private'
+        : 'off',
+  );
+  const teamAllowed = scope === 'global' && isAdmin;
+  const enableValue = enableMode === 'team' && !teamAllowed ? 'off' : enableMode;
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -116,6 +251,11 @@ export function McpSetupDialog({
   const [created, setCreated] = useState<McpServerView | null>(null);
 
   const busy = saving || testing;
+
+  function changeScope(next: 'global' | 'user'): void {
+    setScope(next);
+    if (next !== 'global' && enableMode === 'team') setEnableMode('off');
+  }
 
   function setField(key: string, value: string): void {
     setFieldValues((prev) => ({ ...prev, [key]: value }));
@@ -166,17 +306,21 @@ export function McpSetupDialog({
         transport === 'stdio'
           ? { transport, command: command.trim(), args: parseArgs(args), env: envRecord }
           : { transport, url: url.trim(), headers: headerRecord };
+      const enabledValue = enableValue !== 'off';
+      const privateEnable = enableValue === 'private';
       const row = editing
         ? await api.updateMcpServer(server.id, {
             description: description.trim(),
-            enabled,
+            enabled: enabledValue,
+            privateEnable,
             ...connection,
           })
         : await api.createMcpServer({
             scope,
             name: trimmedName,
             description: description.trim(),
-            enabled,
+            enabled: enabledValue,
+            privateEnable,
             ...connection,
           });
       notifyMcpUpdated();
@@ -238,6 +382,49 @@ export function McpSetupDialog({
         </DialogHeader>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4">
+          {mode === 'add' ? (
+            <div className="space-y-1.5">
+              <Label className={FIELD_LABEL}>{t('settings.mcp.scope')}</Label>
+              <div
+                className="grid grid-cols-2 gap-2"
+                role="radiogroup"
+                aria-label={t('settings.mcp.scope')}
+              >
+                {(['user', 'global'] as const).map((option) => {
+                  const active = scope === option;
+                  const locked = busy;
+                  const Icon = option === 'user' ? Lock : Users;
+                  return (
+                    <button
+                      key={option}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-disabled={locked}
+                      disabled={locked}
+                      onClick={() => changeScope(option)}
+                      className={radioCardClass(active, locked)}
+                    >
+                      <Icon className="mt-0.5 size-4 shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block font-medium">
+                          {t(option === 'user' ? 'settings.mcp.scopeUser' : 'settings.mcp.scopeGlobal')}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-muted-foreground">
+                          {t(
+                            option === 'user'
+                              ? 'settings.mcp.scopeUserHint'
+                              : 'settings.mcp.scopeGlobalHint',
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           {!editing ? (
             <div className="space-y-1.5">
               <Label htmlFor="mcp-name" className={FIELD_LABEL}>
@@ -251,27 +438,6 @@ export function McpSetupDialog({
                 placeholder="playwright"
                 disabled={busy}
               />
-            </div>
-          ) : null}
-
-          {mode === 'add' && isAdmin ? (
-            <div className="space-y-1.5">
-              <Label htmlFor="mcp-scope" className={FIELD_LABEL}>
-                {t('settings.mcp.scope')}
-              </Label>
-              <div className="relative">
-                <select
-                  id="mcp-scope"
-                  value={scope}
-                  onChange={(event) => setScope(event.target.value as 'global' | 'user')}
-                  disabled={busy}
-                  className={cn(FIELD_INPUT, 'w-full cursor-pointer appearance-none pr-8')}
-                >
-                  <option value="global">{t('settings.mcp.scopeGlobal')}</option>
-                  <option value="user">{t('settings.mcp.scopeUser')}</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              </div>
             </div>
           ) : null}
 
@@ -316,22 +482,8 @@ export function McpSetupDialog({
           ) : null}
 
           <div className="space-y-1.5">
-            <Label htmlFor="mcp-transport" className={FIELD_LABEL}>
-              {t('settings.mcp.transport')}
-            </Label>
-            <div className="relative">
-              <select
-                id="mcp-transport"
-                value={transport}
-                onChange={(event) => setTransport(event.target.value as 'stdio' | 'http')}
-                disabled={busy}
-                className={cn(FIELD_INPUT, 'w-full cursor-pointer appearance-none pr-8')}
-              >
-                <option value="stdio">{t('settings.mcp.transportStdio')}</option>
-                <option value="http">{t('settings.mcp.transportHttp')}</option>
-              </select>
-              <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            </div>
+            <Label className={FIELD_LABEL}>{t('settings.mcp.transport')}</Label>
+            <TransportSelect value={transport} onChange={setTransport} disabled={busy} />
           </div>
 
           {transport === 'stdio' ? (
@@ -353,7 +505,7 @@ export function McpSetupDialog({
                 <Label htmlFor="mcp-args" className={FIELD_LABEL}>
                   {t('settings.mcp.args')}
                 </Label>
-                <textarea
+                <Textarea
                   id="mcp-args"
                   className={cn(FIELD_AREA, 'w-full resize-y p-2.5 font-mono')}
                   value={args}
@@ -368,7 +520,7 @@ export function McpSetupDialog({
                   <Label htmlFor="mcp-env" className={FIELD_LABEL}>
                     {t('settings.mcp.env')}
                   </Label>
-                  <textarea
+                  <Textarea
                     id="mcp-env"
                     className={cn(FIELD_AREA, 'w-full resize-y p-2.5 font-mono')}
                     value={env}
@@ -400,7 +552,7 @@ export function McpSetupDialog({
                   <Label htmlFor="mcp-headers" className={FIELD_LABEL}>
                     {t('settings.mcp.headers')}
                   </Label>
-                  <textarea
+                  <Textarea
                     id="mcp-headers"
                     className={cn(FIELD_AREA, 'w-full resize-y p-2.5 font-mono')}
                     value={headers}
@@ -414,29 +566,47 @@ export function McpSetupDialog({
             </>
           )}
 
-          <div className="flex items-center justify-between border-t pt-3">
+          <div className="flex items-center justify-between gap-3 pt-3">
             <span className="text-xs text-[#61666B] dark:text-muted-foreground">
               {t('settings.mcp.enabled')}
             </span>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={enabled}
+            <div
+              role="radiogroup"
               aria-label={t('settings.mcp.enabled')}
-              disabled={busy}
-              onClick={() => setEnabled((value) => !value)}
-              className={cn(
-                'relative h-5 w-9 cursor-pointer rounded-full transition-colors disabled:opacity-60',
-                enabled ? 'bg-foreground' : 'bg-muted',
-              )}
+              className="inline-flex items-center rounded-lg border-input [border-width:0.5px] p-0.5"
             >
-              <span
-                className={cn(
-                  'absolute left-0.5 top-0.5 size-4 rounded-full bg-background shadow transition-transform',
-                  enabled && 'translate-x-4',
-                )}
-              />
-            </button>
+              {(['off', 'private', 'team'] as const).map((mode) => {
+                const locked = mode === 'team' ? !teamAllowed : false;
+                const active = enableValue === mode;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    aria-disabled={locked}
+                    disabled={locked || busy}
+                    onClick={() => setEnableMode(mode)}
+                    className={cn(
+                      'rounded-md px-2.5 py-1 text-xs transition-colors',
+                      locked
+                        ? 'cursor-not-allowed text-muted-foreground/50'
+                        : active
+                          ? 'cursor-pointer bg-[var(--oteam-nav-hover)] text-foreground'
+                          : 'cursor-pointer text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {t(
+                      mode === 'off'
+                        ? 'settings.mcp.enableOff'
+                        : mode === 'private'
+                          ? 'settings.mcp.enablePrivate'
+                          : 'settings.mcp.enabledTeam',
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {quick && market.homepage ? (

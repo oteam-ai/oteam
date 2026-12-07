@@ -54,6 +54,10 @@ export class CreateMcpServerDto {
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  privateEnable?: boolean;
 }
 
 export class UpdateMcpServerDto {
@@ -94,6 +98,10 @@ export class UpdateMcpServerDto {
   @IsOptional()
   @IsBoolean()
   enabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  privateEnable?: boolean;
 
   @IsOptional()
   @IsObject()

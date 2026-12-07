@@ -144,6 +144,8 @@ model McpServer {
   /// JSON-encoded Record<string, string>; literal values only.
   headers     String   @default("{}")
   enabled     Boolean  @default(false)
+  /// null = enabled for the whole team; a userId = enabled only for that user.
+  enabledFor  String?
   /// JSON-encoded Record<toolName, { enabled: boolean }>; absent tools default to enabled.
   toolPolicy  String   @default("{}")
   verified    Boolean  @default(false)
