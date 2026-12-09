@@ -125,6 +125,13 @@ test('network is bridge only when policy.network is true', () => {
   assert.ok(pairIndex(on, '--network', 'bridge') >= 0);
 });
 
+test('host gateway alias is always present', () => {
+  for (const network of [false, true]) {
+    const args = buildDockerArgs(makePolicy({ network }), BUILD_OPTS);
+    assert.ok(args.includes('--add-host=host.docker.internal:host-gateway'));
+  }
+});
+
 test('-e is exactly the whitelist with HOME=/workspace', () => {
   const args = buildDockerArgs(makePolicy(), BUILD_OPTS);
   const env = {};

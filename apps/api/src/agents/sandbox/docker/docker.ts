@@ -54,6 +54,8 @@ export function buildDockerIsolationArgs(policy: SandboxPolicy, opts: DockerBuil
     '--init',
     '--name', opts.containerName,
     '--network', policy.network ? 'bridge' : 'none',
+    // Let sandboxed processes reach host services (e.g. the API) by name.
+    '--add-host=host.docker.internal:host-gateway',
     '--cap-drop', 'ALL',
     '--security-opt', 'no-new-privileges',
     '--read-only',
