@@ -552,10 +552,13 @@ export class McpService {
     return name;
   }
 
-  /** Avatars are plain http(s) URLs; data URIs are rejected. */
+  /** Avatars are local /mcp-avatars URIs or plain http(s) URLs; data URIs are rejected. */
   private normalizeAvatarUrl(raw?: string): string {
     const value = (raw ?? '').trim();
     if (value === '') return '';
+    if (value.startsWith('/mcp-avatars/')) {
+      return /^\/mcp-avatars\/[A-Za-z0-9._-]+$/.test(value) ? value : '';
+    }
     try {
       const url = new URL(value);
       if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
