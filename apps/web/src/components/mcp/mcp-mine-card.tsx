@@ -5,7 +5,7 @@ import Link from 'next/link';
 import type { McpServerView } from '@oteam/shared';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
-import { McpLetterIcon } from './mcp-icon';
+import { McpAvatar } from './mcp-icon';
 import { mineMcpPath } from './mcp-route';
 
 /** One private MCP server in the "My MCP" tab; opens its detail page. */
@@ -17,7 +17,7 @@ export function McpMineCard({ item }: { item: McpServerView }): ReactElement {
       className="flex min-h-[150px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20"
     >
       <div className="flex items-start gap-3">
-        <McpLetterIcon name={item.name} seed={item.id} />
+        <McpAvatar name={item.name} seed={item.id} avatarUrl={item.avatarUrl} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
             <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</h2>

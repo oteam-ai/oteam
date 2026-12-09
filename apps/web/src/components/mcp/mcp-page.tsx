@@ -101,8 +101,13 @@ export function McpPage({
 
   const [market, setMarket] = useState<McpMarketListResponse | null>(null);
   const [marketLoading, setMarketLoading] = useState(true);
+  const [marketLoadingMore, setMarketLoadingMore] = useState(false);
   const [marketError, setMarketError] = useState('');
   const [marketNonce, setMarketNonce] = useState(0);
+  const marketRef = useRef<McpMarketListResponse | null>(null);
+  const marketKeyRef = useRef('');
+  const marketLoadingMoreRef = useRef(false);
+  const marketGridRef = useRef<HTMLDivElement>(null);
 
   const [team, setTeam] = useState<McpTeamServerView[]>([]);
   const [teamLoading, setTeamLoading] = useState(true);
@@ -173,9 +178,17 @@ export function McpPage({
   }, []);
 
   useEffect(() => {
+    marketRef.current = market;
+  }, [market]);
+
+  useEffect(() => {
     if (!ready) return;
     let cancelled = false;
     const query = search.trim();
+    const key = `${query}|${category}|${marketNonce}`;
+    marketKeyRef.current = key;
+    marketLoadingMoreRef.current = false;
+    setMarketLoadingMore(false);
     setMarketLoading(true);
     setMarketError('');
     const timer = window.setTimeout(() => {
@@ -183,15 +196,18 @@ export function McpPage({
         .mcpMarket({
           q: query === '' ? undefined : query,
           category: category !== '' ? category : undefined,
+          page: 1,
         })
         .then((response) => {
-          if (!cancelled) setMarket(response);
+          if (!cancelled && marketKeyRef.current === key) setMarket(response);
         })
         .catch(() => {
-          if (!cancelled) setMarketError(t('mcp.market.loadFailed'));
+          if (!cancelled && marketKeyRef.current === key) {
+            setMarketError(t('mcp.market.loadFailed'));
+          }
         })
         .finally(() => {
-          if (!cancelled) setMarketLoading(false);
+          if (!cancelled && marketKeyRef.current === key) setMarketLoading(false);
         });
     }, 300);
     return () => {
@@ -199,6 +215,83 @@ export function McpPage({
       window.clearTimeout(timer);
     };
   }, [ready, search, category, marketNonce, t]);
+
+  const loadMoreMarket = useCallback(async (): Promise<void> => {
+    const current = marketRef.current;
+    const key = marketKeyRef.current;
+    if (current === null || !current.hasMore || marketLoadingMoreRef.current) return;
+    marketLoadingMoreRef.current = true;
+    setMarketLoadingMore(true);
+    try {
+      const query = search.trim();
+      const response = await api.mcpMarket({
+        q: query === '' ? undefined : query,
+        category: category !== '' ? category : undefined,
+        page: current.page + 1,
+      });
+      if (marketKeyRef.current !== key) return;
+      setMarket((prev) => {
+        if (prev === null || response.page !== prev.page + 1) return prev;
+        const seen = new Set(prev.items.map((item) => item.id));
+        return {
+          ...response,
+          items: [...prev.items, ...response.items.filter((item) => !seen.has(item.id))],
+        };
+      });
+    } catch {
+      // Keep the current page; the next scroll retries.
+    } finally {
+      marketLoadingMoreRef.current = false;
+      setMarketLoadingMore(false);
+    }
+  }, [search, category]);
+
+  // Load the next page once the market panel is scrolled to 80% of its range.
+  const marketIsNull = market === null;
+  useEffect(() => {
+    if (!ready || tab !== 'market') return;
+    const grid = marketGridRef.current;
+    if (grid === null) return;
+    let scroller: HTMLElement | null = null;
+    let parent = grid.parentElement;
+    while (parent !== null) {
+      const style = window.getComputedStyle(parent);
+      if (
+        parent.scrollHeight > parent.clientHeight + 1 &&
+        (style.overflowY === 'auto' || style.overflowY === 'scroll')
+      ) {
+        scroller = parent;
+        break;
+      }
+      parent = parent.parentElement;
+    }
+    const scrollTarget: HTMLElement | Window = scroller ?? window;
+    let frame = 0;
+    const onScroll = (): void => {
+      if (frame !== 0) return;
+      frame = window.requestAnimationFrame(() => {
+        frame = 0;
+        if (marketLoading) return;
+        const current = marketRef.current;
+        if (current === null || !current.hasMore) return;
+        const isWindow = scrollTarget === window;
+        const scrollTop = isWindow
+          ? window.scrollY || document.documentElement.scrollTop || 0
+          : (scrollTarget as HTMLElement).scrollTop;
+        const max = isWindow
+          ? document.documentElement.scrollHeight - window.innerHeight
+          : (scrollTarget as HTMLElement).scrollHeight -
+            (scrollTarget as HTMLElement).clientHeight;
+        if (max <= 0) return;
+        if (scrollTop / max >= 0.8) void loadMoreMarket();
+      });
+    };
+    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scrollTarget.removeEventListener('scroll', onScroll);
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+    };
+  }, [ready, tab, marketLoading, loadMoreMarket, marketIsNull]);
 
   useEffect(() => {
     if (!ready) return;
@@ -288,14 +381,28 @@ export function McpPage({
     }
     if (market.items.length === 0) return <StateBlock message={t('mcp.market.empty')} />;
     return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {market.items.map((item) => (
-          <McpMarketCard
-            key={item.id}
-            item={item}
-            onSetup={(entry) => setSetup({ mode: 'quick', market: entry })}
-          />
-        ))}
+      <div ref={marketGridRef}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          {market.items.map((item) => (
+            <McpMarketCard
+              key={item.id}
+              item={item}
+              onSetup={(entry) => setSetup({ mode: 'quick', market: entry })}
+            />
+          ))}
+        </div>
+        <div className="mt-4 flex min-h-6 items-center justify-center gap-2 text-xs text-muted-foreground">
+          {marketLoadingMore ? (
+            <>
+              <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+              {t('mcp.market.loadingMore')}
+            </>
+          ) : market.hasMore ? (
+            t('mcp.market.scrollMore')
+          ) : (
+            t('mcp.market.noMore')
+          )}
+        </div>
       </div>
     );
   }
@@ -405,6 +512,7 @@ export function McpPage({
                       )}
                     >
                       {item.name}
+                      <span className="ml-1 text-[10px] tabular-nums opacity-60">{item.count}</span>
                     </button>
                   ))}
                 </div>

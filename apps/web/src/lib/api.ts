@@ -216,6 +216,7 @@ export const api = {
     scope?: 'global' | 'user';
     name: string;
     description?: string;
+    avatarUrl?: string;
     transport: 'stdio' | 'http';
     command?: string;
     args?: string[];
@@ -234,6 +235,7 @@ export const api = {
     data: {
       scope?: 'global' | 'user';
       description?: string;
+      avatarUrl?: string;
       transport?: 'stdio' | 'http';
       command?: string;
       args?: string[];
@@ -273,12 +275,13 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ id }),
     }),
-  mcpMarket: (options?: { q?: string; category?: string }) => {
+  mcpMarket: (options?: { q?: string; category?: string; page?: number }) => {
     const params = new URLSearchParams();
     if (options?.q !== undefined && options.q !== '') params.set('q', options.q);
     if (options?.category !== undefined && options.category !== '') {
       params.set('category', options.category);
     }
+    if (options?.page !== undefined) params.set('page', String(options.page));
     const query = params.toString();
     return request<McpMarketListResponse>(`/mcp/market${query === '' ? '' : `?${query}`}`);
   },

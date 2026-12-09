@@ -134,6 +134,8 @@ export interface McpServerConfig {
   /** Normalized identifier ([a-z0-9_]); prefixes tool names as mcp__<name>__<tool>. */
   name: string;
   description: string;
+  /** Project logo or owner/brand avatar URL. */
+  avatarUrl: string;
   transport: McpTransport;
   command: string;
   args: string[];
@@ -197,12 +199,16 @@ export interface McpMarketEntry {
   id: string;
   /** Localized display name. */
   name: string;
+  /** Project logo or owner/brand avatar URL. */
+  avatarUrl: string | null;
   /** Normalized server name created on install ([a-z0-9_]). */
   serverName: string;
   /** Localized one-line description. */
   description: string;
-  /** Category key: browser | search | dev | data | productivity | cloud. */
+  /** Primary category key: official | browser | search | dev | data | productivity | cloud. */
   category: string;
+  /** Every category key this entry belongs to (an entry may have several). */
+  categories: string[];
   transport: McpTransport;
   command: string;
   args: string[];
@@ -220,12 +226,18 @@ export interface McpMarketEntry {
 export interface McpMarketListResponse {
   items: McpMarketEntry[];
   total: number;
+  /** 1-based page number that produced `items`. */
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
 }
 
 /** One first-level MCP market category (localized name). */
 export interface McpMarketCategory {
   key: string;
   name: string;
+  /** Number of catalog entries in this category. */
+  count: number;
 }
 
 export interface McpMarketCategoryListResponse {

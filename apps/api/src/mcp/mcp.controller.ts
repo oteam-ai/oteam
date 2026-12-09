@@ -34,7 +34,11 @@ export class McpController {
   /** Curated popular MCP servers (static routes declared before `servers/:id`). */
   @Get('market')
   market(@CurrentUser() user: RequestUser, @Query() query: McpMarketQueryDto) {
-    return this.mcp.market(user, { q: query.q, category: query.category });
+    return this.mcp.market(user, {
+      q: query.q,
+      category: query.category,
+      page: query.page,
+    });
   }
 
   @Get('market/categories')

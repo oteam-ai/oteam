@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { Plug } from 'lucide-react';
 import { letterInitial, letterMarkColor } from '@/components/skills/skill-letter-icon';
 import { cn } from '@/lib/utils';
@@ -34,5 +34,40 @@ export function McpLetterIcon({
     >
       {letterInitial(name)}
     </span>
+  );
+}
+
+/** Project/brand avatar with a letter-mark fallback and no chrome once loaded. */
+export function McpAvatar({
+  name,
+  seed,
+  avatarUrl,
+  className,
+}: {
+  name: string;
+  seed?: string;
+  avatarUrl?: string | null;
+  className?: string;
+}): ReactElement {
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  if (avatarUrl === undefined || avatarUrl === null || avatarUrl === '' || failed) {
+    return <McpLetterIcon name={name} seed={seed} className={className} />;
+  }
+  return (
+    <img
+      src={avatarUrl}
+      alt=""
+      aria-hidden="true"
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onLoad={() => setLoaded(true)}
+      onError={() => setFailed(true)}
+      className={cn(
+        'shrink-0 rounded-lg object-contain transition-colors',
+        loaded ? '' : 'bg-neutral-400 dark:bg-neutral-600',
+        className ?? 'size-9',
+      )}
+    />
   );
 }

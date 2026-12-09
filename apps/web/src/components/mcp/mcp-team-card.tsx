@@ -10,7 +10,7 @@ import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { errorMessage } from '@/components/skills/skills-format';
 import { InstallerAvatars } from '@/components/skills/installer-avatars';
-import { McpLetterIcon } from './mcp-icon';
+import { McpAvatar } from './mcp-icon';
 import { mineMcpPath, teamMcpPath } from './mcp-route';
 
 export interface McpTeamCardProps {
@@ -47,7 +47,7 @@ export function McpTeamCard({ item, canManage, onAdded }: McpTeamCardProps): Rea
   return (
     <article className="group/card flex min-h-[150px] flex-col rounded-2xl border bg-card p-4 transition-colors hover:border-foreground/20">
       <div className="flex flex-1 items-start gap-3">
-        <McpLetterIcon name={item.name} seed={item.id} />
+        <McpAvatar name={item.name} seed={item.id} avatarUrl={item.avatarUrl} />
         <div className="min-w-0 flex-1">
           <div className="flex items-start gap-2">
             <Link href={teamMcpPath(item.id)} className="min-w-0 flex-1">

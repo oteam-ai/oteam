@@ -1,12 +1,15 @@
+import { Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsObject,
   IsOptional,
   IsString,
   MaxLength,
+  Min,
 } from 'class-validator';
 
 export class CreateMcpServerDto {
@@ -22,6 +25,11 @@ export class CreateMcpServerDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  avatarUrl?: string;
 
   @IsIn(['stdio', 'http'])
   transport!: 'stdio' | 'http';
@@ -69,6 +77,11 @@ export class UpdateMcpServerDto {
   @IsString()
   @MaxLength(500)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1000)
+  avatarUrl?: string;
 
   @IsOptional()
   @IsIn(['stdio', 'http'])
@@ -123,6 +136,12 @@ export class McpMarketQueryDto {
   @IsString()
   @MaxLength(64)
   category?: string;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  page?: number;
 }
 
 /** Query for the team (global) MCP list. */

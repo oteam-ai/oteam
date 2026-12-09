@@ -6,7 +6,7 @@ import type { McpMarketEntry } from '@oteam/shared';
 import { Check, Settings2, Star } from 'lucide-react';
 import { useI18n } from '@/i18n';
 import { formatInstallCount } from '@/components/skills/skills-format';
-import { McpLetterIcon } from './mcp-icon';
+import { McpAvatar } from './mcp-icon';
 import { mineMcpPath } from './mcp-route';
 
 export interface McpMarketCardProps {
@@ -31,7 +31,7 @@ export function McpMarketCard({ item, onSetup }: McpMarketCardProps): ReactEleme
         onClick={() => onSetup(item)}
         className="flex flex-1 cursor-pointer items-start gap-3 text-left"
       >
-        <McpLetterIcon name={item.name} seed={item.id} />
+        <McpAvatar name={item.name} seed={item.id} avatarUrl={item.avatarUrl} />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-medium group-hover/card:underline">
             {item.name}

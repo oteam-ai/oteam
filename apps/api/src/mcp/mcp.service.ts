@@ -1,8 +1,13 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
-import type { McpServer as McpServerRow } from '@prisma/client';
+import type {
+  McpMarketServer as McpMarketServerRow,
+  McpServer as McpServerRow,
+  Prisma,
+} from '@prisma/client';
 import type {
   McpMarketCategoryListResponse,
   McpMarketEntry,
+  McpMarketFieldSpec,
   McpMarketListResponse,
   McpScope,
   McpServerView,
@@ -17,15 +22,35 @@ import type { RequestUser } from '../auth/current-user.decorator';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateMcpServerDto, UpdateMcpServerDto } from './dto';
-import {
-  MCP_CATALOG,
-  MCP_CATEGORIES,
-  type CatalogMcp,
-} from './market/mcp-market.catalog';
 
 const NAME_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 const ENV_KEY_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const HEADER_KEY_PATTERN = /^[A-Za-z0-9-]+$/;
+
+export const MCP_MARKET_PAGE_SIZE = 30;
+
+const CATEGORY_KEY_BY_ID: Record<number, string> = {
+  1: 'official',
+  2: 'browser',
+  3: 'search',
+  4: 'dev',
+  5: 'data',
+  6: 'productivity',
+  7: 'cloud',
+};
+const CATEGORY_ID_BY_KEY = new Map(
+  Object.entries(CATEGORY_KEY_BY_ID).map(([id, key]) => [key, Number(id)]),
+);
+
+interface MarketFieldRow {
+  key: string;
+  label?: { en?: string; zh?: string };
+  hint?: { en?: string; zh?: string };
+  placeholder?: string;
+  in?: string;
+  required?: boolean;
+  secret?: boolean;
+}
 
 @Injectable()
 export class McpService {
@@ -155,6 +180,7 @@ export class McpService {
         ownerId: viewer.id,
         name: row.name,
         description: row.description,
+        avatarUrl: row.avatarUrl,
         transport: row.transport,
         command: row.command,
         args: row.args,
@@ -167,73 +193,154 @@ export class McpService {
     return this.toView(created, viewer);
   }
 
-  /** Curated popular MCP servers ("MCP market" tab), localized + ranked. */
+  /** Curated MCP servers ("MCP market" tab), localized, filtered and paged. */
   async market(
     viewer: RequestUser,
-    options: { q?: string; category?: string } = {},
+    options: { q?: string; category?: string; page?: number } = {},
   ): Promise<McpMarketListResponse> {
     const locale = this.i18n.locale();
-    const mine = await this.prisma.mcpServer.findMany({
-      where: { scope: 'user', ownerId: viewer.id },
-      select: { id: true, name: true },
-    });
+    const query = (options.q ?? '').trim();
+    const categoryKey = (options.category ?? '').trim();
+    const requestedPage = Math.max(1, Math.floor(options.page ?? 1));
+    const pageSize = MCP_MARKET_PAGE_SIZE;
+
+    const categoryId = categoryKey === '' ? null : CATEGORY_ID_BY_KEY.get(categoryKey);
+    if (categoryKey !== '' && categoryId === undefined) {
+      return { items: [], total: 0, page: requestedPage, pageSize, hasMore: false };
+    }
+
+    const where: Prisma.McpMarketServerWhereInput = {};
+    if (categoryId !== null) where.categoryIds = { contains: String(categoryId) };
+    if (query !== '') {
+      where.OR = [
+        { name: { contains: query } },
+        { description: { contains: query } },
+        { descriptionZh: { contains: query } },
+        { repo: { contains: query } },
+        { tags: { contains: query } },
+      ];
+    }
+
+    const [total, rows, mine] = await Promise.all([
+      this.prisma.mcpMarketServer.count({ where }),
+      this.prisma.mcpMarketServer.findMany({
+        where,
+        orderBy: [{ stars: 'desc' }, { id: 'asc' }],
+        skip: (requestedPage - 1) * pageSize,
+        take: pageSize,
+      }),
+      this.prisma.mcpServer.findMany({
+        where: { scope: 'user', ownerId: viewer.id },
+        select: { id: true, name: true },
+      }),
+    ]);
     const mineByName = new Map(mine.map((row) => [row.name, row.id]));
-    const query = (options.q ?? '').trim().toLowerCase();
-    const category = (options.category ?? '').trim();
-    const items = MCP_CATALOG.map((entry) => this.toMarketEntry(entry, locale, mineByName))
-      .filter((entry) => category === '' || entry.category === category)
-      .filter(
-        (entry) =>
-          query === '' ||
-          entry.name.toLowerCase().includes(query) ||
-          entry.description.toLowerCase().includes(query) ||
-          entry.serverName.toLowerCase().includes(query) ||
-          entry.tags.some((tag) => tag.toLowerCase().includes(query)),
-      )
-      .sort((a, b) => b.stars - a.stars);
-    return { items, total: items.length };
+    const names = await this.marketServerNames();
+    const items = rows.map((row) =>
+      this.toMarketEntry(row, locale, mineByName, names.get(row.id) ?? `mcp_${row.id}`),
+    );
+    return {
+      items,
+      total,
+      page: requestedPage,
+      pageSize,
+      hasMore: requestedPage * pageSize < total,
+    };
   }
 
-  marketCategories(): McpMarketCategoryListResponse {
+  async marketCategories(): Promise<McpMarketCategoryListResponse> {
     const locale = this.i18n.locale();
+    const rows = await this.prisma.mcpMarketCategory.findMany({
+      orderBy: { sortOrder: 'asc' },
+    });
     return {
-      items: MCP_CATEGORIES.map((category) => ({
-        key: category.key,
-        name: category.name[locale],
+      items: rows.map((row) => ({
+        key: CATEGORY_KEY_BY_ID[row.id] ?? String(row.id),
+        name: locale === 'zh' ? row.nameZh : row.nameEn,
+        count: row.mcpCount,
       })),
     };
+  }
+
+  private marketServerNamesCache: Map<number, string> | null = null;
+
+  /** Stable [a-z0-9_] server names for catalog entries, unique per catalog. */
+  private async marketServerNames(): Promise<Map<number, string>> {
+    if (this.marketServerNamesCache !== null) return this.marketServerNamesCache;
+    const rows = await this.prisma.mcpMarketServer.findMany({
+      select: { id: true, nameKey: true },
+      orderBy: { id: 'asc' },
+    });
+    const used = new Set<string>();
+    const names = new Map<number, string>();
+    for (const row of rows) {
+      let base = row.nameKey
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      if (!/^[a-z]/.test(base)) base = `mcp_${base}`;
+      base = base.slice(0, 48).replace(/_+$/g, '') || `mcp_${row.id}`;
+      const name = used.has(base) ? `${base}_${row.id}` : base;
+      used.add(name);
+      names.set(row.id, name);
+    }
+    this.marketServerNamesCache = names;
+    return names;
   }
 
   private toMarketEntry(
-    entry: CatalogMcp,
+    row: McpMarketServerRow,
     locale: 'zh' | 'en',
     mineByName: Map<string, string>,
+    serverName: string,
   ): McpMarketEntry {
-    const serverName = entry.id.replace(/-/g, '_');
+    const categories = row.categoryIds
+      .split(',')
+      .map((id) => CATEGORY_KEY_BY_ID[Number(id)])
+      .filter((key): key is string => key !== undefined);
+    const rawDescription =
+      locale === 'zh'
+        ? row.descriptionZh || row.description
+        : row.description || row.descriptionZh;
+    const description = rawDescription.replace(/^[-–—]\s*/, '').trim();
+    const transport: McpTransport = row.transport === 'http' ? 'http' : 'stdio';
+    const args = this.parseJson<unknown[]>(row.args, []).filter(
+      (arg): arg is string => typeof arg === 'string',
+    );
     return {
-      id: entry.id,
-      name: entry.name[locale],
+      id: String(row.id),
+      name: row.name,
+      avatarUrl: row.avatarUrl === '' ? null : row.avatarUrl,
       serverName,
-      description: entry.description[locale],
-      category: entry.category,
-      transport: entry.transport,
-      command: entry.command,
-      args: entry.args,
-      url: entry.url,
-      fields: entry.fields.map((field) => ({
-        key: field.key,
-        label: field.label[locale],
-        hint: field.hint[locale],
-        placeholder: field.placeholder,
-        in: field.in,
-        required: field.required,
-        secret: field.secret,
-      })),
-      stars: entry.stars,
-      homepage: entry.homepage,
-      tags: entry.tags,
+      description,
+      category: categories[0] ?? 'productivity',
+      categories,
+      transport,
+      command: row.command,
+      args,
+      url: row.remoteUrl,
+      fields: this.toMarketFields(row.fields, locale),
+      stars: row.stars,
+      homepage: row.url === '' ? null : row.url,
+      tags: row.tags === '' ? [] : row.tags.split(',').filter((tag) => tag !== ''),
       myServerId: mineByName.get(serverName) ?? null,
     };
+  }
+
+  private toMarketFields(raw: string, locale: 'zh' | 'en'): McpMarketFieldSpec[] {
+    const fields = this.parseJson<MarketFieldRow[]>(raw, []);
+    if (!Array.isArray(fields)) return [];
+    return fields
+      .filter((field) => typeof field?.key === 'string' && field.key !== '')
+      .map((field) => ({
+        key: field.key,
+        label: field.label?.[locale] ?? field.label?.en ?? field.key,
+        hint: field.hint?.[locale] ?? field.hint?.en ?? '',
+        placeholder: field.placeholder ?? '',
+        in: field.in === 'header' ? 'header' : 'env',
+        required: field.required !== false,
+        secret: field.secret === true,
+      }));
   }
 
   async create(viewer: RequestUser, dto: CreateMcpServerDto): Promise<McpServerView> {
@@ -264,6 +371,7 @@ export class McpService {
         ownerId,
         name,
         description: dto.description ?? '',
+        avatarUrl: this.normalizeAvatarUrl(dto.avatarUrl),
         transport: dto.transport,
         command: config.command,
         args: JSON.stringify(config.args),
@@ -296,6 +404,7 @@ export class McpService {
       if (row.enabled && row.enabledFor === null) data.enabledFor = data.ownerId;
     }
     if (dto.description !== undefined) data.description = dto.description;
+    if (dto.avatarUrl !== undefined) data.avatarUrl = this.normalizeAvatarUrl(dto.avatarUrl);
     if (dto.enabled !== undefined) data.enabled = dto.enabled;
     if (dto.privateEnable !== undefined) {
       data.enabledFor = nextScope === 'global' && dto.privateEnable ? viewer.id : null;
@@ -443,6 +552,19 @@ export class McpService {
     return name;
   }
 
+  /** Avatars are plain http(s) URLs; data URIs are rejected. */
+  private normalizeAvatarUrl(raw?: string): string {
+    const value = (raw ?? '').trim();
+    if (value === '') return '';
+    try {
+      const url = new URL(value);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+      return url.toString();
+    } catch {
+      return '';
+    }
+  }
+
   private invalidConfig(message: string): BadRequestException {
     return new BadRequestException(this.i18n.t('mcp.invalidConfig', { message }));
   }
@@ -532,6 +654,7 @@ export class McpService {
       ownerId: row.ownerId,
       name: row.name,
       description: row.description,
+      avatarUrl: row.avatarUrl,
       transport: row.transport as McpTransport,
       command: row.command,
       args: this.parseJson<string[]>(row.args, []),

@@ -19,7 +19,7 @@ import { notifyMcpUpdated } from '@/lib/mcp-events';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { SkillsPageHeader } from '@/components/skills/skills-page-header';
-import { McpLetterIcon } from './mcp-icon';
+import { McpAvatar } from './mcp-icon';
 import { mcpListPath, mineMcpPath } from './mcp-route';
 import { McpSetupDialog } from './mcp-setup-dialog';
 import { McpToolsDialog } from './mcp-tools-dialog';
@@ -247,7 +247,7 @@ export function McpServerDetailPage({
         ) : (
           <div className="space-y-5">
             <section className="flex items-start gap-4 rounded-2xl border bg-card p-5">
-              <McpLetterIcon name={server.name} seed={server.id} className="size-12 text-base" />
+              <McpAvatar name={server.name} seed={server.id} avatarUrl={server.avatarUrl} className="size-12 text-base" />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="min-w-0 truncate text-lg font-semibold">{server.name}</h1>

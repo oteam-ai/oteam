@@ -133,6 +133,8 @@ model McpServer {
   /// Normalized identifier ([a-z0-9_]); prefixes tool names as mcp__<name>__<tool>.
   name        String
   description String   @default("")
+  /// Project logo or owner/brand avatar URL (never base64).
+  avatarUrl   String   @default("")
   /// "stdio" or "http".
   transport   String   @default("http")
   command     String   @default("")
@@ -405,4 +407,48 @@ model UsageReservation {
   periodStart DateTime
   createdAt   DateTime @default(now())
   expiresAt   DateTime
+}
+
+/// Read-only MCP market classification, seeded from resources/mcp-market.db.
+model McpMarketCategory {
+  id        Int    @id
+  nameZh    String @map("name_zh")
+  nameEn    String @map("name_en")
+  sortOrder Int    @default(0) @map("sort_order")
+  mcpCount  Int    @default(0) @map("mcp_count")
+
+  @@map("mcp_categories")
+}
+
+/// Read-only MCP market catalog entry, seeded from resources/mcp-market.db.
+model McpMarketServer {
+  id             Int    @id
+  name           String
+  nameKey        String @unique @map("name_key")
+  repo           String
+  url            String
+  description    String @default("")
+  descriptionZh  String @default("") @map("description_zh")
+  stars          Int    @default(0)
+  transport      String @default("stdio")
+  command        String @default("")
+  /// JSON-encoded string[] of launch arguments.
+  args           String @default("[]")
+  /// Streamable HTTP endpoint for remote servers.
+  remoteUrl      String @default("") @map("remote_url")
+  /// JSON-encoded credential field specs for the quick-setup dialog.
+  fields         String @default("[]")
+  /// Project logo or owner/brand avatar URL (never base64).
+  avatarUrl      String @default("") @map("avatar_url")
+  sources        String @default("")
+  alternateRepos String @default("") @map("alternate_repos")
+  alternateUrls  String @default("") @map("alternate_urls")
+  updatedAt      String @default("") @map("updated_at")
+  isOfficial     Int    @default(0) @map("is_official")
+  isArchived     Int    @default(0) @map("is_archived")
+  tags           String @default("")
+  categoryIds    String @default("") @map("category_ids")
+
+  @@index([stars])
+  @@map("mcp_servers")
 }

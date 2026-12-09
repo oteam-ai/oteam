@@ -339,6 +339,7 @@ export function McpSetupDialog({
             scope,
             name: trimmedName,
             description: description.trim(),
+            avatarUrl: quick ? (market?.avatarUrl ?? undefined) : undefined,
             enabled: enabledValue,
             privateEnable,
             ...connection,

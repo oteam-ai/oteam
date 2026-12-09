@@ -15,3 +15,10 @@ mkdirSync(fontTarget, { recursive: true });
 for (const name of ['WenQuanYiMicroHei.ttc', 'LICENSE.txt']) {
   copyFileSync(join(source, 'fonts', name), join(fontTarget, name));
 }
+
+const marketDb = join(apiRoot, 'resources', 'mcp-market.db');
+if (existsSync(marketDb)) {
+  const marketTarget = join(apiRoot, 'dist', 'resources', 'mcp-market.db');
+  mkdirSync(dirname(marketTarget), { recursive: true });
+  copyFileSync(marketDb, marketTarget);
+}
