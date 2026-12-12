@@ -126,3 +126,18 @@ export function ensureUserCommand({ pkgRoot, version, home }) {
     rcChanged,
   };
 }
+
+export function announceCommandSetup(setup) {
+  if (!setup || setup.skipped) return;
+  if (!setup.wrapperChanged && !setup.rcChanged) return;
+  process.stdout.write(`[oteam] 已创建命令：${setup.wrapper}\n`);
+  if (setup.rcFile && setup.rcChanged) {
+    process.stdout.write(
+      `[oteam] 已将 ${setup.binDir} 加入 PATH（${setup.rcFile}）：新终端或执行 source ${setup.rcFile} 后可直接运行 oteam。\n`,
+    );
+  } else if (process.platform === 'win32') {
+    process.stdout.write(
+      `[oteam] 请将 ${setup.binDir} 加入用户 PATH 后即可直接运行 oteam。\n`,
+    );
+  }
+}

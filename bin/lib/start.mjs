@@ -8,7 +8,8 @@ import { isPortFree, waitForHttp } from './net.mjs';
 import { openBrowser } from './browser.mjs';
 import { sandboxNotice } from './sandbox.mjs';
 import { createSupervisor } from './supervisor.mjs';
-import { ensureUserCommand } from './command-setup.mjs';
+import { announceCommandSetup, ensureUserCommand } from './command-setup.mjs';
+import { clearState, writeState } from './state.mjs';
 
 function resolveNextBin() {
   const requireFromRoot = createRequire(join(PKG_ROOT, 'package.json'));
@@ -34,24 +35,15 @@ export async function startCommand({ port, open }) {
 
   const home = resolveHome();
   const { env, envFile } = loadRuntimeEnv(home);
+  const mode = process.env.OTEAM_DAEMON === '1' ? 'daemon' : 'foreground';
 
-  const commandSetup = ensureUserCommand({
-    pkgRoot: PKG_ROOT,
-    version: pkgVersion(),
-    home,
-  });
-  if (!commandSetup.skipped && (commandSetup.wrapperChanged || commandSetup.rcChanged)) {
-    process.stdout.write(`[oteam] 已创建命令：${commandSetup.wrapper}\n`);
-    if (commandSetup.rcFile && commandSetup.rcChanged) {
-      process.stdout.write(
-        `[oteam] 已将 ${commandSetup.binDir} 加入 PATH（${commandSetup.rcFile}）：新终端或执行 source ${commandSetup.rcFile} 后可直接运行 oteam。\n`,
-      );
-    } else if (process.platform === 'win32') {
-      process.stdout.write(
-        `[oteam] 请将 ${commandSetup.binDir} 加入用户 PATH 后即可直接运行 oteam。\n`,
-      );
-    }
-  }
+  announceCommandSetup(
+    ensureUserCommand({
+      pkgRoot: PKG_ROOT,
+      version: pkgVersion(),
+      home,
+    }),
+  );
 
   const [apiFree, webFree] = await Promise.all([isPortFree(API_PORT), isPortFree(port)]);
   if (!apiFree) {
@@ -81,13 +73,13 @@ export async function startCommand({ port, open }) {
 
   const supervisor = createSupervisor();
   supervisor.installSignalHandlers();
-  supervisor.spawnLogged(
+  const apiChild = supervisor.spawnLogged(
     'api',
     process.execPath,
     [join(API_DIR, 'dist', 'main.js')],
     { cwd: API_DIR, env: apiEnv },
   );
-  supervisor.spawnLogged(
+  const webChild = supervisor.spawnLogged(
     'web',
     process.execPath,
     [
@@ -100,6 +92,26 @@ export async function startCommand({ port, open }) {
     ],
     { cwd: WEB_DIR, env: webEnv },
   );
+
+  try {
+    writeState(home, {
+      version: pkgVersion(),
+      mode,
+      pid: process.pid,
+      apiPid: apiChild.pid ?? null,
+      webPid: webChild.pid ?? null,
+      apiPort: API_PORT,
+      webPort: port,
+      webUrl: `http://localhost:${port}`,
+      startedAt: new Date().toISOString(),
+      logFile: process.env.OTEAM_DAEMON_LOG ?? null,
+    });
+    process.once('exit', () => clearState(home, process.pid));
+  } catch (err) {
+    process.stderr.write(
+      `[oteam] 无法写入运行状态文件：${err instanceof Error ? err.message : String(err)}\n`,
+    );
+  }
 
   const url = `http://localhost:${port}`;
   process.stdout.write(
@@ -119,6 +131,11 @@ export async function startCommand({ port, open }) {
     process.stdout.write(
       `[oteam] 等待就绪超时（web=${webReady ? 'ok' : 'timeout'}，api=${apiReady ? 'ok' : 'timeout'}），请查看上方日志或手动访问 ${url}\n`,
     );
+    return;
+  }
+
+  if (mode === 'daemon') {
+    process.stdout.write(`[oteam] 已就绪（后台）：${url}\n[oteam] 停止：oteam stop\n`);
     return;
   }
 
