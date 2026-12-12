@@ -4,6 +4,24 @@ English · [中文](./README.md)
 
 A multi-user, multi-agent AI workspace that integrates agents such as pi, codex, and opencode. Frontend: Next.js + Vercel AI SDK. Backend: NestJS. Storage: SQLite.
 
+## Run with npx
+
+No clone required; Node.js >= 20:
+
+```bash
+npx -y oteam
+# or
+npx -y @oteam-ai/oteam
+```
+
+The first run installs dependencies, generates the Prisma client and initializes the database (network required), then opens `http://localhost:5080`.
+
+- `--port <port>`: web port (default 5080; API stays on 5081); `--no-open`: do not open the browser
+- `oteam doctor`: check Node, database, sandbox, ports, etc.
+- Upgrade: `npx -y oteam@latest`
+
+Data lives in `$OTEAM_HOME` (default `~/.oteam`); runtime config can be written to `~/.oteam/oteam.env` (a template is created on first run). npx runs default to `OTEAM_SANDBOX=auto`: agent tools fall back to the host backend with a warning when bubblewrap/docker is missing. For multi-user deployments install bubblewrap and set `OTEAM_SANDBOX=required`. PageIndex document indexing needs a Python runtime that is not bundled; point `OTEAM_PAGEINDEX_PYTHON` at an existing one. See [docs/release.md](docs/release.md) for the publishing flow.
+
 ## Tech Stack
 
 - **Frontend**: Next.js (App Router) · React · Tailwind CSS v4 · shadcn/ui-style components · Vercel AI SDK (`ai` + `@ai-sdk/react`) · socket.io-client

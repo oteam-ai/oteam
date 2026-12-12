@@ -6,8 +6,8 @@ import {
   NotFoundException,
   type OnModuleInit,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import type { Skill as SkillRow } from '@prisma/client';
+import { Prisma } from '../prisma/client';
+import type { Skill as SkillRow } from '../prisma/client';
 import type {
   Skill as SkillDto,
   SkillCatalogEntry,

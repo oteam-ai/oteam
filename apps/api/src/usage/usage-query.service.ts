@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import type { RequestUser } from '../auth/current-user.decorator';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '../prisma/client';
 import { USAGE_UNKNOWN_MODEL, USAGE_UNKNOWN_PROVIDER } from '@oteam/shared';
 import type {
   UsageGroupBy,

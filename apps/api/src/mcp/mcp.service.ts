@@ -3,7 +3,7 @@ import type {
   McpMarketServer as McpMarketServerRow,
   McpServer as McpServerRow,
   Prisma,
-} from '@prisma/client';
+} from '../prisma/client';
 import type {
   McpMarketCategoryListResponse,
   McpMarketEntry,

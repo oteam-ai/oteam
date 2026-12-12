@@ -4,6 +4,24 @@
 
 多用户、多智能体（pi / codex / opencode 等）集成的 AI 工作台。前端 Next.js + Vercel AI SDK，后端 NestJS，SQLite 存储。
 
+## 使用 npx 运行
+
+无需克隆仓库，Node.js >= 20：
+
+```bash
+npx -y oteam
+# 或
+npx -y @oteam-ai/oteam
+```
+
+首次运行会安装依赖、生成 Prisma client 并初始化数据库（需要网络），完成后自动打开 `http://localhost:5080`。
+
+- `--port <端口>`：Web 端口（默认 5080；API 固定 5081）；`--no-open`：不自动打开浏览器
+- `oteam doctor`：检查 Node、数据库、沙箱、端口等运行环境
+- 升级：`npx -y oteam@latest`
+
+数据保存在 `$OTEAM_HOME`（默认 `~/.oteam`），运行配置位于 `~/.oteam/oteam.env`（首次启动生成模板）。npx 场景默认 `OTEAM_SANDBOX=auto`：缺少 bubblewrap/docker 时 agent 工具回退到 host 并告警；多用户部署建议安装 bubblewrap 并设置 `OTEAM_SANDBOX=required`。PageIndex 知识库文档索引依赖 Python 运行时，npm 包未内置，可用 `OTEAM_PAGEINDEX_PYTHON` 指定已有运行时。发布流程见 [docs/release.md](docs/release.md)。
+
 ## 技术栈
 
 - **前端**：Next.js (App Router) · React · Tailwind CSS v4 · shadcn/ui 风格组件 · Vercel AI SDK (`ai` + `@ai-sdk/react`) · socket.io-client

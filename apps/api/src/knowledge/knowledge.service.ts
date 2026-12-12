@@ -5,7 +5,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { KnowledgeBase, KnowledgeDocument, ModelProvider } from '@prisma/client';
+import type { KnowledgeBase, KnowledgeDocument, ModelProvider } from '../prisma/client';
 import { createHash } from 'node:crypto';
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';

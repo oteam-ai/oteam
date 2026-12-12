@@ -4,8 +4,8 @@ import {
   InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
-import type { Workspace as WorkspaceRow } from '@prisma/client';
+import { Prisma } from '../prisma/client';
+import type { Workspace as WorkspaceRow } from '../prisma/client';
 import type { Workspace, WorkspaceDirEntry, WorkspaceDirListing, WorkspaceFile } from '@oteam/shared';
 import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';

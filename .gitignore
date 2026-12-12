@@ -9,6 +9,8 @@ out/
 build/
 .turbo/
 apps/api/resources/pageindex/runtime/
+apps/api/generated/
+.release/
 
 # env
 .env

@@ -3,9 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@12.4.1",
+  "bin": {
+    "oteam": "bin/oteam.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "pnpm --filter @oteam/shared build && turbo run dev",
+    "start": "node bin/oteam.mjs",
     "build": "turbo run build",
+    "release:build": "node scripts/build-release.mjs",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "db:push": "pnpm --filter @oteam/api prisma:push",
