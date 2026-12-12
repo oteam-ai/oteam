@@ -43,7 +43,10 @@ jobs:
       - name: Build and assemble release
         run: node scripts/build-release.mjs --version "${GITHUB_REF_NAME#v}"
 
-      - name: Publish @oteam-ai/oteam
-        run: npm publish .release/oteam --access public
+      - name: Install npm with staged publishing support
+        run: npm install -g npm@^11.15.0
+
+      - name: Stage @oteam-ai/oteam
+        run: npm stage publish .release/oteam --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

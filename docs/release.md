@@ -39,7 +39,22 @@ Workflow 会依次：
    - 需要跨大版本升级时可显式传入 `--latest`（可能因 Next/Prisma 等大版本变更导致构建失败，需先完成代码迁移）；
    - 组装 `.release/oteam`，依赖全部固定为安装后的精确版本；
    - 用 `npm pack --dry-run` 自检发布内容；
-4. `npm publish .release/oteam --access public`。
+4. `npm stage publish .release/oteam --access public` 把版本提交到 npm 暂存队列（staged publishing，无需 2FA）。
+
+### 批准上线（staged publishing）
+
+CI 只能把版本提交到暂存队列，要让用户可安装还需维护者用 2FA 批准：
+
+```bash
+npm login                    # 本地登录有发布权限的账号
+npx -y npm@latest stage list @oteam-ai/oteam
+npx -y npm@latest stage approve <stage-id>   # 按提示输入 2FA 验证码
+```
+
+要求 npm CLI >= 11.15、Node >= 22.14（`npx npm@latest` 即可）。批准后 `latest` 标签指向该版本，`npx -y @oteam-ai/oteam` 即可使用。
+
+> 首次 staged publish 会在注册表生成公开占位版本 `0.0.0-stage`，这是正常现象；它会留在 `versions` 列表中但不影响安装。
+> 若需强制所有发布都走暂存审批（推荐），可在 npm 包设置中开启 “Require staged publishing”。
 
 > 升级到最新补丁/次版本通常兼容；如某次更新引入了需要构建脚本的新依赖，pnpm 会报 `ERR_PNPM_IGNORED_BUILDS`，请把对应包加入 `pnpm-workspace.yaml` 的 `allowBuilds` 后重试。发布脚本会改写工作区的 `pnpm-lock.yaml`（CI 中为临时目录，本地运行需自行决定是否保留）。
 
@@ -61,7 +76,7 @@ npm install /path/to/oteam-ai-oteam-0.1.0.tgz
 OTEAM_HOME="$(mktemp -d)" ./node_modules/.bin/oteam --no-open
 ```
 
-发布后可用 `npx -y @oteam-ai/oteam@<version> --version` 验证线上包。
+发布后可用 `npx -y @oteam-ai/oteam@<version> --version` 验证线上包（需先批准 staged 版本）。
 
 ## 产物结构
 
