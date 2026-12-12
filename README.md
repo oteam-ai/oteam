@@ -9,10 +9,10 @@
 无需克隆仓库，Node.js >= 20：
 
 ```bash
-npx -y oteam
-# 或
 npx -y @oteam-ai/oteam
 ```
+
+> npm 对无 scope 的包名有相似度限制（`oteam` 被拒绝），因此统一使用 `@oteam-ai/oteam`；安装后的命令仍为 `oteam`。
 
 首次运行会安装依赖、生成 Prisma client 并初始化数据库（需要网络），完成后自动打开 `http://localhost:5080`。
 

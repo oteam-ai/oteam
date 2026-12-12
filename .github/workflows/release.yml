@@ -43,12 +43,7 @@ jobs:
       - name: Build and assemble release
         run: node scripts/build-release.mjs --version "${GITHUB_REF_NAME#v}"
 
-      - name: Publish oteam
-        run: npm publish .release/oteam --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-
       - name: Publish @oteam-ai/oteam
-        run: npm publish .release/alias --access public
+        run: npm publish .release/oteam --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -1,21 +1,21 @@
 # 发布到 npm（npx 安装）
 
-发布产物支持两条等价命令：
+发布产物为单个 scoped 包 `@oteam-ai/oteam`，用户执行：
 
 ```bash
-npx -y oteam
 npx -y @oteam-ai/oteam
 ```
 
-- `oteam`：主包，包含 launcher、API `dist`、Web `.next` 与全部运行时依赖（`@oteam/shared` 以 bundled dependency 内嵌）。
-- `@oteam-ai/oteam`：薄别名包，仅依赖 `oteam` 同版本并转发 bin。
+安装后的命令仍为 `oteam`。无 scope 的 `oteam` 名称被 npm 的相似度策略拒绝（403），因此不提供。
 
 ## 一次性准备
 
-1. npm 账号需要拥有包名 `oteam`，并已创建或加入 `@oteam-ai` 组织（scope）。
-2. 生成 npm Access Token（Granular 或 Automation），对 `oteam` 与 `@oteam-ai/oteam` 具备读写/发布权限。
+1. npm 账号拥有或加入 `@oteam-ai` 组织（https://www.npmjs.com/org/create），并具备发布权限。
+2. 生成 npm Access Token：
+   - **Classic → Automation**（可绕过 2FA），或
+   - **Granular Access Token**：权限 Read and write，Packages 选 All packages（或选中 `@oteam-ai/oteam`），并勾选 **Bypass two-factor authentication**（账号需已开启 2FA）。
 3. 在 GitHub 仓库添加 secret `NPM_TOKEN`（Settings → Secrets and variables → Actions）。
-4. 仓库默认分支需包含 `.github/workflows/release.yml`。
+4. 仓库默认分支包含 `.github/workflows/release.yml`。
 
 ## 发布流程
 
@@ -27,7 +27,7 @@ git commit -m "release: v0.2.0"
 
 # 3. 打 tag 并推送，触发 GitHub Actions
 git tag v0.2.0
-git push origin main --tags
+git push github main --tags
 ```
 
 Workflow 会依次：
@@ -37,9 +37,9 @@ Workflow 会依次：
 3. `node scripts/build-release.mjs --version X.Y.Z`
    - 默认执行 `pnpm update -r --include-workspace-root`，把全部依赖升级到**各自声明范围内**的最新版本（不跨大版本），再 `pnpm build`；
    - 需要跨大版本升级时可显式传入 `--latest`（可能因 Next/Prisma 等大版本变更导致构建失败，需先完成代码迁移）；
-   - 组装 `.release/oteam` 与 `.release/alias`，依赖全部固定为安装后的精确版本；
+   - 组装 `.release/oteam`，依赖全部固定为安装后的精确版本；
    - 用 `npm pack --dry-run` 自检发布内容；
-4. 依次 `npm publish` 主包与别名包。
+4. `npm publish .release/oteam --access public`。
 
 > 升级到最新补丁/次版本通常兼容；如某次更新引入了需要构建脚本的新依赖，pnpm 会报 `ERR_PNPM_IGNORED_BUILDS`，请把对应包加入 `pnpm-workspace.yaml` 的 `allowBuilds` 后重试。发布脚本会改写工作区的 `pnpm-lock.yaml`（CI 中为临时目录，本地运行需自行决定是否保留）。
 
@@ -57,25 +57,25 @@ node scripts/build-release.mjs --skip-update --skip-build
 # 打 tarball 并在临时项目中试运行
 npm pack .release/oteam
 TMP_PROJECT="$(mktemp -d)" && cd "$TMP_PROJECT" && npm init -y >/dev/null
-npm install /path/to/oteam-0.1.0.tgz
+npm install /path/to/oteam-ai-oteam-0.1.0.tgz
 OTEAM_HOME="$(mktemp -d)" ./node_modules/.bin/oteam --no-open
 ```
 
-别名包依赖 registry 上已发布的 `oteam@<version>`，因此本地未发布时无法直接安装别名包；发布后用 `npx -y @oteam-ai/oteam@<version> --version` 验证。
+发布后可用 `npx -y @oteam-ai/oteam@<version> --version` 验证线上包。
 
 ## 产物结构
 
 ```
-.release/oteam/
-├── bin/                      # launcher（start / doctor / --port / --no-open）
-├── apps/api/dist/            # NestJS 构建产物（含 dist/resources）
-├── apps/api/prisma/          # schema 与 migrations（不含 dev.db）
-├── apps/web/.next/           # Next 构建产物（不含 cache）
+.release/oteam/                     # package name: @oteam-ai/oteam
+├── bin/                            # launcher（start / doctor / --port / --no-open）
+├── apps/api/dist/                  # NestJS 构建产物（含 dist/resources）
+├── apps/api/prisma/                # schema 与 migrations（不含 dev.db）
+├── apps/web/.next/                 # Next 构建产物（不含 cache）
 ├── apps/web/public/
 ├── apps/web/next.config.mjs
-├── node_modules/@oteam/shared/   # bundled dependency
+├── node_modules/@oteam/shared/     # bundled dependency
 ├── LICENSE
-└── package.json              # 依赖为精确版本
+└── package.json                    # 依赖为精确版本
 ```
 
 Prisma client 不随包发布：安装时 postinstall 会尽力生成，失败时 launcher 在首次启动时重新生成并初始化 `$OTEAM_HOME/oteam.db`。

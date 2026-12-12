@@ -9,10 +9,10 @@ A multi-user, multi-agent AI workspace that integrates agents such as pi, codex,
 No clone required; Node.js >= 20:
 
 ```bash
-npx -y oteam
-# or
 npx -y @oteam-ai/oteam
 ```
+
+> npm rejects the unscoped `oteam` name due to its similarity policy, so the scoped package is used; the installed command is still `oteam`.
 
 The first run installs dependencies, generates the Prisma client and initializes the database (network required), then opens `http://localhost:5080`.
 

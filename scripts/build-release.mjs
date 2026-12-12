@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Assembles .release/oteam (main package) and .release/alias (@oteam-ai/oteam).
+// Assembles .release/oteam as the publishable @oteam-ai/oteam package.
 // By default dependencies are refreshed to the latest versions allowed by the
 // declared semver ranges and the workspace is rebuilt before packaging. Pass
 // --latest to upgrade across major versions (may require code migration).
@@ -221,9 +221,7 @@ function ensureBuilt(version) {
 function assemble({ outDir, version, pnpm }) {
   rmSync(outDir, { recursive: true, force: true });
   const pkgDir = join(outDir, 'oteam');
-  const aliasDir = join(outDir, 'alias');
   mkdirSync(pkgDir, { recursive: true });
-  mkdirSync(aliasDir, { recursive: true });
 
   console.log('[release] 组装主包...');
   copyTree(join(ROOT, 'bin'), join(pkgDir, 'bin'), (rel) => rel === '.DS_Store');
@@ -283,9 +281,9 @@ function assemble({ outDir, version, pnpm }) {
   };
 
   writeJson(join(pkgDir, 'package.json'), {
-    name: 'oteam',
+    name: '@oteam-ai/oteam',
     description:
-      'Multi-user, multi-agent AI workspace (Next.js + NestJS + SQLite). Run with npx -y oteam.',
+      'Multi-user, multi-agent AI workspace (Next.js + NestJS + SQLite). Run with npx -y @oteam-ai/oteam.',
     keywords: ['oteam', 'ai', 'agents', 'workspace', 'nextjs', 'nestjs'],
     bin: { oteam: 'bin/oteam.mjs' },
     scripts: { postinstall: 'node bin/postinstall.mjs' },
@@ -294,34 +292,8 @@ function assemble({ outDir, version, pnpm }) {
     ...common,
   });
 
-  writeJson(join(aliasDir, 'package.json'), {
-    name: '@oteam-ai/oteam',
-    description: 'Alias package for oteam. Run with npx -y @oteam-ai/oteam.',
-    keywords: ['oteam', 'ai', 'agents', 'workspace'],
-    bin: { oteam: 'bin/oteam.mjs' },
-    dependencies: { oteam: version },
-    ...common,
-  });
-  mkdirSync(join(aliasDir, 'bin'), { recursive: true });
-  writeFileSync(
-    join(aliasDir, 'bin', 'oteam.mjs'),
-    `#!/usr/bin/env node
-try {
-  await import('oteam/bin/oteam.mjs');
-} catch (err) {
-  console.error(\`[oteam] 无法加载主包 oteam：\${err instanceof Error ? err.message : String(err)}\`);
-  process.exit(1);
-}
-`,
-  );
-  cpSync(join(ROOT, 'LICENSE'), join(aliasDir, 'LICENSE'));
-  writeFileSync(
-    join(aliasDir, 'README.md'),
-    `# @oteam-ai/oteam\n\nAlias of [oteam](https://www.npmjs.com/package/oteam).\n\n\`\`\`bash\nnpx -y @oteam-ai/oteam\n\`\`\`\n`,
-  );
-
   console.log(`[release] next=${nextVersion}，依赖数量=${Object.keys(dependencies).length}`);
-  return { pkgDir, aliasDir };
+  return { pkgDir };
 }
 
 function main() {
@@ -357,7 +329,7 @@ function main() {
   }
 
   ensureBuilt(version);
-  const { pkgDir, aliasDir } = assemble({ outDir: args.out, version, pnpm });
+  const { pkgDir } = assemble({ outDir: args.out, version, pnpm });
 
   const npm = findNpm();
   console.log('[release] 打包自检（npm pack --dry-run）...');
@@ -376,17 +348,13 @@ function main() {
       'apps/api/generated',
     ],
   });
-  const aliasEntry = packCheck(npm, aliasDir, {
-    mustInclude: ['bin/oteam.mjs', 'package.json'],
-  });
 
   const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   console.log(
-    `[release] 主包 tarball：${mb(mainEntry.size)}（解压 ${mb(mainEntry.unpackedSize)}）；别名包 tarball：${mb(aliasEntry.size)}`,
+    `[release] tarball：${mb(mainEntry.size)}（解压 ${mb(mainEntry.unpackedSize)}）`,
   );
   console.log('[release] 完成。发布命令：');
   console.log(`  npm publish ${join(args.out, 'oteam')} --access public`);
-  console.log(`  npm publish ${join(args.out, 'alias')} --access public`);
 }
 
 try {
