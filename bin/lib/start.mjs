@@ -1,13 +1,14 @@
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
-import { API_DIR, API_PORT, PKG_ROOT, WEB_DIR, layoutReady } from './constants.mjs';
+import { API_DIR, API_PORT, PKG_ROOT, WEB_DIR, layoutReady, pkgVersion } from './constants.mjs';
 import { loadRuntimeEnv, resolveHome } from './config.mjs';
 import { ensurePrismaClient, pushSchema } from './prisma.mjs';
 import { isPortFree, waitForHttp } from './net.mjs';
 import { openBrowser } from './browser.mjs';
 import { sandboxNotice } from './sandbox.mjs';
 import { createSupervisor } from './supervisor.mjs';
+import { ensureUserCommand } from './command-setup.mjs';
 
 function resolveNextBin() {
   const requireFromRoot = createRequire(join(PKG_ROOT, 'package.json'));
@@ -33,6 +34,24 @@ export async function startCommand({ port, open }) {
 
   const home = resolveHome();
   const { env, envFile } = loadRuntimeEnv(home);
+
+  const commandSetup = ensureUserCommand({
+    pkgRoot: PKG_ROOT,
+    version: pkgVersion(),
+    home,
+  });
+  if (!commandSetup.skipped && (commandSetup.wrapperChanged || commandSetup.rcChanged)) {
+    process.stdout.write(`[oteam] 已创建命令：${commandSetup.wrapper}\n`);
+    if (commandSetup.rcFile && commandSetup.rcChanged) {
+      process.stdout.write(
+        `[oteam] 已将 ${commandSetup.binDir} 加入 PATH（${commandSetup.rcFile}）：新终端或执行 source ${commandSetup.rcFile} 后可直接运行 oteam。\n`,
+      );
+    } else if (process.platform === 'win32') {
+      process.stdout.write(
+        `[oteam] 请将 ${commandSetup.binDir} 加入用户 PATH 后即可直接运行 oteam。\n`,
+      );
+    }
+  }
 
   const [apiFree, webFree] = await Promise.all([isPortFree(API_PORT), isPortFree(port)]);
   if (!apiFree) {

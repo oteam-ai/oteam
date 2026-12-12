@@ -18,7 +18,8 @@ npx -y @oteam-ai/oteam
 
 - `--port <端口>`：Web 端口（默认 5080；API 固定 5081）；`--no-open`：不自动打开浏览器
 - `oteam doctor`：检查 Node、数据库、沙箱、端口等运行环境
-- 升级：`npx -y oteam@latest`
+- 升级：`npx -y @oteam-ai/oteam@latest`
+- 持久命令：首次启动会创建 `~/.oteam/bin/oteam` 并把该目录加入 shell PATH（zsh/bash），新终端或 `source ~/.zshrc` 后可直接运行 `oteam`；设置 `OTEAM_NO_COMMAND_SETUP=1` 可禁用
 
 数据保存在 `$OTEAM_HOME`（默认 `~/.oteam`），运行配置位于 `~/.oteam/oteam.env`（首次启动生成模板）。npx 场景默认 `OTEAM_SANDBOX=auto`：缺少 bubblewrap/docker 时 agent 工具回退到 host 并告警；多用户部署建议安装 bubblewrap 并设置 `OTEAM_SANDBOX=required`。PageIndex 知识库文档索引依赖 Python 运行时，npm 包未内置，可用 `OTEAM_PAGEINDEX_PYTHON` 指定已有运行时。发布流程见 [docs/release.md](docs/release.md)。
 

@@ -18,7 +18,8 @@ The first run installs dependencies, generates the Prisma client and initializes
 
 - `--port <port>`: web port (default 5080; API stays on 5081); `--no-open`: do not open the browser
 - `oteam doctor`: check Node, database, sandbox, ports, etc.
-- Upgrade: `npx -y oteam@latest`
+- Upgrade: `npx -y @oteam-ai/oteam@latest`
+- Persistent command: the first run creates `~/.oteam/bin/oteam` and adds it to your shell PATH (zsh/bash); open a new terminal or `source ~/.zshrc` to run `oteam` directly. Set `OTEAM_NO_COMMAND_SETUP=1` to disable.
 
 Data lives in `$OTEAM_HOME` (default `~/.oteam`); runtime config can be written to `~/.oteam/oteam.env` (a template is created on first run). npx runs default to `OTEAM_SANDBOX=auto`: agent tools fall back to the host backend with a warning when bubblewrap/docker is missing. For multi-user deployments install bubblewrap and set `OTEAM_SANDBOX=required`. PageIndex document indexing needs a Python runtime that is not bundled; point `OTEAM_PAGEINDEX_PYTHON` at an existing one. See [docs/release.md](docs/release.md) for the publishing flow.
 

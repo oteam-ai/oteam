@@ -75,6 +75,22 @@ export async function doctorCommand() {
   const { env, envFile } = loadRuntimeEnv(home);
   line('ok', '配置文件', envFile);
 
+  const userCommand = join(home, 'bin', process.platform === 'win32' ? 'oteam.cmd' : 'oteam');
+  line(
+    existsSync(userCommand) ? 'ok' : 'warn',
+    '用户命令',
+    existsSync(userCommand) ? userCommand : '未创建（首次启动自动创建）',
+  );
+  const binDir = join(home, 'bin');
+  const inPath = (process.env.PATH ?? '')
+    .split(process.platform === 'win32' ? ';' : ':')
+    .includes(binDir);
+  line(
+    inPath ? 'ok' : 'warn',
+    'PATH',
+    inPath ? `已包含 ${binDir}` : `${binDir} 尚未在当前 PATH（新终端或 source 配置后生效）`,
+  );
+
   const prismaCli = resolvePrismaCli();
   line(prismaCli ? 'ok' : 'fail', 'Prisma CLI', prismaCli ?? '未找到');
   line(
