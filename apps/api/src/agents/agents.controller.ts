@@ -9,6 +9,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { mkdir } from 'node:fs/promises';
@@ -89,13 +90,15 @@ export class AgentsController {
   async acpModels(
     @CurrentUser() user: RequestUser,
     @Param('id') id: string,
+    @Query('all') all?: string,
   ) {
     await mkdir(getUserHome(user.id), { recursive: true });
     const [agent, userHome] = await Promise.all([
       this.agentsService.findById(id),
       canonicalUserHome(user.id),
     ]);
-    return this.acpAuth.listModels(agent, userHome);
+    const includeAll = all === '1' && user.isAdmin;
+    return this.acpAuth.listModels(agent, userHome, { includeAll });
   }
 
   @Post()

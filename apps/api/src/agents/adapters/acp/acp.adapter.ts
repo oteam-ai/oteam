@@ -9,6 +9,7 @@ import type { AgentAdapter, AgentMcpServerRef, AgentRunContext } from '../agent-
 import { formatKnowledgeSystemPrompt } from '../knowledge-prompt';
 import { formatSkillPreamble } from '../skill-prompt';
 import { AcpRpcClient } from './acp-client';
+import { acpSessionPool } from './acp-session-pool';
 import { isValidAcpCommand } from '../../agent-config';
 import {
   ACP_PRESETS,
@@ -20,6 +21,7 @@ export interface AcpAgentConfig {
   preset?: string;
   command?: string;
   args?: string[];
+  allowedModels?: string[];
   authScope?: AcpAuthScope;
 }
 
@@ -207,7 +209,7 @@ function extractTextFromContent(content: unknown): string {
   return '';
 }
 
-function buildPromptText(context: AgentRunContext): string {
+function buildPromptText(context: AgentRunContext, includeHistory: boolean): string {
   const sections: string[] = [];
 
   if (context.knowledge) {
@@ -219,13 +221,17 @@ function buildPromptText(context: AgentRunContext): string {
     if (skillPreamble) sections.push(skillPreamble);
   }
 
-  // Include recent prior turns for context when starting a fresh ACP session.
-  const prior = context.history.slice(-12);
-  if (prior.length > 0) {
-    const transcript = prior
-      .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
-      .join('\n\n');
-    sections.push(`Previous conversation context:\n${transcript}`);
+  // Only inject prior transcript when starting a fresh ACP session (e.g. new
+  // conversation or after switching from another provider). Reused sessions
+  // already retain their native conversation context and prompt cache.
+  if (includeHistory) {
+    const prior = context.history.slice(-12);
+    if (prior.length > 0) {
+      const transcript = prior
+        .map((m) => `${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`)
+        .join('\n\n');
+      sections.push(`Previous conversation context:\n${transcript}`);
+    }
   }
 
   sections.push(context.message);
@@ -319,14 +325,20 @@ export class AcpAdapter implements AgentAdapter {
     const toolStartedAt = new Map<string, number>();
     const pendingApprovals = new Set<string>();
     let lastUsage: TokenUsage | null = null;
-    let sessionId = '';
 
-    const client = new AcpRpcClient({
-      command: resolved.command,
-      args: resolved.args,
-      cwd: context.cwd,
-      env,
-      onNotification: (method, params) => {
+    const commandKey = `${resolved.command}\0${resolved.args.join('\0')}\0${authScope}`;
+    const reusable = acpSessionPool.getReusable(
+      context.conversationId,
+      context.agentId,
+      commandKey,
+      context.cwd,
+    );
+    const isReused = reusable !== null;
+    let sessionId = reusable?.sessionId ?? '';
+    let shouldDisposeOnFinish = false;
+
+    const handlers = {
+      onNotification: (method: string, params: Record<string, unknown>) => {
         if (method !== 'session/update') return;
         const update = (params.update ?? params) as Record<string, unknown>;
         const updateType = String(update.sessionUpdate ?? update.type ?? '');
@@ -387,7 +399,7 @@ export class AcpAdapter implements AgentAdapter {
           }
         }
       },
-      onRequest: async (method, params) => {
+      onRequest: async (method: string, params: Record<string, unknown>) => {
         if (method !== 'session/request_permission') {
           return {};
         }
@@ -437,15 +449,27 @@ export class AcpAdapter implements AgentAdapter {
         }
         return { outcome: { outcome: 'cancelled' } };
       },
-    });
+    };
+
+    const client =
+      reusable?.client ??
+      new AcpRpcClient({
+        command: resolved.command,
+        args: resolved.args,
+        cwd: context.cwd,
+        env,
+      });
+    client.setHandlers(handlers);
 
     const onAbort = () => {
+      shouldDisposeOnFinish = true;
       if (sessionId) {
         client.notify('session/cancel', { sessionId });
       }
       for (const id of pendingApprovals) {
         approvalRegistry.cancel(id);
       }
+      acpSessionPool.dispose(context.conversationId);
       client.close();
       queue.end();
     };
@@ -453,31 +477,50 @@ export class AcpAdapter implements AgentAdapter {
 
     const runPromise = (async () => {
       try {
-        await client.request(
-          'initialize',
-          {
-            protocolVersion: 1,
-            clientCapabilities: {},
-            clientInfo: { name: 'oteam', version: '0.1.0' },
-          },
-          30_000,
-        );
+        if (!isReused) {
+          await client.request(
+            'initialize',
+            {
+              protocolVersion: 1,
+              clientCapabilities: {},
+              clientInfo: { name: 'oteam', version: '0.1.0' },
+            },
+            30_000,
+          );
 
-        const sessionResult = (await client.request(
-          'session/new',
-          {
+          const sessionResult = (await client.request(
+            'session/new',
+            {
+              cwd: context.cwd,
+              mcpServers: mapMcpServersForAcp(context.mcpServers),
+            },
+            30_000,
+          )) as { sessionId?: string };
+
+          if (!sessionResult?.sessionId) {
+            throw new Error('ACP agent did not return a sessionId');
+          }
+          sessionId = sessionResult.sessionId;
+          acpSessionPool.set({
+            conversationId: context.conversationId,
+            agentId: context.agentId,
+            commandKey,
             cwd: context.cwd,
-            mcpServers: mapMcpServersForAcp(context.mcpServers),
-          },
-          30_000,
-        )) as { sessionId?: string };
-
-        if (!sessionResult?.sessionId) {
-          throw new Error('ACP agent did not return a sessionId');
+            client,
+            sessionId,
+            lastUsedAt: Date.now(),
+          });
         }
-        sessionId = sessionResult.sessionId;
 
-        const targetModel = parseAcpModelSelection(context.requestedModel);
+        const allowedModels = Array.isArray(config.allowedModels)
+          ? config.allowedModels.filter((m): m is string => typeof m === 'string' && m.length > 0)
+          : [];
+        let targetModel = parseAcpModelSelection(context.requestedModel);
+        if (allowedModels.length > 0) {
+          if (!targetModel || !allowedModels.includes(targetModel.modelId)) {
+            targetModel = { modelId: allowedModels[0] };
+          }
+        }
         if (targetModel) {
           try {
             await client.request(
@@ -513,7 +556,7 @@ export class AcpAdapter implements AgentAdapter {
           }
         }
 
-        const promptText = buildPromptText(context);
+        const promptText = buildPromptText(context, !isReused);
         const promptResult = (await client.request('session/prompt', {
           sessionId,
           prompt: [{ type: 'text', text: promptText }],
@@ -524,10 +567,13 @@ export class AcpAdapter implements AgentAdapter {
           queue.push({ type: 'usage', usage: finalUsage });
         }
 
+        acpSessionPool.touch(context.conversationId);
+
         if (!context.signal?.aborted) {
           queue.push({ type: 'done', messageId: '' });
         }
       } catch (err) {
+        shouldDisposeOnFinish = true;
         if (!context.signal?.aborted) {
           const message = err instanceof Error ? err.message : String(err);
           const hint = resolved.loginHint ? ` (Try: ${resolved.loginHint})` : '';
@@ -541,7 +587,11 @@ export class AcpAdapter implements AgentAdapter {
           approvalRegistry.cancel(id);
         }
         context.signal?.removeEventListener('abort', onAbort);
-        client.close();
+        client.setHandlers({});
+        if (shouldDisposeOnFinish || client.isClosed) {
+          acpSessionPool.dispose(context.conversationId);
+          client.close();
+        }
         queue.end();
       }
     })();

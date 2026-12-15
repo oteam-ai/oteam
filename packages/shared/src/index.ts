@@ -19,6 +19,8 @@ export interface AcpPresetStatus {
   description: string;
   command: string;
   args: string[];
+  /** Admin-configured allowlist of ACP modelIds; omitted/empty means all discovered models are allowed. */
+  allowedModels?: string[];
   enabled: boolean;
   authScope: AcpAuthScope;
   installed: boolean;

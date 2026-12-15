@@ -318,8 +318,10 @@ export const api = {
       method: 'DELETE',
     }),
   acpStatus: () => request<AcpPresetStatus[]>('/agents/acp/status'),
-  acpModels: (agentId: string) =>
-    request<AcpModelsResponse>(`/agents/${encodeURIComponent(agentId)}/acp/models`),
+  acpModels: (agentId: string, includeAll = false) =>
+    request<AcpModelsResponse>(
+      `/agents/${encodeURIComponent(agentId)}/acp/models${includeAll ? '?all=1' : ''}`,
+    ),
   startAcpLogin: (presetId: AcpPresetId, authScope: AcpAuthScope) =>
     request<AcpLoginSession>(`/agents/acp/${encodeURIComponent(presetId)}/login`, {
       method: 'POST',

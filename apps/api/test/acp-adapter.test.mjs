@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sanitizeAgentConfig, hasAllowedAcpConfig } from '../src/agents/agent-config.ts';
 import { AcpRpcClient } from '../src/agents/adapters/acp/acp-client.ts';
+import { acpSessionPool } from '../src/agents/adapters/acp/acp-session-pool.ts';
 import { buildAcpEnv, extractAcpUsage } from '../src/agents/adapters/acp/acp.adapter.ts';
 
 test('sanitizeAgentConfig validates acp presets, commands, authScope and strips unsafe keys', () => {
@@ -28,9 +29,11 @@ test('sanitizeAgentConfig validates acp presets, commands, authScope and strips 
   const custom = sanitizeAgentConfig('acp', {
     command: 'qodercn',
     args: ['--acp'],
+    allowedModels: ['dfmodel', 'qmodel_latest', 'dfmodel', '', 42],
   });
   assert.equal(custom.command, 'qodercn');
   assert.deepEqual(custom.args, ['--acp']);
+  assert.deepEqual(custom.allowedModels, ['dfmodel', 'qmodel_latest']);
   assert.equal(hasAllowedAcpConfig(custom), true);
 
   const disallowed = sanitizeAgentConfig('acp', {
@@ -178,7 +181,22 @@ rl.on('line', (line) => {
     assert.equal(permissionRequests.length, 1);
     assert.equal(permissionRequests[0].method, 'session/request_permission');
     assert.equal(notifications.length, 2);
+
+    // Hybrid session pool: same provider reuses live session; cross-provider switch disposes it.
+    acpSessionPool.set({
+      conversationId: 'conv-hybrid',
+      agentId: 'agent-a',
+      commandKey: 'cmd-a',
+      cwd: dir,
+      client,
+      sessionId: 'sess-1',
+      lastUsedAt: Date.now(),
+    });
+    assert.ok(acpSessionPool.getReusable('conv-hybrid', 'agent-a', 'cmd-a', dir));
+    assert.equal(acpSessionPool.getReusable('conv-hybrid', 'agent-b', 'cmd-b', dir), null);
+    assert.equal(client.isClosed, true);
   } finally {
+    acpSessionPool.disposeAll();
     client.close();
     rmSync(dir, { recursive: true, force: true });
   }

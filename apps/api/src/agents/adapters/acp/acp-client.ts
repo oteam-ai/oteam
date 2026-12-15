@@ -97,6 +97,18 @@ export class AcpRpcClient {
     return this.stderrBuf.trim();
   }
 
+  get isClosed(): boolean {
+    return this.closed;
+  }
+
+  setHandlers(handlers: {
+    onNotification?: (method: string, params: Record<string, unknown>) => void;
+    onRequest?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  }): void {
+    this.opts.onNotification = handlers.onNotification;
+    this.opts.onRequest = handlers.onRequest;
+  }
+
   request<T = unknown>(
     method: string,
     params?: Record<string, unknown>,

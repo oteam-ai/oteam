@@ -1,9 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { AcpAuthScope, AcpLoginSession, AcpPresetStatus, User } from '@oteam/shared';
+import type {
+  AcpAuthScope,
+  AcpLoginSession,
+  AcpModelOption,
+  AcpPresetStatus,
+  User,
+} from '@oteam/shared';
 import {
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Loader2,
   Plug,
@@ -35,7 +43,7 @@ function ProviderLogo({ item }: { item: Pick<AcpPresetStatus, 'agentSlug' | 'pre
     <img
       src={logo ?? '/brand/providers/custom-provider.svg'}
       alt=""
-      className="size-4 shrink-0 rounded-sm object-contain"
+      className="size-5 shrink-0 rounded-md object-contain"
     />
   );
 }
@@ -61,17 +69,60 @@ function ToggleSwitch({
       }}
       className={cn(
         'relative inline-flex h-5 w-9 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        checked ? 'bg-primary' : 'bg-muted-foreground/30',
+        checked ? 'bg-[#4176E6] dark:bg-[#5B8DEF]' : 'bg-muted-foreground/30',
       )}
     >
       <span
         className={cn(
           'inline-block size-3.5 rounded-full bg-white shadow-sm transition-transform',
-          checked ? 'translate-x-4.5' : 'translate-x-1',
+          checked ? 'translate-x-[18px]' : 'translate-x-[3px]',
         )}
       />
     </button>
   );
+}
+
+const THINKING_LEVEL_REGEX = /\s*\((Minimal|Low|Medium|High|XHigh|Extra|Max)\)\s*$/i;
+const LEVEL_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'extra', 'max'];
+
+interface MergedModelGroup {
+  key: string;
+  baseName: string;
+  modelIds: string[];
+  levels: string[];
+}
+
+function groupDiscoveredModels(models: AcpModelOption[]): MergedModelGroup[] {
+  const map = new Map<string, MergedModelGroup>();
+  for (const m of models) {
+    const match = THINKING_LEVEL_REGEX.exec(m.name.trim());
+    const baseName = match ? m.name.slice(0, match.index).trim() : m.name.trim();
+    const level = match ? match[1] : null;
+    const key = match ? `base::${baseName}` : `id::${m.modelId}`;
+    const existing = map.get(key);
+    if (existing) {
+      existing.modelIds.push(m.modelId);
+      if (level && !existing.levels.includes(level)) {
+        existing.levels.push(level);
+      }
+    } else {
+      map.set(key, {
+        key,
+        baseName,
+        modelIds: [m.modelId],
+        levels: level ? [level] : [],
+      });
+    }
+  }
+  const result = Array.from(map.values());
+  for (const g of result) {
+    g.levels.sort((a, b) => {
+      const ia = LEVEL_ORDER.indexOf(a.toLowerCase());
+      const ib = LEVEL_ORDER.indexOf(b.toLowerCase());
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+    });
+  }
+  return result;
 }
 
 function slugifyName(name: string): string {
@@ -83,13 +134,17 @@ function slugifyName(name: string): string {
   return `acp-${base || 'custom'}-${Date.now().toString(36).slice(-4)}`;
 }
 
+type ViewMode =
+  | { kind: 'list' }
+  | { kind: 'detail'; slug: string }
+  | { kind: 'add' };
+
 export function AcpSection({ user }: { user: User | null }) {
   const { t } = useI18n();
   const [statuses, setStatuses] = useState<AcpPresetStatus[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(null);
-  const [addingCustom, setAddingCustom] = useState(false);
+  const [view, setView] = useState<ViewMode>({ kind: 'list' });
   const [saving, setSaving] = useState(false);
 
   // Edit form state for selected provider
@@ -97,6 +152,9 @@ export function AcpSection({ user }: { user: User | null }) {
   const [editCommand, setEditCommand] = useState('');
   const [editArgs, setEditArgs] = useState<string[]>([]);
   const [editScope, setEditScope] = useState<AcpAuthScope>('host');
+  const [editAllowedModels, setEditAllowedModels] = useState<string[]>([]);
+  const [discoveredModels, setDiscoveredModels] = useState<AcpModelOption[]>([]);
+  const [loadingModels, setLoadingModels] = useState(false);
 
   // New custom ACP form state
   const [newName, setNewName] = useState('');
@@ -114,9 +172,6 @@ export function AcpSection({ user }: { user: User | null }) {
     try {
       const list = await api.acpStatus();
       setStatuses(list);
-      setSelectedSlug((prev) =>
-        prev && list.some((i) => i.agentSlug === prev) ? prev : (list[0]?.agentSlug ?? null),
-      );
     } catch (err) {
       setError(err instanceof Error ? err.message : t('settings.acp.loadFailed'));
     } finally {
@@ -134,7 +189,10 @@ export function AcpSection({ user }: { user: User | null }) {
     };
   }, []);
 
-  const selected = statuses.find((s) => s.agentSlug === selectedSlug) ?? statuses[0] ?? null;
+  const selected =
+    view.kind === 'detail'
+      ? (statuses.find((s) => s.agentSlug === view.slug) ?? null)
+      : null;
 
   useEffect(() => {
     if (!selected) return;
@@ -142,6 +200,8 @@ export function AcpSection({ user }: { user: User | null }) {
     setEditCommand(selected.command);
     setEditArgs(selected.args.length > 0 ? [...selected.args] : []);
     setEditScope(selected.authScope);
+    setEditAllowedModels(selected.allowedModels ? [...selected.allowedModels] : []);
+    setDiscoveredModels([]);
   }, [selected]);
 
   const stopPolling = () => {
@@ -149,6 +209,30 @@ export function AcpSection({ user }: { user: User | null }) {
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
+  };
+
+  const handleFetchModels = async (agentId: string) => {
+    setLoadingModels(true);
+    setError('');
+    try {
+      const res = await api.acpModels(agentId, true);
+      setDiscoveredModels(res.models);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  const toggleAllowedModelGroup = (modelIds: string[]) => {
+    setEditAllowedModels((prev) => {
+      const allSelected = modelIds.every((id) => prev.includes(id));
+      if (allSelected) {
+        const removeSet = new Set(modelIds);
+        return prev.filter((id) => !removeSet.has(id));
+      }
+      return Array.from(new Set([...prev, ...modelIds]));
+    });
   };
 
   const handleToggleEnabled = async (item: AcpPresetStatus) => {
@@ -177,6 +261,7 @@ export function AcpSection({ user }: { user: User | null }) {
           ...(selected.presetId ? { preset: selected.presetId } : {}),
           command: editCommand.trim(),
           args: editArgs.map((a) => a.trim()).filter(Boolean),
+          allowedModels: editAllowedModels,
           authScope: editScope,
         },
       });
@@ -195,7 +280,7 @@ export function AcpSection({ user }: { user: User | null }) {
     setError('');
     try {
       await api.deleteAgent(item.agentId);
-      setSelectedSlug(null);
+      setView({ kind: 'list' });
       await loadStatuses();
       notifyAgentsUpdated();
     } catch (err) {
@@ -228,13 +313,12 @@ export function AcpSection({ user }: { user: User | null }) {
           authScope: newScope,
         },
       });
-      setAddingCustom(false);
       setNewName('');
       setNewCommand('');
       setNewArgs(['--acp']);
       setNewScope('host');
       await loadStatuses();
-      setSelectedSlug(created.slug);
+      setView({ kind: 'detail', slug: created.slug });
       notifyAgentsUpdated();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -283,36 +367,492 @@ export function AcpSection({ user }: { user: User | null }) {
     setLoginSession(null);
   };
 
-  const statusSubtitle = (item: AcpPresetStatus) => {
-    if (!item.enabled) return t('settings.models.statusDisabled');
-    if (item.readiness === 'ready') return t('settings.acp.ready');
-    if (item.readiness === 'unauthenticated') return t('settings.acp.unauthenticated');
-    return t('settings.acp.notInstalled');
+  const statusMeta = (item: AcpPresetStatus) => {
+    if (!item.enabled) {
+      return {
+        label: t('settings.models.statusDisabled'),
+        dot: 'bg-muted-foreground/40',
+      };
+    }
+    if (item.readiness === 'ready') {
+      return {
+        label: t('settings.acp.ready'),
+        dot: 'bg-emerald-500',
+      };
+    }
+    if (item.readiness === 'unauthenticated') {
+      return {
+        label: t('settings.acp.unauthenticated'),
+        dot: 'bg-amber-500',
+      };
+    }
+    return {
+      label: t('settings.acp.notInstalled'),
+      dot: 'bg-muted-foreground/50',
+    };
   };
 
+  // --- Detail View (full width, matching ModelsSection) ---
+  if (view.kind === 'detail' && selected) {
+    const meta = statusMeta(selected);
+    const mergedGroups = groupDiscoveredModels(discoveredModels);
+
+    return (
+      <div className="min-w-0 space-y-5">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setView({ kind: 'list' });
+              setError('');
+            }}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <ChevronLeft className="size-4" />
+            {t('settings.models.back')}
+          </button>
+
+          <div className="flex items-center gap-2">
+            {user?.isAdmin && selected.agentId ? (
+              <ToggleSwitch
+                checked={selected.enabled}
+                disabled={saving}
+                onChange={() => void handleToggleEnabled(selected)}
+              />
+            ) : null}
+            {selected.custom && user?.isAdmin ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={saving}
+                onClick={() => void handleDeleteCustom(selected)}
+                className="h-7 px-2 text-destructive hover:text-destructive"
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <ProviderLogo item={selected} />
+          <div className="min-w-0">
+            <h3 className="truncate text-base font-medium">{selected.name}</h3>
+            <p className="truncate text-xs text-muted-foreground">{selected.description}</p>
+          </div>
+        </div>
+
+        {error ? (
+          <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            {error}
+          </div>
+        ) : null}
+
+        {/* Status & External Auth card */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-muted/25 px-4 py-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 text-xs font-medium">
+              <span className={cn('size-2 shrink-0 rounded-full', meta.dot)} />
+              <span>{meta.label}</span>
+            </div>
+            <div className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+              {selected.installed ? selected.loginCommand : selected.installHint}
+            </div>
+          </div>
+          {selected.presetId && selected.installed ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={selected.authenticated ? 'outline' : 'default'}
+              onClick={() => void handleStartLogin(selected)}
+              disabled={loginSession?.status === 'pending'}
+              className="shrink-0 whitespace-nowrap"
+            >
+              {selected.authenticated ? t('settings.acp.relogin') : t('settings.acp.login')}
+            </Button>
+          ) : null}
+        </div>
+
+        {/* Active external login panel */}
+        {loginSession && loginSession.presetId === selected.presetId ? (
+          <div className="space-y-2.5 rounded-2xl border bg-muted/20 p-3.5">
+            <div className="flex items-center justify-between text-xs font-medium">
+              <span className="flex items-center gap-1.5">
+                {loginSession.status === 'pending' ? (
+                  <Loader2 className="size-3.5 animate-spin text-primary" />
+                ) : loginSession.status === 'completed' ? (
+                  <CheckCircle2 className="size-3.5 text-emerald-500" />
+                ) : (
+                  <XCircle className="size-3.5 text-destructive" />
+                )}
+                {t('settings.acp.loginTitle')}
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleCancelLogin()}
+                className="cursor-pointer text-muted-foreground hover:text-foreground"
+              >
+                {loginSession.status === 'pending'
+                  ? t('settings.acp.cancel')
+                  : t('settings.acp.close')}
+              </button>
+            </div>
+            {loginSession.authUrl ? (
+              <a
+                href={loginSession.authUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#4176E6] px-3 py-1.5 text-xs font-medium text-white hover:opacity-90"
+              >
+                <ExternalLink className="size-3" />
+                {t('settings.acp.openAuthUrl')}
+              </a>
+            ) : null}
+            {loginSession.deviceCode ? (
+              <div className="text-xs">
+                <span className="text-muted-foreground">{t('settings.acp.deviceCode')}: </span>
+                <code className="rounded bg-background px-1.5 py-0.5 font-mono font-semibold">
+                  {loginSession.deviceCode}
+                </code>
+              </div>
+            ) : null}
+            {loginSession.error ? (
+              <p className="text-xs text-destructive">{loginSession.error}</p>
+            ) : null}
+            {loginSession.output ? (
+              <pre className="max-h-32 overflow-auto rounded-lg bg-background/80 p-2 font-mono text-[11px] text-muted-foreground whitespace-pre-wrap break-all">
+                {loginSession.output}
+              </pre>
+            ) : null}
+          </div>
+        ) : null}
+
+        {/* Admin Runtime & Model Allowlist settings */}
+        {user?.isAdmin && selected.agentId ? (
+          <div className="space-y-4 rounded-2xl border bg-card p-4">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-xs text-muted-foreground">{t('settings.acp.displayName')}</span>
+                <Input
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="h-8 text-xs"
+                />
+              </label>
+
+              <label className="block space-y-1">
+                <span className="text-xs text-muted-foreground">{t('settings.acp.authScope')}</span>
+                <select
+                  value={editScope}
+                  onChange={(e) => setEditScope(e.target.value as AcpAuthScope)}
+                  className="h-8 w-full rounded-md border bg-background px-2.5 text-xs"
+                >
+                  <option value="host">{t('settings.acp.scopeHost')}</option>
+                  <option value="user">{t('settings.acp.scopeUser')}</option>
+                </select>
+              </label>
+            </div>
+
+            <label className="block space-y-1">
+              <span className="text-xs text-muted-foreground">{t('settings.acp.executable')}</span>
+              <Input
+                value={editCommand}
+                onChange={(e) => setEditCommand(e.target.value)}
+                className="h-8 font-mono text-xs"
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">{t('settings.acp.args')}</span>
+                <button
+                  type="button"
+                  onClick={() => setEditArgs((prev) => [...prev, ''])}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] hover:bg-accent"
+                >
+                  <Plus className="size-3" />
+                  {t('settings.acp.addArg')}
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {editArgs.map((arg, idx) => (
+                  <div key={idx} className="flex items-center gap-1.5">
+                    <Input
+                      value={arg}
+                      onChange={(e) =>
+                        setEditArgs((prev) =>
+                          prev.map((v, i) => (i === idx ? e.target.value : v)),
+                        )
+                      }
+                      className="h-8 min-w-0 flex-1 font-mono text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditArgs((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      <X className="size-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Allowed models allowlist */}
+            <div className="space-y-2.5 border-t pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium">{t('settings.acp.allowedModels')}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {t('settings.acp.allowedModelsHint')}
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {editAllowedModels.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setEditAllowedModels([])}
+                      className="shrink-0 cursor-pointer whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                    >
+                      {t('settings.acp.allowAllModels')}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    disabled={loadingModels || !selected.installed}
+                    onClick={() => void handleFetchModels(selected.agentId!)}
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] hover:bg-accent disabled:opacity-50"
+                  >
+                    {loadingModels ? (
+                      <Loader2 className="size-3 animate-spin" />
+                    ) : (
+                      <RefreshCw className="size-3" />
+                    )}
+                    {t('settings.acp.fetchModels')}
+                  </button>
+                </div>
+              </div>
+
+              {mergedGroups.length > 0 ? (
+                <div className="max-h-52 space-y-1 overflow-y-auto rounded-xl border bg-muted/15 p-2">
+                  {mergedGroups.map((group) => {
+                    const checked = group.modelIds.some((id) =>
+                      editAllowedModels.includes(id),
+                    );
+                    return (
+                      <label
+                        key={group.key}
+                        className="flex cursor-pointer items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-xs hover:bg-accent/60"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAllowedModelGroup(group.modelIds)}
+                            className="size-3.5 shrink-0 rounded accent-[#4176E6]"
+                          />
+                          <span className="truncate font-medium">{group.baseName}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                          {group.levels.length > 0
+                            ? group.levels.join(' · ')
+                            : group.modelIds[0]}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : editAllowedModels.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {editAllowedModels.map((id) => (
+                    <span
+                      key={id}
+                      className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px]"
+                    >
+                      {id}
+                      <button
+                        type="button"
+                        onClick={() => toggleAllowedModelGroup([id])}
+                        className="cursor-pointer text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex justify-end pt-1">
+              <Button
+                type="button"
+                size="sm"
+                disabled={saving}
+                onClick={() => void handleSaveSelected()}
+              >
+                {t('settings.acp.save')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  // --- Add Custom ACP View (full width) ---
+  if (view.kind === 'add') {
+    return (
+      <div className="min-w-0 space-y-5">
+        <button
+          type="button"
+          onClick={() => {
+            setView({ kind: 'list' });
+            setError('');
+          }}
+          className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <ChevronLeft className="size-4" />
+          {t('settings.models.back')}
+        </button>
+
+        <h3 className="text-base font-medium">{t('settings.acp.addCustom')}</h3>
+
+        {error ? (
+          <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="space-y-4 rounded-2xl border bg-card p-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="block space-y-1">
+              <span className="text-xs text-muted-foreground">{t('settings.acp.displayName')}</span>
+              <Input
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                placeholder="QoderCN / OpenCode"
+                className="h-8 text-xs"
+              />
+            </label>
+
+            <label className="block space-y-1">
+              <span className="text-xs text-muted-foreground">{t('settings.acp.authScope')}</span>
+              <select
+                value={newScope}
+                onChange={(e) => setNewScope(e.target.value as AcpAuthScope)}
+                className="h-8 w-full rounded-md border bg-background px-2.5 text-xs"
+              >
+                <option value="host">{t('settings.acp.scopeHost')}</option>
+                <option value="user">{t('settings.acp.scopeUser')}</option>
+              </select>
+            </label>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-xs text-muted-foreground">{t('settings.acp.executable')}</span>
+            <Input
+              value={newCommand}
+              onChange={(e) => setNewCommand(e.target.value)}
+              placeholder="qodercn"
+              className="h-8 font-mono text-xs"
+            />
+          </label>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">{t('settings.acp.args')}</span>
+              <button
+                type="button"
+                onClick={() => setNewArgs((prev) => [...prev, ''])}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] hover:bg-accent"
+              >
+                <Plus className="size-3" />
+                {t('settings.acp.addArg')}
+              </button>
+            </div>
+            <div className="space-y-1.5">
+              {newArgs.map((arg, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <Input
+                    value={arg}
+                    onChange={(e) =>
+                      setNewArgs((prev) =>
+                        prev.map((v, i) => (i === idx ? e.target.value : v)),
+                      )
+                    }
+                    placeholder="--acp"
+                    className="h-8 min-w-0 flex-1 font-mono text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setNewArgs((prev) => prev.filter((_, i) => i !== idx))}
+                    className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex justify-end pt-1">
+            <Button
+              type="button"
+              size="sm"
+              disabled={saving}
+              onClick={() => void handleCreateCustom()}
+            >
+              {t('settings.acp.create')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // --- List View (full width cards, matching ModelsSection) ---
   return (
-    <div className="space-y-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
+    <div className="min-w-0 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-medium">{t('settings.acp')}</h2>
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
+            <span className="rounded-full bg-[#4176E6]/10 px-2 py-0.5 text-[11px] font-medium text-[#4176E6] dark:bg-[#7AAAFF]/15 dark:text-[#7AAAFF]">
               Beta
             </span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">{t('settings.acp.hint')}</p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void loadStatuses()}
-          disabled={loading}
-          className="shrink-0 gap-1.5"
-        >
-          <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
-          {t('settings.acp.refresh')}
-        </Button>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void loadStatuses()}
+            disabled={loading}
+            className="gap-1.5 whitespace-nowrap"
+          >
+            <RefreshCw className={cn('size-3.5', loading && 'animate-spin')} />
+            {t('settings.acp.refresh')}
+          </Button>
+          {user?.isAdmin ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => {
+                setView({ kind: 'add' });
+                setError('');
+              }}
+              className="gap-1 whitespace-nowrap"
+            >
+              <Plus className="size-3.5" />
+              {t('settings.acp.addCustom')}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {error ? (
@@ -327,345 +867,42 @@ export function AcpSection({ user }: { user: User | null }) {
           {t('settings.acp.checking')}
         </div>
       ) : (
-        <div className="grid grid-cols-1 overflow-hidden rounded-2xl border bg-card sm:grid-cols-[210px_1fr]">
-          {/* Left provider list */}
-          <div className="flex flex-col border-b sm:border-b-0 sm:border-r">
-            <div className="flex-1 divide-y divide-border/40">
-              {statuses.map((item) => {
-                const isSelected = !addingCustom && selected?.agentSlug === item.agentSlug;
-                return (
-                  <div
-                    key={item.agentSlug}
-                    onClick={() => {
-                      setAddingCustom(false);
-                      setSelectedSlug(item.agentSlug);
-                    }}
-                    className={cn(
-                      'flex cursor-pointer items-center justify-between gap-2 px-3 py-2.5 transition-colors',
-                      isSelected ? 'bg-accent/80' : 'hover:bg-accent/40',
-                    )}
-                  >
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <ProviderLogo item={item} />
-                      <div className="min-w-0">
-                        <div className="truncate text-xs font-medium">{item.name}</div>
-                        <div className="truncate text-[11px] text-muted-foreground">
-                          {statusSubtitle(item)}
-                        </div>
-                      </div>
-                    </div>
-                    {user?.isAdmin && item.agentId ? (
-                      <ToggleSwitch
-                        checked={item.enabled}
-                        disabled={saving}
-                        onChange={() => void handleToggleEnabled(item)}
-                      />
-                    ) : null}
-                  </div>
-                );
-              })}
-            </div>
-
-            {user?.isAdmin ? (
-              <button
-                type="button"
+        <div className="divide-y divide-border/50 overflow-hidden rounded-2xl border bg-card">
+          {statuses.map((item) => {
+            const meta = statusMeta(item);
+            return (
+              <div
+                key={item.agentSlug}
                 onClick={() => {
-                  setAddingCustom(true);
+                  setView({ kind: 'detail', slug: item.agentSlug });
                   setError('');
                 }}
-                className={cn(
-                  'flex w-full cursor-pointer items-center gap-2 border-t px-3 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground',
-                  addingCustom && 'bg-accent/80 text-foreground',
-                )}
+                className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-accent/40"
               >
-                <Plus className="size-3.5" />
-                {t('settings.acp.addCustom')}
-              </button>
-            ) : null}
-          </div>
-
-          {/* Right detail / add form pane */}
-          <div className="p-4 space-y-4">
-            {addingCustom ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-sm font-medium">{t('settings.acp.addCustom')}</h3>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setAddingCustom(false)}
-                  >
-                    {t('settings.acp.cancel')}
-                  </Button>
-                </div>
-
-                <div className="space-y-3">
-                  <label className="block space-y-1">
-                    <span className="text-xs text-muted-foreground">{t('settings.acp.displayName')}</span>
-                    <Input
-                      value={newName}
-                      onChange={(e) => setNewName(e.target.value)}
-                      placeholder="QoderCN / OpenCode"
-                      className="h-8 text-xs"
-                    />
-                  </label>
-
-                  <label className="block space-y-1">
-                    <span className="text-xs text-muted-foreground">{t('settings.acp.executable')}</span>
-                    <Input
-                      value={newCommand}
-                      onChange={(e) => setNewCommand(e.target.value)}
-                      placeholder="qodercn"
-                      className="h-8 font-mono text-xs"
-                    />
-                  </label>
-
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">{t('settings.acp.args')}</span>
-                      <button
-                        type="button"
-                        onClick={() => setNewArgs((prev) => [...prev, ''])}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] hover:bg-accent"
-                      >
-                        <Plus className="size-3" />
-                        {t('settings.acp.addArg')}
-                      </button>
-                    </div>
-                    <div className="space-y-1.5">
-                      {newArgs.map((arg, idx) => (
-                        <div key={idx} className="flex items-center gap-1.5">
-                          <Input
-                            value={arg}
-                            onChange={(e) =>
-                              setNewArgs((prev) =>
-                                prev.map((v, i) => (i === idx ? e.target.value : v)),
-                              )
-                            }
-                            placeholder="--acp"
-                            className="h-8 font-mono text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setNewArgs((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                          >
-                            <X className="size-3.5" />
-                          </button>
-                        </div>
-                      ))}
+                <div className="flex min-w-0 items-center gap-3">
+                  <ProviderLogo item={item} />
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-medium">{item.name}</div>
+                    <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <span className={cn('size-1.5 shrink-0 rounded-full', meta.dot)} />
+                      <span className="truncate">{meta.label}</span>
                     </div>
                   </div>
-
-                  <label className="flex items-center justify-between gap-2 pt-1 text-xs">
-                    <span className="text-muted-foreground">{t('settings.acp.authScope')}</span>
-                    <select
-                      value={newScope}
-                      onChange={(e) => setNewScope(e.target.value as AcpAuthScope)}
-                      className="rounded-md border bg-background px-2 py-1 text-xs"
-                    >
-                      <option value="host">{t('settings.acp.scopeHost')}</option>
-                      <option value="user">{t('settings.acp.scopeUser')}</option>
-                    </select>
-                  </label>
                 </div>
 
-                <div className="flex justify-end gap-2 pt-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={saving}
-                    onClick={() => void handleCreateCustom()}
-                  >
-                    {t('settings.acp.create')}
-                  </Button>
-                </div>
-              </div>
-            ) : selected ? (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between gap-2 border-b pb-3">
-                  <div className="flex items-center gap-2">
-                    <ProviderLogo item={selected} />
-                    <span className="text-sm font-medium">{selected.name}</span>
-                  </div>
-                  {selected.custom && user?.isAdmin ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
+                <div className="flex shrink-0 items-center gap-3">
+                  {user?.isAdmin && item.agentId ? (
+                    <ToggleSwitch
+                      checked={item.enabled}
                       disabled={saving}
-                      onClick={() => void handleDeleteCustom(selected)}
-                      className="h-7 px-2 text-destructive hover:text-destructive"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </Button>
+                      onChange={() => void handleToggleEnabled(item)}
+                    />
                   ) : null}
+                  <ChevronRight className="size-4 text-muted-foreground" />
                 </div>
-
-                {/* Status & Account row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/30 px-3 py-2.5 text-xs">
-                  <div>
-                    <div className="font-medium">{statusSubtitle(selected)}</div>
-                    <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                      {selected.installed ? selected.loginCommand : selected.installHint}
-                    </div>
-                  </div>
-                  {selected.presetId && selected.installed ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant={selected.authenticated ? 'outline' : 'default'}
-                      onClick={() => void handleStartLogin(selected)}
-                      disabled={loginSession?.status === 'pending'}
-                    >
-                      {selected.authenticated ? t('settings.acp.relogin') : t('settings.acp.login')}
-                    </Button>
-                  ) : null}
-                </div>
-
-                {/* Active external login panel */}
-                {loginSession && loginSession.presetId === selected.presetId ? (
-                  <div className="space-y-2.5 rounded-xl border bg-muted/20 p-3">
-                    <div className="flex items-center justify-between text-xs font-medium">
-                      <span className="flex items-center gap-1.5">
-                        {loginSession.status === 'pending' ? (
-                          <Loader2 className="size-3.5 animate-spin text-primary" />
-                        ) : loginSession.status === 'completed' ? (
-                          <CheckCircle2 className="size-3.5 text-emerald-500" />
-                        ) : (
-                          <XCircle className="size-3.5 text-destructive" />
-                        )}
-                        {t('settings.acp.loginTitle')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCancelLogin()}
-                        className="cursor-pointer text-muted-foreground hover:text-foreground"
-                      >
-                        {loginSession.status === 'pending'
-                          ? t('settings.acp.cancel')
-                          : t('settings.acp.close')}
-                      </button>
-                    </div>
-                    {loginSession.authUrl ? (
-                      <a
-                        href={loginSession.authUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
-                      >
-                        <ExternalLink className="size-3" />
-                        {t('settings.acp.openAuthUrl')}
-                      </a>
-                    ) : null}
-                    {loginSession.deviceCode ? (
-                      <div className="text-xs">
-                        <span className="text-muted-foreground">{t('settings.acp.deviceCode')}: </span>
-                        <code className="rounded bg-background px-1.5 py-0.5 font-mono font-semibold">
-                          {loginSession.deviceCode}
-                        </code>
-                      </div>
-                    ) : null}
-                    {loginSession.error ? (
-                      <p className="text-xs text-destructive">{loginSession.error}</p>
-                    ) : null}
-                    {loginSession.output ? (
-                      <pre className="max-h-32 overflow-auto rounded-lg bg-background/80 p-2 font-mono text-[11px] text-muted-foreground whitespace-pre-wrap break-all">
-                        {loginSession.output}
-                      </pre>
-                    ) : null}
-                  </div>
-                ) : null}
-
-                {/* Runtime configuration (admin editable) */}
-                {user?.isAdmin && selected.agentId ? (
-                  <div className="space-y-3 border-t pt-3">
-                    <label className="block space-y-1">
-                      <span className="text-xs text-muted-foreground">{t('settings.acp.displayName')}</span>
-                      <Input
-                        value={editName}
-                        onChange={(e) => setEditName(e.target.value)}
-                        className="h-8 text-xs"
-                      />
-                    </label>
-
-                    <label className="flex items-center justify-between gap-2 text-xs">
-                      <span className="text-muted-foreground">{t('settings.acp.authScope')}</span>
-                      <select
-                        value={editScope}
-                        onChange={(e) => setEditScope(e.target.value as AcpAuthScope)}
-                        className="rounded-md border bg-background px-2 py-1 text-xs"
-                      >
-                        <option value="host">{t('settings.acp.scopeHost')}</option>
-                        <option value="user">{t('settings.acp.scopeUser')}</option>
-                      </select>
-                    </label>
-
-                    <label className="block space-y-1">
-                      <span className="text-xs text-muted-foreground">{t('settings.acp.executable')}</span>
-                      <Input
-                        value={editCommand}
-                        onChange={(e) => setEditCommand(e.target.value)}
-                        className="h-8 font-mono text-xs"
-                      />
-                    </label>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs text-muted-foreground">{t('settings.acp.args')}</span>
-                        <button
-                          type="button"
-                          onClick={() => setEditArgs((prev) => [...prev, ''])}
-                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] hover:bg-accent"
-                        >
-                          <Plus className="size-3" />
-                          {t('settings.acp.addArg')}
-                        </button>
-                      </div>
-                      <div className="space-y-1.5">
-                        {editArgs.map((arg, idx) => (
-                          <div key={idx} className="flex items-center gap-1.5">
-                            <Input
-                              value={arg}
-                              onChange={(e) =>
-                                setEditArgs((prev) =>
-                                  prev.map((v, i) => (i === idx ? e.target.value : v)),
-                                )
-                              }
-                              className="h-8 font-mono text-xs"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setEditArgs((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              className="grid size-7 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                            >
-                              <X className="size-3.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-
-                    <div className="flex justify-end pt-1">
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={saving}
-                        onClick={() => void handleSaveSelected()}
-                      >
-                        {t('settings.acp.save')}
-                      </Button>
-                    </div>
-                  </div>
-                ) : null}
               </div>
-            ) : null}
-          </div>
+            );
+          })}
         </div>
       )}
     </div>

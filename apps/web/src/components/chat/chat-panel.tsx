@@ -67,6 +67,7 @@ import { UsageEmbedded } from '@/components/usage/usage-embedded';
 import { parseSkillsPath, type EmbeddedSkillsRoute } from '@/components/skills/skills-route';
 import { McpEmbedded } from '@/components/mcp/mcp-embedded';
 import { parseMcpPath, type EmbeddedMcpRoute } from '@/components/mcp/mcp-route';
+import { AGENTS_UPDATED_EVENT } from '@/lib/agent-logo';
 import { api } from '@/lib/api';
 import { MODELS_UPDATED_EVENT } from '@/lib/model-events';
 import { SKILLS_UPDATED_EVENT } from '@/lib/skill-events';
@@ -2345,34 +2346,47 @@ export function ChatPanel({
   const isAcpAgent = selectedAgent?.adapter === 'acp';
 
   useEffect(() => {
-    if (!selectedAgent || selectedAgent.adapter !== 'acp') return;
-    const targetId = selectedAgent.id;
-    const targetSlug = selectedAgent.slug;
-    if (acpModelsByAgent[targetId]) return;
+    const onAgentsUpdated = () => {
+      setAcpModelsByAgent({});
+    };
+    window.addEventListener(AGENTS_UPDATED_EVENT, onAgentsUpdated);
+    return () => {
+      window.removeEventListener(AGENTS_UPDATED_EVENT, onAgentsUpdated);
+    };
+  }, []);
+
+  useEffect(() => {
+    const acpAgents = enabledAgents.filter((a) => a.adapter === 'acp');
+    if (acpAgents.length === 0) return;
     let cancelled = false;
-    void api.acpModels(targetId).then((res) => {
-      if (cancelled) return;
-      setAcpModelsByAgent((prev) => ({ ...prev, [targetId]: res }));
-      const defaultModel =
-        res.models.find((m) => m.modelId === res.currentModelId) ?? res.models[0];
-      if (defaultModel) {
-        const thoughtVal = defaultModel.defaultThoughtLevel ?? defaultModel.thoughtLevels?.[0]?.value;
-        const initialKey =
-          defaultModel.thoughtConfigId && thoughtVal
-            ? `acp:${targetSlug}/${defaultModel.modelId}::${defaultModel.thoughtConfigId}=${thoughtVal}`
-            : `acp:${targetSlug}/${defaultModel.modelId}`;
-        setAcpModelByAgent((prev) =>
-          prev[targetId] ? prev : { ...prev, [targetId]: initialKey },
-        );
-      }
-    }).catch(() => {
-      if (cancelled) return;
-      setAcpModelsByAgent((prev) => ({ ...prev, [targetId]: { models: [] } }));
-    });
+    for (const acpAgent of acpAgents) {
+      if (acpModelsByAgent[acpAgent.id]) continue;
+      const targetId = acpAgent.id;
+      const targetSlug = acpAgent.slug;
+      void api.acpModels(targetId).then((res) => {
+        if (cancelled) return;
+        setAcpModelsByAgent((prev) => ({ ...prev, [targetId]: res }));
+        const defaultModel =
+          res.models.find((m) => m.modelId === res.currentModelId) ?? res.models[0];
+        if (defaultModel) {
+          const thoughtVal = defaultModel.defaultThoughtLevel ?? defaultModel.thoughtLevels?.[0]?.value;
+          const initialKey =
+            defaultModel.thoughtConfigId && thoughtVal
+              ? `acp:${targetSlug}/${defaultModel.modelId}::${defaultModel.thoughtConfigId}=${thoughtVal}`
+              : `acp:${targetSlug}/${defaultModel.modelId}`;
+          setAcpModelByAgent((prev) =>
+            prev[targetId] ? prev : { ...prev, [targetId]: initialKey },
+          );
+        }
+      }).catch(() => {
+        if (cancelled) return;
+        setAcpModelsByAgent((prev) => ({ ...prev, [targetId]: { models: [] } }));
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [selectedAgent, acpModelsByAgent]);
+  }, [enabledAgents, acpModelsByAgent]);
 
   const activeAcpModelKey = selectedAgent ? (acpModelByAgent[selectedAgent.id] ?? '') : '';
   modelRef.current = isAcpAgent ? activeAcpModelKey : modelKey;

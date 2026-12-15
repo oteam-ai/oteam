@@ -9,6 +9,7 @@ import type {
 import { AgentGateway } from '../agents/gateway/agent-gateway';
 import { sanitizeAgentConfig } from '../agents/agent-config';
 import { parseAcpModelSelection } from '../agents/adapters/acp/acp.adapter';
+import { acpSessionPool } from '../agents/adapters/acp/acp-session-pool';
 import { clampPermission, maxPermissionFromEnv } from '../agents/permission-policy';
 import { canonicalUserHome, verifyRootInside } from '../common/safe-path';
 import { getUserHome } from '../config/paths';
@@ -265,6 +266,11 @@ export class ChatService {
         conversationId: conversation.id,
         agentId: agent.id,
       });
+
+      if (agent.adapter !== 'acp') {
+        // Switching away from an ACP provider to Pi/CLI disposes any idle ACP subprocess.
+        acpSessionPool.dispose(conversation.id);
+      }
 
       const stream = this.agents.run(
         { id: agent.id, slug: agent.slug, adapter: agent.adapter, config },

@@ -87,15 +87,34 @@ export class AcpAuthService {
   private readonly loginSessions = new Map<string, InternalLoginSession>();
   private readonly modelCache = new Map<string, { expiresAt: number; data: AcpModelsResponse }>();
 
-  async listModels(agent: AgentDto, userHome: string): Promise<AcpModelsResponse> {
+  async listModels(
+    agent: AgentDto,
+    userHome: string,
+    opts?: { includeAll?: boolean },
+  ): Promise<AcpModelsResponse> {
     if (agent.adapter !== 'acp') return { models: [] };
 
     const config = (agent.config ?? {}) as AcpAgentConfig;
+    const allowedModels = Array.isArray(config.allowedModels)
+      ? config.allowedModels.filter((m): m is string => typeof m === 'string' && m.length > 0)
+      : [];
+
+    const applyFilter = (raw: AcpModelsResponse): AcpModelsResponse => {
+      if (opts?.includeAll || allowedModels.length === 0) return raw;
+      const allowSet = new Set(allowedModels);
+      const filtered = raw.models.filter((m) => allowSet.has(m.modelId));
+      const currentModelId =
+        raw.currentModelId && allowSet.has(raw.currentModelId)
+          ? raw.currentModelId
+          : filtered[0]?.modelId;
+      return { models: filtered, currentModelId };
+    };
+
     const authScope = normalizeAcpAuthScope(config.authScope);
     const cacheKey = `${agent.id}:${authScope}:${authScope === 'user' ? userHome : 'host'}`;
     const cached = this.modelCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
+      return applyFilter(cached.data);
     }
 
     const env = buildAcpEnv(authScope, userHome);
@@ -216,7 +235,7 @@ export class AcpAuthService {
           data,
         });
       }
-      return data;
+      return applyFilter(data);
     } catch {
       return { models: [] };
     } finally {
@@ -276,6 +295,9 @@ export class AcpAuthService {
           args: Array.isArray(rawConfig.args)
             ? rawConfig.args.filter((a): a is string => typeof a === 'string')
             : preset.args,
+          allowedModels: Array.isArray(rawConfig.allowedModels)
+            ? rawConfig.allowedModels.filter((m): m is string => typeof m === 'string')
+            : undefined,
           enabled: agent?.enabled ?? false,
           authScope,
           installed,
@@ -310,6 +332,9 @@ export class AcpAuthService {
         description: agent.description ?? '',
         command,
         args,
+        allowedModels: Array.isArray(rawConfig.allowedModels)
+          ? rawConfig.allowedModels.filter((m): m is string => typeof m === 'string')
+          : undefined,
         enabled: agent.enabled,
         authScope,
         installed,

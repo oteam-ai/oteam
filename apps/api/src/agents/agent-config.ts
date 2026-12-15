@@ -60,6 +60,23 @@ export function sanitizeAgentConfig(
     } else {
       delete config.args;
     }
+    if (Array.isArray(config.allowedModels)) {
+      const cleaned = Array.from(
+        new Set(
+          config.allowedModels
+            .filter((m): m is string => typeof m === 'string')
+            .map((m) => m.trim())
+            .filter(Boolean),
+        ),
+      );
+      if (cleaned.length > 0) {
+        config.allowedModels = cleaned;
+      } else {
+        delete config.allowedModels;
+      }
+    } else {
+      delete config.allowedModels;
+    }
     config.authScope = normalizeAcpAuthScope(config.authScope);
   }
   return config;
