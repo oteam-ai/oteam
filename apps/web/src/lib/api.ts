@@ -310,6 +310,8 @@ export const api = {
     return request<Conversation[]>(`/conversations${query === '' ? '' : `?${query}`}`);
   },
   workspaces: () => request<Workspace[]>('/workspaces'),
+  homeDir: (path: string) =>
+    request<WorkspaceDirListing>(`/home/list?path=${encodeURIComponent(path)}`),
   workspaceDir: (workspaceId: string, path: string) =>
     request<WorkspaceDirListing>(
       `/workspaces/${encodeURIComponent(workspaceId)}/list?path=${encodeURIComponent(path)}`,

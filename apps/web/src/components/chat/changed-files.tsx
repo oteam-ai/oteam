@@ -114,7 +114,7 @@ export function ChangedFiles({
           <button
             key={file.path}
             type="button"
-            onClick={() => onPreview({ workspaceId, path: file.path, name: file.name })}
+            onClick={() => onPreview({ scope: 'workspace', workspaceId, path: file.path, name: file.name })}
             aria-label={t('chat.files.openPreview', { name: file.name })}
             title={file.path}
             className="group flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-2xl border border-black/[0.05] bg-[#F7F8F9] p-3 text-left transition-colors hover:bg-[#F1F3F5] dark:border-white/[0.06] dark:bg-[#252527] dark:hover:bg-[#2C2C2E]"
