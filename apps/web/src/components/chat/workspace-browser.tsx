@@ -150,7 +150,7 @@ export function WorkspaceBrowserDialog({
                       type="button"
                       onClick={() => {
                         if (workspaceId === null) return;
-                        onPreview({ workspaceId, path: entry.path, name: entry.name });
+                        onPreview({ scope: 'workspace', workspaceId, path: entry.path, name: entry.name });
                         onClose();
                       }}
                       title={entry.path}

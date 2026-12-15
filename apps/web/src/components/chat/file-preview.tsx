@@ -1,6 +1,11 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { Download, ExternalLink, Loader2, X } from 'lucide-react';
 import { browserApiBase } from '@/lib/api-base';
 import { getToken } from '@/lib/auth';
@@ -8,12 +13,10 @@ import { Markdown } from '@/components/chat/markdown';
 import { CodePreview, CODE_EXTENSIONS } from '@/components/chat/code-preview';
 import { useI18n } from '@/i18n';
 
-/** One workspace file opened from the answer's changed-file list. */
-export interface PreviewTarget {
-  workspaceId: string;
-  path: string;
-  name: string;
-}
+/** One workspace or user-home file opened in the preview drawer. */
+export type PreviewTarget =
+  | { scope: 'workspace'; workspaceId: string; path: string; name: string }
+  | { scope: 'home'; path: string; name: string };
 
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp', 'svg', 'ico']);
 const OFFICE_EXTENSIONS = new Set(['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf']);
@@ -29,12 +32,24 @@ function extensionOf(name: string): string {
   return index <= 0 ? '' : name.slice(index + 1).toLowerCase();
 }
 
+export function isImageFileName(name: string): boolean {
+  return IMAGE_EXTENSIONS.has(extensionOf(name));
+}
+
 function workspaceFileUrl(workspaceId: string, path: string): string {
   return `${browserApiBase()}/api/workspaces/${encodeURIComponent(workspaceId)}/file?path=${encodeURIComponent(path)}`;
 }
 
 function workspacePreviewUrl(workspaceId: string, path: string): string {
   return `${browserApiBase()}/api/workspaces/${encodeURIComponent(workspaceId)}/preview?path=${encodeURIComponent(path)}`;
+}
+
+function homeFileUrl(path: string): string {
+  return `${browserApiBase()}/api/home/file?path=${encodeURIComponent(path)}`;
+}
+
+function homePreviewUrl(path: string): string {
+  return `${browserApiBase()}/api/home/preview?path=${encodeURIComponent(path)}`;
 }
 
 function authHeaders(): Record<string, string> {
@@ -51,12 +66,16 @@ function triggerDownload(url: string, name: string): void {
   anchor.remove();
 }
 
-/** Right-side preview drawer for images, PDFs, office documents, rendered HTML/Markdown and text files. */
+/** Docked right-side preview pane for images, PDFs, office documents, rendered HTML/Markdown and text files. */
 export function FilePreviewPanel({
   target,
+  width,
+  onWidthChange,
   onClose,
 }: {
   target: PreviewTarget | null;
+  width: number;
+  onWidthChange: (width: number) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -76,8 +95,18 @@ export function FilePreviewPanel({
   const isCode = CODE_EXTENSIONS.has(extension);
   const isOffice = OFFICE_EXTENSIONS.has(extension);
   const isText = TEXT_EXTENSIONS.has(extension) || extension === '';
-  const fileUrl = target === null ? '' : workspaceFileUrl(target.workspaceId, target.path);
-  const previewUrl = target === null ? '' : workspacePreviewUrl(target.workspaceId, target.path);
+  const fileUrl =
+    target === null
+      ? ''
+      : target.scope === 'home'
+        ? homeFileUrl(target.path)
+        : workspaceFileUrl(target.workspaceId, target.path);
+  const previewUrl =
+    target === null
+      ? ''
+      : target.scope === 'home'
+        ? homePreviewUrl(target.path)
+        : workspacePreviewUrl(target.workspaceId, target.path);
 
   // Preview auth must match the rest of the app (Bearer token): the session
   // cookie is gone after a browser restart, so raw URL loading would 401.
@@ -136,6 +165,32 @@ export function FilePreviewPanel({
     };
   }, [target, fileUrl, previewUrl, isImage, isPdf, isHtml, isMarkdown, isCode, isOffice, isText]);
 
+  function beginResize(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = width;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    const onMove = (move: PointerEvent): void => {
+      onWidthChange(startWidth + (startX - move.clientX));
+    };
+    const onUp = (): void => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  }
+
+  function resizeByKeyboard(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    onWidthChange(width + (event.key === 'ArrowLeft' ? 24 : -24));
+  }
+
   if (target === null) return null;
 
   const download = async () => {
@@ -164,20 +219,30 @@ export function FilePreviewPanel({
   const failed = isBinary ? blobFailed : textFailed;
 
   return (
-    <>
-      <div className="fixed inset-0 z-40 bg-black/20" onClick={onClose} aria-hidden="true" />
-      <aside
-        role="dialog"
-        aria-label={t('chat.preview.title')}
-        className="fixed right-0 top-0 z-50 flex h-dvh w-[min(760px,55vw)] min-w-[340px] max-w-full flex-col border-l bg-background shadow-2xl"
+    <aside
+      role="complementary"
+      aria-label={t('chat.preview.title')}
+      style={{ width }}
+      className="fixed right-0 top-0 z-40 flex h-dvh max-w-full min-w-0 flex-col border-l bg-background"
+    >
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('chat.preview.resize')}
+        tabIndex={0}
+        onPointerDown={beginResize}
+        onKeyDown={resizeByKeyboard}
+        className="group/preview-resize absolute -left-2 top-0 z-10 flex h-full w-4 cursor-col-resize touch-none items-center justify-center outline-none focus-visible:outline-none"
       >
-        <header className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
+        <span className="h-12 w-[3px] rounded-full bg-black/15 opacity-0 transition-opacity group-hover/preview-resize:opacity-100 group-focus-visible/preview-resize:opacity-100 group-active/preview-resize:opacity-100 dark:bg-white/25" />
+      </div>
+      <header className="flex shrink-0 items-center gap-2 border-b px-4 py-3">
           <div className="flex min-w-0 flex-1 flex-col">
             <span className="truncate text-sm font-medium text-[#0F1115] dark:text-[#F9FAFB]">
               {target.name}
             </span>
             <span className="truncate text-[11px] text-[#81858C] dark:text-[#ADB2B8]">
-              {target.path}
+              {target.scope === 'home' ? `~/${target.path}` : target.path}
             </span>
           </div>
           <button
@@ -292,6 +357,5 @@ export function FilePreviewPanel({
           )}
         </div>
       </aside>
-    </>
   );
 }

@@ -27,6 +27,8 @@ export interface ChatPageProps {
   initialMcpOpen?: boolean;
   /** `/mcp` path (including query) to open, e.g. a detail deep link. */
   initialMcpPath?: string;
+  /** Open the embedded home directory browser on first render (`/home` route). */
+  initialHomeOpen?: boolean;
 }
 
 /**
@@ -44,6 +46,7 @@ export function ChatPage({
   initialKnowledgePath,
   initialMcpOpen = false,
   initialMcpPath,
+  initialHomeOpen = false,
 }: ChatPageProps) {
   const router = useRouter();
   const { t } = useI18n();
@@ -110,6 +113,7 @@ export function ChatPage({
           initialKnowledgePath={initialKnowledgePath}
           initialMcpOpen={initialMcpOpen}
           initialMcpPath={initialMcpPath}
+          initialHomeOpen={initialHomeOpen}
         />
       ) : null}
       {splashVisible ? <BrandSplash exiting={ready} label={t('chat.loading')} /> : null}

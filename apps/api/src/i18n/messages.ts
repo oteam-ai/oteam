@@ -22,6 +22,7 @@ export type MessageKey =
   | 'workspace.fileTooLarge'
   | 'workspace.uploadFailed'
   | 'workspace.reorderInvalidIds'
+  | 'home.pathInvalid'
   | 'common.newChat'
   | 'adapter.unknown'
   | 'gateway.failed'
@@ -169,6 +170,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'workspace.fileTooLarge': 'the uploaded file is too large',
     'workspace.uploadFailed': 'failed to upload file: {message}',
     'workspace.reorderInvalidIds': 'one or more conversation ids are invalid',
+    'home.pathInvalid': 'path is invalid',
     'common.newChat': 'New chat',
     'adapter.unknown': 'unknown agent adapter: {kind}',
     'gateway.failed': 'agent adapter failed: {message}',
@@ -320,6 +322,7 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'workspace.fileTooLarge': '文件过大',
     'workspace.uploadFailed': '上传文件失败：{message}',
     'workspace.reorderInvalidIds': '存在无效的会话 ID',
+    'home.pathInvalid': '路径无效',
     'common.newChat': '新会话',
     'adapter.unknown': '未知的智能体适配器：{kind}',
     'gateway.failed': '智能体适配器执行失败：{message}',
