@@ -108,6 +108,10 @@ pnpm dev
 - 环境变量白名单、网络开关与权限上限（`OTEAM_MAX_PERMISSION`）约束执行范围。
 - 沙箱不可用时默认拒绝执行（`OTEAM_SANDBOX=required`）；CLI Agent 默认禁用，创建 Agent 需要管理员。
 
+## 社区
+
+加入 oteam 的 Discord 社区——提问、求助、看大家在做什么：https://discord.gg/mm5Mmpm4M
+
 ## Star 项目
 
 如果 oteam 帮助了你的团队，欢迎点一个 Star——这会让更多人发现它。

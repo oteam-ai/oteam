@@ -108,6 +108,10 @@ Both servers bind `0.0.0.0`, so other devices on the same LAN can open `http://<
 - An environment whitelist, network switch and permission ceiling (`OTEAM_MAX_PERMISSION`) keep execution bounded.
 - Fails closed (`OTEAM_SANDBOX=required`) when no sandbox is available; CLI agents are disabled by default and creating agents requires an admin.
 
+## Community
+
+Join the oteam community on Discord — questions, help, and what people are building: https://discord.gg/mm5Mmpm4M
+
 ## Star the Project
 
 If oteam helps your team, give us a star — it helps more people find it.
