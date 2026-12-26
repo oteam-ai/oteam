@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Loader2 } from 'lucide-react';
+import { ChevronRight, Loader2, Search, X } from 'lucide-react';
 import type { WorkspaceDirEntry } from '@oteam/shared';
 import { DshFolder } from '@/components/chat/dsh-icons';
 import { extensionOf, tileStyle } from '@/components/chat/changed-files';
@@ -27,12 +27,19 @@ export function HomeBrowserPage({
   onExit,
   onPreview,
   preview,
+  initialPath = null,
+  variant = 'page',
+  active = true,
 }: {
   onExit: () => void;
   onPreview: (target: PreviewTarget) => void;
   preview: PreviewTarget | null;
+  initialPath?: string | null;
+  variant?: 'page' | 'panel';
+  active?: boolean;
 }) {
   const { t } = useI18n();
+  const embedded = variant === 'panel';
   const listRef = useRef<HTMLDivElement>(null);
   const [folders, setFolders] = useState<WorkspaceDirEntry[]>([]);
   const [foldersLoading, setFoldersLoading] = useState(true);
@@ -43,6 +50,7 @@ export function HomeBrowserPage({
   const [truncated, setTruncated] = useState(false);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [filterQuery, setFilterQuery] = useState('');
 
   useEffect(() => {
     let cancelled = false;
@@ -60,11 +68,28 @@ export function HomeBrowserPage({
               left.name.localeCompare(right.name),
           );
         setFolders(dirs);
-        const first = dirs[0]?.path ?? null;
-        setSelectedFolder(first);
-        if (first !== null) {
+        const requested = (initialPath ?? '')
+          .replace(/\\/g, '/')
+          .replace(/^\/+|\/+$/g, '');
+        let nextFolder: string | null = null;
+        let nextPath = '';
+        if (requested !== '') {
+          const [top, ...rest] = requested.split('/').filter(Boolean);
+          if (top !== undefined && dirs.some((dir) => dir.path === top)) {
+            nextFolder = top;
+            nextPath = [top, ...rest].join('/');
+          }
+        }
+        if (nextFolder === null) {
+          nextFolder = dirs[0]?.path ?? null;
+          nextPath = nextFolder ?? '';
+        }
+        setSelectedFolder(nextFolder);
+        if (nextFolder !== null) {
           setLoading(true);
-          setPath(first);
+          setPath(nextPath);
+        } else {
+          setPath('');
         }
       })
       .catch(() => {
@@ -79,7 +104,7 @@ export function HomeBrowserPage({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [initialPath]);
 
   useEffect(() => {
     if (path === '') return undefined;
@@ -105,8 +130,13 @@ export function HomeBrowserPage({
   }, [path]);
 
   useEffect(() => {
+    if (embedded) return;
     document.title = `${t('chat.home.browseTitle')} - oteam`;
-  }, [t]);
+  }, [embedded, t]);
+
+  useEffect(() => {
+    setFilterQuery('');
+  }, [path]);
 
   function goTo(nextPath: string): void {
     if (nextPath === path) return;
@@ -121,9 +151,17 @@ export function HomeBrowserPage({
 
   const segments = path === '' ? [] : path.split('/');
   const pending = foldersLoading || loading;
+  const normalizedQuery = filterQuery.trim().toLowerCase();
+  const visibleEntries = useMemo(
+    () =>
+      normalizedQuery === ''
+        ? entries
+        : entries.filter((entry) => entry.name.toLowerCase().includes(normalizedQuery)),
+    [entries, normalizedQuery],
+  );
   const files = useMemo(
-    () => entries.filter((entry) => entry.kind === 'file'),
-    [entries],
+    () => visibleEntries.filter((entry) => entry.kind === 'file'),
+    [visibleEntries],
   );
   const images = useMemo(
     () => files.filter((entry) => isImageFileName(entry.name)),
@@ -146,6 +184,7 @@ export function HomeBrowserPage({
   }, [selectedPath, entries]);
 
   useEffect(() => {
+    if (!active) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -183,20 +222,22 @@ export function HomeBrowserPage({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [files, images, previewIsImage, onPreview, selectedFileIndex, selectedImageIndex]);
+  }, [active, files, images, previewIsImage, onPreview, selectedFileIndex, selectedImageIndex]);
 
   return (
-    <div className="flex h-dvh min-h-0 flex-col bg-background">
-      <SkillsPageHeader
-        title={t('chat.home.browseTitle')}
-        backLabel={t('chat.home.backToChat')}
-        onBack={onExit}
-        right={null}
-      />
+    <div className={`${embedded ? 'flex h-full min-h-0 flex-col bg-background' : 'flex h-dvh min-h-0 flex-col bg-background'}`}>
+      {embedded ? null : (
+        <SkillsPageHeader
+          title={t('chat.home.browseTitle')}
+          backLabel={t('chat.home.backToChat')}
+          onBack={onExit}
+          right={null}
+        />
+      )}
 
-      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 sm:py-5">
+      <div className={embedded ? 'flex min-h-0 flex-1 flex-col p-2' : 'mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-4 py-4 sm:px-6 sm:py-5'}>
         <div className="flex min-h-0 flex-1 overflow-hidden rounded-2xl border border-black/[0.06] dark:border-white/[0.08]">
-          <aside className="w-[150px] shrink-0 overflow-y-auto border-r border-black/[0.05] sm:w-[200px] dark:border-white/[0.06]">
+          <aside className={`${embedded ? 'w-[112px]' : 'w-[150px] sm:w-[200px]'} shrink-0 overflow-y-auto border-r border-black/[0.05] dark:border-white/[0.06]`}>
             {foldersLoading && folders.length === 0 ? (
               <div className="flex h-full items-center justify-center gap-2 text-sm text-[#81858C] dark:text-[#ADB2B8]">
                 <Loader2 className="size-4 animate-spin" />
@@ -275,6 +316,34 @@ export function HomeBrowserPage({
               </nav>
             ) : null}
 
+            <div className="flex h-9 shrink-0 items-center gap-2 border-b border-black/[0.05] px-3 dark:border-white/[0.06]">
+              <Search className="size-3.5 shrink-0 text-[#81858C] dark:text-[#ADB2B8]" />
+              <input
+                type="text"
+                value={filterQuery}
+                onChange={(event) => setFilterQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return;
+                  event.stopPropagation();
+                  setFilterQuery('');
+                }}
+                placeholder={t('chat.files.filterPlaceholder')}
+                aria-label={t('chat.files.filterPlaceholder')}
+                className="min-w-0 flex-1 bg-transparent text-[12px] leading-4 text-[#0F1115] outline-none placeholder:text-[#ADB2B8] dark:text-[#F9FAFB] dark:placeholder:text-[#81858C]"
+              />
+              {filterQuery !== '' ? (
+                <button
+                  type="button"
+                  onClick={() => setFilterQuery('')}
+                  aria-label={t('chat.clearSearch')}
+                  title={t('chat.clearSearch')}
+                  className="grid size-5 shrink-0 cursor-pointer place-items-center rounded-full text-[#81858C] transition-colors hover:bg-black/5 hover:text-[#0F1115] dark:text-[#ADB2B8] dark:hover:bg-white/10 dark:hover:text-[#F9FAFB]"
+                >
+                  <X className="size-3" />
+                </button>
+              ) : null}
+            </div>
+
             <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
               {pending ? (
                 <div className="flex h-full min-h-[160px] items-center justify-center gap-2 text-sm text-[#81858C] dark:text-[#ADB2B8]">
@@ -293,9 +362,13 @@ export function HomeBrowserPage({
                 <div className="flex h-full min-h-[160px] items-center justify-center px-6 text-center text-sm text-[#81858C] dark:text-[#ADB2B8]">
                   {t('chat.files.emptyDir')}
                 </div>
+              ) : visibleEntries.length === 0 ? (
+                <div className="flex h-full min-h-[160px] items-center justify-center px-6 text-center text-sm text-[#81858C] dark:text-[#ADB2B8]">
+                  {t('chat.files.noMatches')}
+                </div>
               ) : (
                 <ul className="divide-y divide-black/[0.04] dark:divide-white/[0.05]">
-                  {entries.map((entry) =>
+                  {visibleEntries.map((entry) =>
                     entry.kind === 'dir' ? (
                       <li key={entry.path}>
                         <button
@@ -338,9 +411,11 @@ export function HomeBrowserPage({
                           <span className="shrink-0 whitespace-nowrap text-[12px] tabular-nums text-[#81858C] dark:text-[#ADB2B8]">
                             {formatModifiedTime(entry.mtimeMs)}
                           </span>
-                          <span className="w-16 shrink-0 text-right text-[12px] tabular-nums text-[#81858C] dark:text-[#ADB2B8]">
-                            {formatAttachmentSize(entry.size)}
-                          </span>
+                          {embedded ? null : (
+                            <span className="w-16 shrink-0 text-right text-[12px] tabular-nums text-[#81858C] dark:text-[#ADB2B8]">
+                              {formatAttachmentSize(entry.size)}
+                            </span>
+                          )}
                         </button>
                       </li>
                     ),

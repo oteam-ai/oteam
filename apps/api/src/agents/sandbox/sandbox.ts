@@ -45,6 +45,18 @@ export interface SandboxExecResult {
   truncated: boolean;
 }
 
+export interface SandboxTerminalOptions {
+  cwd: string;
+  shellPath: string;
+  onData: (chunk: Buffer) => void;
+  onExit: (exitCode: number | null) => void;
+}
+
+export interface SandboxTerminalHandle {
+  write(data: string | Buffer): void;
+  kill(): void;
+}
+
 export interface SandboxGlobOptions {
   ignore: string[];
   limit: number;
@@ -62,6 +74,7 @@ export interface SandboxSession {
   detectImageMimeType(path: string): Promise<string | null>;
   glob(pattern: string, cwd: string, opts: SandboxGlobOptions): Promise<string[]>;
   exec(command: string, opts: SandboxExecOptions): Promise<SandboxExecResult>;
+  openTerminal(opts: SandboxTerminalOptions): Promise<SandboxTerminalHandle>;
   dispose(): Promise<void>;
 }
 
