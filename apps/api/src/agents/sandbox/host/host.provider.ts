@@ -7,6 +7,7 @@
  */
 import { constants } from 'node:fs';
 import * as fsp from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { buildAgentEnv } from '../env';
 import { runExec } from '../exec-runner';
 import type { RunningExec } from '../exec-runner';
@@ -22,6 +23,8 @@ import type {
   SandboxPreflightResult,
   SandboxProvider,
   SandboxSession,
+  SandboxTerminalHandle,
+  SandboxTerminalOptions,
   SandboxViewPaths,
 } from '../sandbox';
 
@@ -30,6 +33,7 @@ export const HOST_WARNING = '[sandbox] HOST BACKEND — NOT A SECURITY BOUNDARY 
 class HostSession implements SandboxSession {
   private dead = false;
   private readonly execs = new Set<RunningExec>();
+  private readonly terminals = new Set<SandboxTerminalHandle>();
   private readonly env: Record<string, string>;
   private readonly policy: PathPolicy;
   private readonly limits: SandboxPolicy['limits'];
@@ -158,10 +162,61 @@ class HostSession implements SandboxSession {
     }
   }
 
+  async openTerminal(opts: SandboxTerminalOptions): Promise<SandboxTerminalHandle> {
+    this.assertAlive();
+    const cwdReal = await this.policy.resolveDir(opts.cwd);
+    const env = { ...this.env, TERM: 'xterm-256color', SHELL: opts.shellPath };
+    const child = spawn('script', ['-e', '-q', '-f', '-c', opts.shellPath, '/dev/null'], {
+      cwd: cwdReal,
+      env,
+      detached: true,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let exited = false;
+    let handle: SandboxTerminalHandle | null = null;
+    const killGroup = (): void => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // already gone
+        }
+      }
+    };
+    const finish = (code: number | null): void => {
+      if (exited) return;
+      exited = true;
+      if (handle !== null) this.terminals.delete(handle);
+      opts.onExit(code);
+    };
+    child.stdout?.on('data', (chunk: Buffer) => opts.onData(chunk));
+    child.stderr?.on('data', (chunk: Buffer) => opts.onData(chunk));
+    child.stdin?.on('error', () => undefined);
+    child.on('error', (err) => {
+      opts.onData(Buffer.from(`\r\n[terminal error] ${err.message}\r\n`));
+      finish(null);
+    });
+    child.on('exit', (code, signal) => finish(code ?? (signal ? 128 : null)));
+    handle = {
+      write: (data: string | Buffer): void => {
+        if (!exited) child.stdin?.write(data);
+      },
+      kill: (): void => {
+        if (!exited) killGroup();
+      },
+    };
+    this.terminals.add(handle);
+    return handle;
+  }
+
   async dispose(): Promise<void> {
     this.dead = true;
     for (const running of this.execs) running.kill();
     this.execs.clear();
+    for (const terminal of this.terminals) terminal.kill();
+    this.terminals.clear();
   }
 }
 

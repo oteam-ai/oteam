@@ -3,8 +3,8 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
-  ArrowUp, BookOpen, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft, Plus,
-  Sparkles, Square, X,
+  ArrowUp, BookOpen, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft,
+  PanelRight, Plus, Sparkles, Square, X,
 } from 'lucide-react';
 import {
   FormEvent, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef,
@@ -47,7 +47,9 @@ import {
   writeStoredWorkspaceView,
   type WorkspaceViewOptions,
 } from '@/lib/workspace-view';
-import { FilePreviewPanel, type PreviewTarget } from '@/components/chat/file-preview';
+import { type PreviewTarget } from '@/components/chat/file-preview';
+import { WorkspaceSidebar, type SidebarPreviewRequest } from '@/components/sidebar/workspace-sidebar';
+import { HomeBrowserPage } from '@/components/home/home-browser-page';
 import { extensionOf, tileStyle } from '@/components/chat/changed-files';
 import { ModelPicker, type ModelOptionGroup } from '@/components/chat/model-picker';
 import { ToolApprovalCard, type ApprovalRequest } from '@/components/chat/tool-approval';
@@ -147,6 +149,23 @@ function clampContentWidth(width: number): number {
   return Math.min(MAX_CONTENT_WIDTH, Math.max(MIN_CONTENT_WIDTH, Math.round(width)));
 }
 
+/** Docked file preview pane bounds and persisted width. */
+const DEFAULT_PREVIEW_WIDTH = 560;
+const MIN_PREVIEW_WIDTH = 300;
+const MAX_PREVIEW_WIDTH = 1100;
+const MIN_MAIN_WIDTH_WITH_PREVIEW = 320;
+const PREVIEW_WIDTH_STORAGE_KEY = 'oteam_file_preview_width';
+
+function clampPreviewWidth(width: number, navWidth: number): number {
+  const viewport = typeof window === 'undefined' ? 1440 : window.innerWidth;
+  const max = Math.max(
+    MIN_PREVIEW_WIDTH,
+    Math.min(MAX_PREVIEW_WIDTH, viewport - navWidth - MIN_MAIN_WIDTH_WITH_PREVIEW),
+  );
+  const value = Number.isFinite(width) ? width : DEFAULT_PREVIEW_WIDTH;
+  return Math.min(max, Math.max(MIN_PREVIEW_WIDTH, Math.round(value)));
+}
+
 /** Sidebar/search titles created before attachment tags were stripped. */
 function cleanConversationTitle(title: string): string {
   const text = parseMessageAttachments(title).text;
@@ -203,6 +222,8 @@ interface ChatPanelProps {
   initialMcpOpen?: boolean;
   /** `/mcp` path (including query) to boot the MCP view on. */
   initialMcpPath?: string;
+  /** Boot with the embedded home directory browser open (`/home` route). */
+  initialHomeOpen?: boolean;
 }
 
 export function ChatPanel({
@@ -217,13 +238,14 @@ export function ChatPanel({
   initialKnowledgePath,
   initialMcpOpen = false,
   initialMcpPath,
+  initialHomeOpen = false,
 }: ChatPanelProps) {
   const { t, locale } = useI18n();
   const [agentId, setAgentId] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   // Skills and usage render inside the chat content block; the nav stays visible.
-  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'knowledge' | 'usage' | 'mcp'>(
-    initialUsageOpen ? 'usage' : initialKnowledgeOpen ? 'knowledge' : initialMcpOpen ? 'mcp' : initialSkillsOpen ? 'skills' : 'chat',
+  const [embeddedView, setEmbeddedView] = useState<'chat' | 'skills' | 'knowledge' | 'usage' | 'mcp' | 'home'>(
+    initialHomeOpen ? 'home' : initialUsageOpen ? 'usage' : initialKnowledgeOpen ? 'knowledge' : initialMcpOpen ? 'mcp' : initialSkillsOpen ? 'skills' : 'chat',
   );
   const skillsOpen = embeddedView === 'skills';
   const mcpOpen = embeddedView === 'mcp';
@@ -254,6 +276,11 @@ export function ChatPanel({
   }, []);
 
   const closeMcp = useCallback((): void => {
+    setEmbeddedView('chat');
+    if (typeof window !== 'undefined') window.history.replaceState(null, '', '/chat');
+  }, []);
+
+  const closeHome = useCallback((): void => {
     setEmbeddedView('chat');
     if (typeof window !== 'undefined') window.history.replaceState(null, '', '/chat');
   }, []);
@@ -409,7 +436,38 @@ export function ChatPanel({
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [previewQuestionId, setPreviewQuestionId] = useState<string | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [sidebarRequest, setSidebarRequest] = useState<SidebarPreviewRequest | null>(null);
+  const [sidebarActiveFile, setSidebarActiveFile] = useState<PreviewTarget | null>(null);
+  const sidebarRequestNonceRef = useRef(0);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window === 'undefined' ? 1440 : window.innerWidth,
+  );
+  const [previewWidth, setPreviewWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return DEFAULT_PREVIEW_WIDTH;
+    try {
+      const stored = Number(window.localStorage.getItem(PREVIEW_WIDTH_STORAGE_KEY));
+      if (Number.isFinite(stored) && stored > 0) {
+        return clampPreviewWidth(
+          stored,
+          window.matchMedia('(max-width: 767px)').matches ? 56 : 256,
+        );
+      }
+    } catch {
+      // Ignore storage failures; fall back to the default width.
+    }
+    return DEFAULT_PREVIEW_WIDTH;
+  });
+  const openPreview = useCallback((target: PreviewTarget): void => {
+    sidebarRequestNonceRef.current += 1;
+    setSidebarRequest({ target, nonce: sidebarRequestNonceRef.current });
+    setSidebarOpen(true);
+  }, []);
+  const closeSidebar = useCallback((): void => {
+    setSidebarOpen(false);
+    setSidebarExpanded(false);
+  }, []);
   const suppressScrollTrackingRef = useRef(false);
   const [unreadConversationIds, setUnreadConversationIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
@@ -462,28 +520,46 @@ export function ChatPanel({
       const skills = path.startsWith('/skills');
       const knowledge = path.startsWith('/knowledge');
       const mcp = path.startsWith('/mcp');
+      const home = path === '/home';
       if (skills) setSkillsVisited(true);
       if (mcp) setMcpVisited(true);
       setKnowledgeBaseId(knowledge && path !== '/knowledge' ? path.slice('/knowledge/'.length) : null);
-      setEmbeddedView(skills ? 'skills' : knowledge ? 'knowledge' : mcp ? 'mcp' : path === '/usage' ? 'usage' : 'chat');
+      setEmbeddedView(
+        skills
+          ? 'skills'
+          : knowledge
+            ? 'knowledge'
+            : mcp
+              ? 'mcp'
+              : path === '/usage'
+                ? 'usage'
+                : home
+                  ? 'home'
+                  : 'chat',
+      );
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   useEffect(() => {
-    if (embeddedView === 'chat') return undefined;
+    if (embeddedView === 'chat' && !sidebarOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
       if (document.querySelector('[role="dialog"], [role="menu"]') !== null) return;
+      if (sidebarOpen) {
+        closeSidebar();
+        return;
+      }
       if (embeddedView === 'usage') closeUsage();
       else if (embeddedView === 'knowledge') closeKnowledge();
       else if (embeddedView === 'mcp') closeMcp();
+      else if (embeddedView === 'home') closeHome();
       else closeSkills();
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [embeddedView, closeKnowledge, closeSkills, closeUsage, closeMcp]);
+  }, [embeddedView, sidebarOpen, closeSidebar, closeHome, closeKnowledge, closeSkills, closeUsage, closeMcp]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -500,6 +576,27 @@ export function ChatPanel({
       // Ignore storage failures; the default width stays.
     }
   }, []);
+
+  useEffect(() => {
+    const update = (): void => {
+      setViewportWidth(window.innerWidth);
+      setPreviewWidth((current) => {
+        const next = clampPreviewWidth(current, navCollapsed ? 56 : 256);
+        return next === current ? current : next;
+      });
+    };
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, [navCollapsed]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(PREVIEW_WIDTH_STORAGE_KEY, String(previewWidth));
+    } catch {
+      // Ignore storage failures; the in-memory width still applies.
+    }
+  }, [previewWidth]);
 
   const [chat] = useState(
     () =>
@@ -2205,6 +2302,10 @@ export function ChatPanel({
   // The user home is constant across a user's workspaces, so any workspace path
   // yields it; tool paths under it render as `~/...` in the trace.
   const userHome = userHomeFromWorkspacePath(activeWorkspace?.path ?? workspaces[0]?.path);
+  const attachmentWorkspace = workspaces.find(
+    (workspace) => workspace.id === attachmentWorkspaceId,
+  );
+  const attachmentWorkspaceDir = attachmentWorkspace?.name ?? null;
 
   // Skills the agent always receives for this id: globally published or a
   // personal preset. Derived from the accessible list so stale ids drop out.
@@ -2251,6 +2352,11 @@ export function ChatPanel({
   }, [knowledgeBases, manualKnowledgeIds]);
 
   const selectedAgent = agents.find((agent) => agent.id === agentId);
+  const navWidth = navCollapsed ? 56 : 256;
+  const sidebarRenderWidth = sidebarExpanded
+    ? Math.max(MIN_PREVIEW_WIDTH, viewportWidth - navWidth)
+    : previewWidth;
+  const previewInset = sidebarOpen ? sidebarRenderWidth : 0;
 
   return (
     <div className="min-h-dvh w-full">
@@ -2498,8 +2604,8 @@ export function ChatPanel({
 
       <main
         ref={mainRef}
-        className="flex min-h-dvh min-w-0 flex-col transition-[margin] duration-200 ease-out"
-        style={{ marginLeft: navCollapsed ? 56 : 256 }}
+        className="flex min-h-dvh min-w-0 flex-col transition-[margin-left] duration-200 ease-out"
+        style={{ marginLeft: navWidth, marginRight: previewInset }}
       >
         <header
           ref={headerRef}
@@ -2507,9 +2613,22 @@ export function ChatPanel({
           style={{ display: emptyState ? 'none' : undefined }}
         >
           <span className="font-medium">{selectedAgent?.name ?? t('chat.selectAgent')}</span>
-          <span className="text-sm text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
             {selectedAgent?.description}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (sidebarOpen) closeSidebar();
+              else setSidebarOpen(true);
+            }}
+            aria-label={sidebarOpen ? t('chat.preview.closeSidebar') : t('chat.preview.openSidebar')}
+            title={sidebarOpen ? t('chat.preview.closeSidebar') : t('chat.preview.openSidebar')}
+            aria-pressed={sidebarOpen}
+            className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-[#61666B] transition-colors hover:bg-black/5 dark:text-[#CFD3D6] dark:hover:bg-white/10"
+          >
+            <PanelRight size={18} strokeWidth={1.5} />
+          </button>
         </header>
 
         <div
@@ -2534,7 +2653,7 @@ export function ChatPanel({
                 highlightedMessageId={isActive ? highlightedMessageId : null}
                 errorMessage={isActive && liveMessagesVisible && error ? error.message : null}
                 onFork={entry.convId === null ? undefined : forkCurrent}
-                onPreviewFile={setPreviewFile}
+                onPreviewFile={openPreview}
                 messageTime={messageTime}
                 registerActiveRoot={registerActiveRoot}
                 apiRef={viewApiRef}
@@ -2564,8 +2683,8 @@ export function ChatPanel({
         {questionAnchors.length > 0 ? (
           <nav
             aria-label={t('chat.questionMarkers')}
-            className="fixed right-[15px] top-1/2 z-20 flex -translate-y-1/2 flex-col items-center"
-            style={{ gap: markerGap }}
+            className="fixed top-1/2 z-20 flex -translate-y-1/2 flex-col items-center"
+            style={{ gap: markerGap, right: sidebarOpen ? sidebarRenderWidth + 15 : 15 }}
           >
             {questionAnchors.map((anchor, index) => {
               const active = anchor.id === activeQuestionId;
@@ -2926,8 +3045,8 @@ export function ChatPanel({
       {skillsVisited ? (
         <div
           hidden={!skillsOpen}
-          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
-          style={{ left: navCollapsed ? 56 : 256 }}
+          className="fixed inset-y-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navWidth, right: previewInset }}
         >
           <SkillsEmbedded
             onExit={closeSkills}
@@ -2939,8 +3058,8 @@ export function ChatPanel({
 
       {embeddedView === 'knowledge' ? (
         <div
-          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
-          style={{ left: navCollapsed ? 56 : 256 }}
+          className="fixed inset-y-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navWidth, right: previewInset }}
         >
           <KnowledgePage
             currentUserId={user?.id ?? ''}
@@ -2956,8 +3075,8 @@ export function ChatPanel({
 
       {embeddedView === 'usage' ? (
         <div
-          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
-          style={{ left: navCollapsed ? 56 : 256 }}
+          className="fixed inset-y-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navWidth, right: previewInset }}
         >
           <UsageEmbedded user={user} onExit={closeUsage} />
         </div>
@@ -2966,8 +3085,8 @@ export function ChatPanel({
       {mcpVisited && user !== null ? (
         <div
           hidden={!mcpOpen}
-          className="fixed inset-y-0 right-0 z-40 overflow-y-auto bg-background"
-          style={{ left: navCollapsed ? 56 : 256 }}
+          className="fixed inset-y-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navWidth, right: previewInset }}
         >
           <McpEmbedded
             me={user}
@@ -2978,7 +3097,34 @@ export function ChatPanel({
         </div>
       ) : null}
 
-      <FilePreviewPanel target={previewFile} onClose={() => setPreviewFile(null)} />
+      {embeddedView === 'home' ? (
+        <div
+          className="fixed inset-y-0 z-40 overflow-y-auto bg-background"
+          style={{ left: navWidth, right: previewInset }}
+        >
+          <HomeBrowserPage
+            onExit={closeHome}
+            onPreview={openPreview}
+            preview={sidebarOpen ? sidebarActiveFile : null}
+          />
+        </div>
+      ) : null}
+
+      <WorkspaceSidebar
+        open={sidebarOpen}
+        width={sidebarRenderWidth}
+        expanded={sidebarExpanded}
+        onWidthChange={(next) => {
+          setSidebarExpanded(false);
+          setPreviewWidth(clampPreviewWidth(next, navCollapsed ? 56 : 256));
+        }}
+        onToggleExpand={() => setSidebarExpanded((value) => !value)}
+        onClose={closeSidebar}
+        request={sidebarRequest}
+        workspaceId={attachmentWorkspaceId}
+        workspaceDir={attachmentWorkspaceDir}
+        onActiveFileChange={setSidebarActiveFile}
+      />
 
       <SettingsDialog
         open={settingsOpen}

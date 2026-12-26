@@ -14,7 +14,13 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { getUserHome } from '../config/paths';
-import { assertInside, assertSafeRelative, resolveExistingFile, verifyRootInside } from '../common/safe-path';
+import {
+  assertInside,
+  assertSafeRelative,
+  canonicalUserHome,
+  resolveExistingFile,
+  verifyRootInside,
+} from '../common/safe-path';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -384,26 +390,46 @@ export class WorkspacesService {
     if (!workspace) {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
-    if (rawPath === '' || rawPath.includes('\u0000')) {
-      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
-    }
-    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
     try {
       const root = await verifyRootInside(userId, workspace.path);
-      const absolute = await resolveExistingFile(root, normalized);
-      const info = await stat(absolute);
-      if (!info.isFile()) throw new Error('not a file');
-      const rel = relativePath(root, absolute);
-      return {
-        path: absolute,
-        name: basename(absolute),
-        relativePath: rel.split(sep).join('/'),
-        mediaType: fileMimeType(absolute),
-        size: info.size,
-      };
+      return await this.resolveFileUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
+  }
+
+  /** Resolve a user-home-relative path for HTTP delivery/preview. */
+  async resolveHomeFilePath(
+    userId: string,
+    rawPath: string,
+  ): Promise<{ path: string; name: string; relativePath: string; mediaType: string; size: number }> {
+    try {
+      const root = await this.ensureUserHomeRoot(userId);
+      return await this.resolveFileUnderRoot(root, rawPath);
+    } catch {
+      throw new NotFoundException(this.i18n.t('home.pathInvalid'));
+    }
+  }
+
+  private async resolveFileUnderRoot(
+    root: string,
+    rawPath: string,
+  ): Promise<{ path: string; name: string; relativePath: string; mediaType: string; size: number }> {
+    if (rawPath === '' || rawPath.includes('\u0000')) {
+      throw new Error('file path required');
+    }
+    const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const absolute = await resolveExistingFile(root, normalized);
+    const info = await stat(absolute);
+    if (!info.isFile()) throw new Error('not a file');
+    const rel = relativePath(root, absolute);
+    return {
+      path: absolute,
+      name: basename(absolute),
+      relativePath: rel.split(sep).join('/'),
+      mediaType: fileMimeType(absolute),
+      size: info.size,
+    };
   }
 
   /**
@@ -423,50 +449,70 @@ export class WorkspacesService {
     }
     try {
       const root = await verifyRootInside(userId, workspace.path);
-      let directory = root;
-      const trimmed = rawPath.trim();
-      if (trimmed !== '') {
-        const safe = assertSafeRelative(trimmed.replace(/\\/g, '/').replace(/^\/+/, ''));
-        const target = resolve(root, safe);
-        const info = await lstat(target);
-        if (info.isSymbolicLink() || !info.isDirectory()) {
-          throw new Error('not a directory');
-        }
-        directory = await realpath(target);
-        if (!assertInside(root, directory)) throw new Error('outside root');
-      }
-      const listed = await readdir(directory, { withFileTypes: true });
-      const entries: WorkspaceDirEntry[] = [];
-      for (const entry of listed) {
-        if (entry.isSymbolicLink()) continue;
-        const isDir = entry.isDirectory();
-        if (!isDir && !entry.isFile()) continue;
-        const absolute = join(directory, entry.name);
-        let size = 0;
-        let mtimeMs = 0;
-        try {
-          const info = await stat(absolute);
-          size = isDir ? 0 : info.size;
-          mtimeMs = info.mtimeMs;
-        } catch {
-          continue;
-        }
-        const rel = relativePath(root, absolute).split(sep).join('/');
-        entries.push({ name: entry.name, path: rel, kind: isDir ? 'dir' : 'file', size, mtimeMs });
-      }
-      entries.sort((left, right) =>
-        left.kind === right.kind
-          ? left.name.localeCompare(right.name)
-          : left.kind === 'dir' ? -1 : 1,
-      );
-      return {
-        path: relativePath(root, directory).split(sep).join('/'),
-        entries: entries.slice(0, DIR_LISTING_MAX_ENTRIES),
-        truncated: entries.length > DIR_LISTING_MAX_ENTRIES,
-      };
+      return await this.listDirectoryUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
+  }
+
+  /** Lists one directory under the user's home (`$OTEAM_HOME/<userId>`). */
+  async listHomeDirectory(
+    userId: string,
+    rawPath: string,
+  ): Promise<WorkspaceDirListing> {
+    try {
+      const root = await this.ensureUserHomeRoot(userId);
+      return await this.listDirectoryUnderRoot(root, rawPath);
+    } catch {
+      throw new NotFoundException(this.i18n.t('home.pathInvalid'));
+    }
+  }
+
+  private async listDirectoryUnderRoot(
+    root: string,
+    rawPath: string,
+  ): Promise<WorkspaceDirListing> {
+    let directory = root;
+    const trimmed = rawPath.trim();
+    if (trimmed !== '') {
+      const safe = assertSafeRelative(trimmed.replace(/\\/g, '/').replace(/^\/+/, ''));
+      const target = resolve(root, safe);
+      const info = await lstat(target);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error('not a directory');
+      }
+      directory = await realpath(target);
+      if (!assertInside(root, directory)) throw new Error('outside root');
+    }
+    const listed = await readdir(directory, { withFileTypes: true });
+    const entries: WorkspaceDirEntry[] = [];
+    for (const entry of listed) {
+      if (entry.isSymbolicLink()) continue;
+      const isDir = entry.isDirectory();
+      if (!isDir && !entry.isFile()) continue;
+      const absolute = join(directory, entry.name);
+      let size = 0;
+      let mtimeMs = 0;
+      try {
+        const info = await stat(absolute);
+        size = isDir ? 0 : info.size;
+        mtimeMs = info.mtimeMs;
+      } catch {
+        continue;
+      }
+      const rel = relativePath(root, absolute).split(sep).join('/');
+      entries.push({ name: entry.name, path: rel, kind: isDir ? 'dir' : 'file', size, mtimeMs });
+    }
+    entries.sort((left, right) =>
+      left.kind === right.kind
+        ? left.name.localeCompare(right.name)
+        : left.kind === 'dir' ? -1 : 1,
+    );
+    return {
+      path: relativePath(root, directory).split(sep).join('/'),
+      entries: entries.slice(0, DIR_LISTING_MAX_ENTRIES),
+      truncated: entries.length > DIR_LISTING_MAX_ENTRIES,
+    };
   }
 
   /** Serve an office document as a generated PDF for the right-side preview. */
@@ -476,6 +522,22 @@ export class WorkspacesService {
     rawPath: string,
   ): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
     const file = await this.resolveFilePath(userId, id, rawPath);
+    return this.previewOfficeFile(file);
+  }
+
+  /** Serve an office document under the user's home as a generated PDF. */
+  async previewHomeOffice(
+    userId: string,
+    rawPath: string,
+  ): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
+    const file = await this.resolveHomeFilePath(userId, rawPath);
+    return this.previewOfficeFile(file);
+  }
+
+  private async previewOfficeFile(file: {
+    path: string;
+    name: string;
+  }): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
     if (!isOfficeFile(file.name)) {
       throw new BadRequestException(this.i18n.t('workspace.fileRequired'));
     }
@@ -559,6 +621,18 @@ export class WorkspacesService {
       );
     }
     return { ok: true };
+  }
+
+  /** Ensures the user home exists as a real directory and returns its canonical path. */
+  private async ensureUserHomeRoot(userId: string): Promise<string> {
+    const home = getUserHome(userId);
+    try {
+      await lstat(home);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+      await mkdir(home, { recursive: true, mode: 0o700 });
+    }
+    return canonicalUserHome(userId);
   }
 
   /** True when the path exists; non-ENOENT stat errors become a 500. */
