@@ -128,6 +128,27 @@ export interface WorkspaceDirListing {
   truncated: boolean;
 }
 
+/** One shell detected on the API host for the sidebar terminal picker. */
+export interface TerminalShellOption {
+  id: string;
+  name: string;
+  path: string;
+}
+
+export interface TerminalShellsResponse {
+  /** True only when the sandbox backend is host (direct run); shells are selectable. */
+  direct: boolean;
+  shells: TerminalShellOption[];
+}
+
+export interface TerminalSessionInfo {
+  id: string;
+  shellId: string;
+  shellName: string;
+  backend: string;
+  sandboxed: boolean;
+}
+
 export interface Conversation {
   id: string;
   userId: string;

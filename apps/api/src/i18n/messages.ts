@@ -23,6 +23,8 @@ export type MessageKey =
   | 'workspace.uploadFailed'
   | 'workspace.reorderInvalidIds'
   | 'home.pathInvalid'
+  | 'terminal.invalidShell'
+  | 'terminal.startFailed'
   | 'common.newChat'
   | 'adapter.unknown'
   | 'gateway.failed'
@@ -171,6 +173,8 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'workspace.uploadFailed': 'failed to upload file: {message}',
     'workspace.reorderInvalidIds': 'one or more conversation ids are invalid',
     'home.pathInvalid': 'path is invalid',
+    'terminal.invalidShell': 'the selected terminal is not available',
+    'terminal.startFailed': 'failed to start terminal: {message}',
     'common.newChat': 'New chat',
     'adapter.unknown': 'unknown agent adapter: {kind}',
     'gateway.failed': 'agent adapter failed: {message}',
@@ -323,6 +327,8 @@ export const messages: Record<Locale, Record<MessageKey, string>> = {
     'workspace.uploadFailed': '上传文件失败：{message}',
     'workspace.reorderInvalidIds': '存在无效的会话 ID',
     'home.pathInvalid': '路径无效',
+    'terminal.invalidShell': '所选终端不可用',
+    'terminal.startFailed': '启动终端失败：{message}',
     'common.newChat': '新会话',
     'adapter.unknown': '未知的智能体适配器：{kind}',
     'gateway.failed': '智能体适配器执行失败：{message}',

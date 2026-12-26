@@ -30,6 +30,7 @@ import type {
   SkillVisibility,
   TeamSkillDetail,
   TeamSkillSummary,
+  TerminalShellsResponse,
   UsageOptionsResponse,
   UsageQuotaEntry,
   UsageQuery,
@@ -355,6 +356,7 @@ export const api = {
     return request<Conversation[]>(`/conversations${query === '' ? '' : `?${query}`}`);
   },
   workspaces: () => request<Workspace[]>('/workspaces'),
+  terminalShells: () => request<TerminalShellsResponse>('/terminal/shells'),
   homeDir: (path: string) =>
     request<WorkspaceDirListing>(`/home/list?path=${encodeURIComponent(path)}`),
   workspaceDir: (workspaceId: string, path: string) =>

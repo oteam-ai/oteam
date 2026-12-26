@@ -1,3 +1,7 @@
+**中文：** oteam 是可自托管的多 Agent 工作台：技能、MCP 服务与知识库全团队共享，会话与文件按用户隔离。安装需要 Node.js >= 20，运行 `npx -y @oteam-ai/oteam`，然后打开 http://localhost:5080。详见 [快捷安装](./README.zh-CN.md#快捷安装)。
+
+未指定沙箱后端时默认为 `bwrap`。Linux 使用 bubblewrap。macOS 与 Windows 若未选择 Docker，则使用 host：工具在宿主进程中直接执行，不是隔离边界。bubblewrap 只在 Linux 上可用；Docker 可在 Linux、macOS 与 Windows 上通过 `OTEAM_SANDBOX_BACKEND=docker` 选用。
+
 # oteam
 
 English · [中文](./README.zh-CN.md)
@@ -114,6 +118,10 @@ Both servers bind `0.0.0.0`, so other devices on the same LAN can open `http://<
 - Each user only mounts their own home (as `/workspace`) and a private `/tmp`; host secrets, system config and other users' data are invisible.
 - An environment whitelist, network switch and permission ceiling (`OTEAM_MAX_PERMISSION`) keep execution bounded.
 - Fails closed (`OTEAM_SANDBOX=required`) when no sandbox is available; CLI agents are disabled by default and creating agents requires an admin.
+
+## Community
+
+Join the oteam community on Discord — questions, help, and what people are building: https://discord.gg/mm5Mmpm4M
 
 ## Star the Project
 

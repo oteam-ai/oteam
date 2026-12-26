@@ -11,6 +11,8 @@ import type {
   SandboxGlobOptions,
   SandboxLimits,
   SandboxSession,
+  SandboxTerminalHandle,
+  SandboxTerminalOptions,
 } from '../sandbox';
 import { createFrameDecoder, encodeFrame } from './rpc';
 
@@ -32,8 +34,13 @@ function asRecord(value: unknown): Record<string, unknown> {
 export class ToolHostClient implements SandboxSession {
   private dead = false;
   private nextId = 1;
+  private nextTermId = 1;
   private readonly pending = new Map<number, Pending>();
   private readonly execSubscribers = new Map<number, (chunk: Buffer) => void>();
+  private readonly terminalSubscribers = new Map<
+    number,
+    { onData: (chunk: Buffer) => void; onExit: (exitCode: number | null) => void }
+  >();
   private stderrTail = '';
   private readonly child: ChildProcess;
   private readonly opts: ToolHostClientOptions;
@@ -60,8 +67,14 @@ export class ToolHostClient implements SandboxSession {
         if ('event' in frame) {
           if (frame.event === 'hello') {
             this.helloResolve({ pid: frame.pid });
-          } else {
+          } else if (frame.event === 'exec.data') {
             this.execSubscribers.get(frame.execId)?.(Buffer.from(frame.dataB64, 'base64'));
+          } else if (frame.event === 'term.data') {
+            this.terminalSubscribers.get(frame.termId)?.onData(Buffer.from(frame.dataB64, 'base64'));
+          } else if (frame.event === 'term.exit') {
+            const subscriber = this.terminalSubscribers.get(frame.termId);
+            this.terminalSubscribers.delete(frame.termId);
+            subscriber?.onExit(frame.exitCode);
           }
           return;
         }
@@ -105,6 +118,9 @@ export class ToolHostClient implements SandboxSession {
     for (const entry of this.pending.values()) entry.reject(err);
     this.pending.clear();
     this.execSubscribers.clear();
+    const terminals = [...this.terminalSubscribers.values()];
+    this.terminalSubscribers.clear();
+    for (const terminal of terminals) terminal.onExit(null);
   }
 
   private killGroup(): void {
@@ -209,6 +225,39 @@ export class ToolHostClient implements SandboxSession {
       opts.signal?.removeEventListener('abort', onAbort);
       this.execSubscribers.delete(id);
     }
+  }
+
+  async openTerminal(opts: SandboxTerminalOptions): Promise<SandboxTerminalHandle> {
+    const termId = this.nextTermId++;
+    this.terminalSubscribers.set(termId, {
+      onData: opts.onData,
+      onExit: (exitCode) => {
+        this.terminalSubscribers.delete(termId);
+        opts.onExit(exitCode);
+      },
+    });
+    try {
+      await this.request('term.start', {
+        termId,
+        shell: opts.shellPath,
+        cwd: opts.cwd,
+      });
+    } catch (err) {
+      this.terminalSubscribers.delete(termId);
+      throw err;
+    }
+    return {
+      write: (data: string | Buffer): void => {
+        const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data, 'utf8');
+        void this.request('term.input', {
+          termId,
+          dataB64: bytes.toString('base64'),
+        }).catch(() => undefined);
+      },
+      kill: (): void => {
+        void this.request('term.kill', { termId }).catch(() => undefined);
+      },
+    };
   }
 
   async dispose(): Promise<void> {

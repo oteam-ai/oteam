@@ -110,10 +110,15 @@ pnpm dev
 
 ### 沙箱
 
-- Agent 工具调用在 Linux 的 bubblewrap 沙箱中执行，或使用跨平台的 Docker 后端。
-- 每个用户只挂载自己的主目录（沙箱内为 `/workspace`）与私有 `/tmp`；宿主密钥、系统配置与其他用户数据均不可见。
-- 环境变量白名单、网络开关与权限上限（`OTEAM_MAX_PERMISSION`）约束执行范围。
-- 沙箱不可用时默认拒绝执行（`OTEAM_SANDBOX=required`）；CLI Agent 默认禁用，创建 Agent 需要管理员。
+- 未指定后端时默认为 `bwrap`。Linux 使用 bubblewrap。macOS 与 Windows 若未选择 Docker，则使用 host：工具在宿主进程中直接执行，不是隔离边界，并忽略 `OTEAM_SANDBOX`。
+- bubblewrap 只在 Linux 上可用。Docker 可在 Linux、macOS 与 Windows 上通过 `OTEAM_SANDBOX_BACKEND=docker` 选用；本机 Docker 需可用，且镜像已在本地。
+- bwrap 与 Docker 只把该用户的主目录挂到 `/workspace`，并提供私有 `/tmp`。
+- `OTEAM_SANDBOX` 未设置或取值无效时，API 按 `required` 处理。Linux 上预检失败，或后端为 host，会拒绝执行，不回退到宿主。已选择 Docker 时，任何平台预检失败也同样拒绝。
+- 用 `oteam` 启动时，若 `OTEAM_SANDBOX` 仍为空，会设成 `auto`；首次写出的 `oteam.env` 也是 `OTEAM_SANDBOX=auto`。`auto` 在 Linux（或已选 Docker）上预检失败时改用 host。`off` 始终使用 host。
+
+## 社区
+
+加入 oteam 的 Discord 社区——提问、求助、看大家在做什么：https://discord.gg/mm5Mmpm4M
 
 ## Star 项目
 

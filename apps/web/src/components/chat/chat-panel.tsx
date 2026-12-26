@@ -3,8 +3,8 @@
 import { Chat, useChat } from '@ai-sdk/react';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import {
-  ArrowUp, BookOpen, ChevronDown, CirclePlus, CloudUpload, House, Loader2, MessageSquare, PanelLeft, Plus,
-  Sparkles, Square, X,
+  ArrowUp, BookOpen, ChevronDown, CirclePlus, CloudUpload, Loader2, MessageSquare, PanelLeft,
+  PanelRight, Plus, Sparkles, Square, X,
 } from 'lucide-react';
 import {
   FormEvent, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef,
@@ -47,7 +47,8 @@ import {
   writeStoredWorkspaceView,
   type WorkspaceViewOptions,
 } from '@/lib/workspace-view';
-import { FilePreviewPanel, type PreviewTarget } from '@/components/chat/file-preview';
+import { type PreviewTarget } from '@/components/chat/file-preview';
+import { WorkspaceSidebar, type SidebarPreviewRequest } from '@/components/sidebar/workspace-sidebar';
 import { HomeBrowserPage } from '@/components/home/home-browser-page';
 import { extensionOf, tileStyle } from '@/components/chat/changed-files';
 import { AgentModelPicker } from '@/components/chat/agent-model-picker';
@@ -281,14 +282,6 @@ export function ChatPanel({
     if (typeof window !== 'undefined') window.history.replaceState(null, '', '/chat');
   }, []);
 
-  /** Open the embedded home directory browser and mirror the route as `/home`. */
-  const openHome = useCallback((): void => {
-    setEmbeddedView('home');
-    if (typeof window !== 'undefined' && window.location.pathname !== '/home') {
-      window.history.pushState({ homeView: true }, '', '/home');
-    }
-  }, []);
-
   const closeHome = useCallback((): void => {
     setEmbeddedView('chat');
     if (typeof window !== 'undefined') window.history.replaceState(null, '', '/chat');
@@ -447,7 +440,14 @@ export function ChatPanel({
   const [activeQuestionId, setActiveQuestionId] = useState<string | null>(null);
   const [previewQuestionId, setPreviewQuestionId] = useState<string | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
-  const [previewFile, setPreviewFile] = useState<PreviewTarget | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarExpanded, setSidebarExpanded] = useState(false);
+  const [sidebarRequest, setSidebarRequest] = useState<SidebarPreviewRequest | null>(null);
+  const [sidebarActiveFile, setSidebarActiveFile] = useState<PreviewTarget | null>(null);
+  const sidebarRequestNonceRef = useRef(0);
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window === 'undefined' ? 1440 : window.innerWidth,
+  );
   const [previewWidth, setPreviewWidth] = useState<number>(() => {
     if (typeof window === 'undefined') return DEFAULT_PREVIEW_WIDTH;
     try {
@@ -463,6 +463,15 @@ export function ChatPanel({
     }
     return DEFAULT_PREVIEW_WIDTH;
   });
+  const openPreview = useCallback((target: PreviewTarget): void => {
+    sidebarRequestNonceRef.current += 1;
+    setSidebarRequest({ target, nonce: sidebarRequestNonceRef.current });
+    setSidebarOpen(true);
+  }, []);
+  const closeSidebar = useCallback((): void => {
+    setSidebarOpen(false);
+    setSidebarExpanded(false);
+  }, []);
   const suppressScrollTrackingRef = useRef(false);
   const [unreadConversationIds, setUnreadConversationIds] = useState<ReadonlySet<string>>(
     () => new Set<string>(),
@@ -538,12 +547,12 @@ export function ChatPanel({
   }, []);
 
   useEffect(() => {
-    if (embeddedView === 'chat' && previewFile === null) return undefined;
+    if (embeddedView === 'chat' && !sidebarOpen) return undefined;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') return;
       if (document.querySelector('[role="dialog"], [role="menu"]') !== null) return;
-      if (previewFile !== null) {
-        setPreviewFile(null);
+      if (sidebarOpen) {
+        closeSidebar();
         return;
       }
       if (embeddedView === 'usage') closeUsage();
@@ -554,7 +563,7 @@ export function ChatPanel({
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [embeddedView, previewFile, closeHome, closeKnowledge, closeSkills, closeUsage, closeMcp]);
+  }, [embeddedView, sidebarOpen, closeSidebar, closeHome, closeKnowledge, closeSkills, closeUsage, closeMcp]);
 
   useEffect(() => {
     if (toast === null) return undefined;
@@ -573,15 +582,16 @@ export function ChatPanel({
   }, []);
 
   useEffect(() => {
-    const clamp = (): void => {
+    const update = (): void => {
+      setViewportWidth(window.innerWidth);
       setPreviewWidth((current) => {
         const next = clampPreviewWidth(current, navCollapsed ? 56 : 256);
         return next === current ? current : next;
       });
     };
-    clamp();
-    window.addEventListener('resize', clamp);
-    return () => window.removeEventListener('resize', clamp);
+    update();
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
   }, [navCollapsed]);
 
   useEffect(() => {
@@ -2296,6 +2306,10 @@ export function ChatPanel({
   // The user home is constant across a user's workspaces, so any workspace path
   // yields it; tool paths under it render as `~/...` in the trace.
   const userHome = userHomeFromWorkspacePath(activeWorkspace?.path ?? workspaces[0]?.path);
+  const attachmentWorkspace = workspaces.find(
+    (workspace) => workspace.id === attachmentWorkspaceId,
+  );
+  const attachmentWorkspaceDir = attachmentWorkspace?.name ?? null;
 
   // Skills the agent always receives for this id: globally published or a
   // personal preset. Derived from the accessible list so stale ids drop out.
@@ -2391,7 +2405,10 @@ export function ChatPanel({
   const activeAcpModelKey = selectedAgent ? (acpModelByAgent[selectedAgent.id] ?? '') : '';
   modelRef.current = isAcpAgent ? activeAcpModelKey : modelKey;
   const navWidth = navCollapsed ? 56 : 256;
-  const previewInset = previewFile !== null ? previewWidth : 0;
+  const sidebarRenderWidth = sidebarExpanded
+    ? Math.max(MIN_PREVIEW_WIDTH, viewportWidth - navWidth)
+    : previewWidth;
+  const previewInset = sidebarOpen ? sidebarRenderWidth : 0;
 
   return (
     <div className="min-h-dvh w-full">
@@ -2493,12 +2510,6 @@ export function ChatPanel({
                     {t('chat.conversations')}
                   </p>
                   <div className="flex shrink-0 items-center gap-0.5">
-                    <WorkspaceHeaderButton
-                      label={t('chat.homeDirectory')}
-                      onClick={openHome}
-                    >
-                      <House size={16} strokeWidth={1.5} />
-                    </WorkspaceHeaderButton>
                     <WorkspaceHeaderButton
                       label={t('chat.searchSessions')}
                       onClick={openSearch}
@@ -2654,9 +2665,22 @@ export function ChatPanel({
           style={{ display: emptyState ? 'none' : undefined }}
         >
           <span className="font-medium">{selectedAgent?.name ?? t('chat.selectAgent')}</span>
-          <span className="text-sm text-muted-foreground">
+          <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">
             {selectedAgent?.description}
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              if (sidebarOpen) closeSidebar();
+              else setSidebarOpen(true);
+            }}
+            aria-label={sidebarOpen ? t('chat.preview.closeSidebar') : t('chat.preview.openSidebar')}
+            title={sidebarOpen ? t('chat.preview.closeSidebar') : t('chat.preview.openSidebar')}
+            aria-pressed={sidebarOpen}
+            className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-[#61666B] transition-colors hover:bg-black/5 dark:text-[#CFD3D6] dark:hover:bg-white/10"
+          >
+            <PanelRight size={18} strokeWidth={1.5} />
+          </button>
         </header>
 
         <div
@@ -2681,7 +2705,7 @@ export function ChatPanel({
                 highlightedMessageId={isActive ? highlightedMessageId : null}
                 errorMessage={isActive && liveMessagesVisible && error ? error.message : null}
                 onFork={entry.convId === null ? undefined : forkCurrent}
-                onPreviewFile={setPreviewFile}
+                onPreviewFile={openPreview}
                 messageTime={messageTime}
                 registerActiveRoot={registerActiveRoot}
                 apiRef={viewApiRef}
@@ -2712,7 +2736,7 @@ export function ChatPanel({
           <nav
             aria-label={t('chat.questionMarkers')}
             className="fixed top-1/2 z-20 flex -translate-y-1/2 flex-col items-center"
-            style={{ gap: markerGap, right: previewFile !== null ? previewWidth + 15 : 15 }}
+            style={{ gap: markerGap, right: sidebarOpen ? sidebarRenderWidth + 15 : 15 }}
           >
             {questionAnchors.map((anchor, index) => {
               const active = anchor.id === activeQuestionId;
@@ -3145,19 +3169,26 @@ export function ChatPanel({
         >
           <HomeBrowserPage
             onExit={closeHome}
-            onPreview={setPreviewFile}
-            preview={previewFile}
+            onPreview={openPreview}
+            preview={sidebarOpen ? sidebarActiveFile : null}
           />
         </div>
       ) : null}
 
-      <FilePreviewPanel
-        target={previewFile}
-        width={previewWidth}
-        onWidthChange={(next) =>
-          setPreviewWidth(clampPreviewWidth(next, navCollapsed ? 56 : 256))
-        }
-        onClose={() => setPreviewFile(null)}
+      <WorkspaceSidebar
+        open={sidebarOpen}
+        width={sidebarRenderWidth}
+        expanded={sidebarExpanded}
+        onWidthChange={(next) => {
+          setSidebarExpanded(false);
+          setPreviewWidth(clampPreviewWidth(next, navCollapsed ? 56 : 256));
+        }}
+        onToggleExpand={() => setSidebarExpanded((value) => !value)}
+        onClose={closeSidebar}
+        request={sidebarRequest}
+        workspaceId={attachmentWorkspaceId}
+        workspaceDir={attachmentWorkspaceDir}
+        onActiveFileChange={setSidebarActiveFile}
       />
 
       <SettingsDialog
