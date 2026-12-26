@@ -17,6 +17,8 @@ import type {
   SandboxPolicy,
   SandboxProvider,
   SandboxSession,
+  SandboxTerminalHandle,
+  SandboxTerminalOptions,
 } from './sandbox';
 
 export interface CreateProviderOptions {
@@ -139,6 +141,9 @@ export function lazySandboxSession(
     },
     async exec(command, opts: SandboxExecOptions): Promise<SandboxExecResult> {
       return (await ensure()).exec(command, opts);
+    },
+    async openTerminal(opts: SandboxTerminalOptions): Promise<SandboxTerminalHandle> {
+      return (await ensure()).openTerminal(opts);
     },
     async dispose() {
       disposed = true;

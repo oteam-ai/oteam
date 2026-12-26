@@ -49,7 +49,25 @@ export interface RpcExecDataEvent {
   dataB64: string;
 }
 
-export type RpcEvent = RpcHelloEvent | RpcExecDataEvent;
+export interface RpcTermDataEvent {
+  v: 1;
+  event: 'term.data';
+  termId: number;
+  dataB64: string;
+}
+
+export interface RpcTermExitEvent {
+  v: 1;
+  event: 'term.exit';
+  termId: number;
+  exitCode: number | null;
+}
+
+export type RpcEvent =
+  | RpcHelloEvent
+  | RpcExecDataEvent
+  | RpcTermDataEvent
+  | RpcTermExitEvent;
 export type RpcFrame = RpcRequest | RpcResponse | RpcEvent;
 
 export function encodeFrame(frame: RpcFrame): string {
@@ -82,6 +100,25 @@ export function parseFrame(line: string): RpcFrame {
       typeof rec.dataB64 === 'string'
     ) {
       return { v: 1, event: 'exec.data', execId: rec.execId, dataB64: rec.dataB64 };
+    }
+    if (
+      rec.event === 'term.data' &&
+      typeof rec.termId === 'number' &&
+      typeof rec.dataB64 === 'string'
+    ) {
+      return { v: 1, event: 'term.data', termId: rec.termId, dataB64: rec.dataB64 };
+    }
+    if (
+      rec.event === 'term.exit' &&
+      typeof rec.termId === 'number' &&
+      (rec.exitCode === null || typeof rec.exitCode === 'number')
+    ) {
+      return {
+        v: 1,
+        event: 'term.exit',
+        termId: rec.termId,
+        exitCode: rec.exitCode as number | null,
+      };
     }
     throw badRequest('malformed event');
   }

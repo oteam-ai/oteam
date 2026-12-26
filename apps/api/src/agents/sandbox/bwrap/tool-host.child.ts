@@ -8,6 +8,7 @@
  */
 import { constants } from 'node:fs';
 import * as fsp from 'node:fs/promises';
+import { spawn } from 'node:child_process';
 import { buildAgentEnv } from '../env';
 import { runExec } from '../exec-runner';
 import type { RunningExec } from '../exec-runner';
@@ -69,6 +70,35 @@ async function main(): Promise<void> {
   });
   const env = buildAgentEnv({ home: config.userHome });
   const execs = new Map<number, ExecEntry>();
+  const terminals = new Map<number, ReturnType<typeof spawn>>();
+
+  function killProcessGroup(child: ReturnType<typeof spawn>): void {
+    try {
+      if (child.pid !== undefined) process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // already gone
+      }
+    }
+  }
+
+  function killAllTerminals(): void {
+    for (const child of terminals.values()) killProcessGroup(child);
+    terminals.clear();
+  }
+
+  function sendTermData(termId: number, chunk: Buffer): void {
+    for (let offset = 0; offset < chunk.length; offset += MAX_CHUNK_BYTES) {
+      send({
+        v: 1,
+        event: 'term.data',
+        termId,
+        dataB64: chunk.subarray(offset, offset + MAX_CHUNK_BYTES).toString('base64'),
+      });
+    }
+  }
 
   function sendExecData(execId: number, chunk: Buffer): void {
     for (let offset = 0; offset < chunk.length; offset += MAX_CHUNK_BYTES) {
@@ -90,6 +120,7 @@ async function main(): Promise<void> {
       case 'shutdown':
         respond(id, {});
         for (const entry of execs.values()) entry.running.kill();
+        killAllTerminals();
         setTimeout(() => process.exit(0), 50).unref();
         return;
       case 'fs.readFile': {
@@ -215,6 +246,64 @@ async function main(): Promise<void> {
         respond(id, {});
         return;
       }
+      case 'term.start': {
+        const termId = params.termId;
+        if (typeof termId !== 'number' || !Number.isInteger(termId)) {
+          throw new SandboxError('E_BAD_REQUEST', 'missing termId');
+        }
+        const shellPath = requireString(params, 'shell');
+        const cwdReal = await policy.resolveDir(requireString(params, 'cwd'));
+        const termEnv = { ...env, TERM: 'xterm-256color', SHELL: shellPath };
+        const child = spawn('script', ['-e', '-q', '-f', '-c', shellPath, '/dev/null'], {
+          cwd: cwdReal,
+          env: termEnv,
+          detached: true,
+          stdio: ['pipe', 'pipe', 'pipe'],
+        });
+        terminals.set(termId, child);
+        let exited = false;
+        const finish = (exitCode: number | null): void => {
+          if (exited) return;
+          exited = true;
+          if (terminals.get(termId) === child) terminals.delete(termId);
+          send({ v: 1, event: 'term.exit', termId, exitCode });
+        };
+        child.stdout?.on('data', (chunk: Buffer) => sendTermData(termId, chunk));
+        child.stderr?.on('data', (chunk: Buffer) => sendTermData(termId, chunk));
+        child.stdin?.on('error', () => undefined);
+        child.on('error', (err) => {
+          sendTermData(termId, Buffer.from(`\r\n[terminal error] ${err.message}\r\n`));
+          finish(null);
+        });
+        child.on('exit', (code, signal) => finish(code ?? (signal ? 128 : null)));
+        respond(id, {});
+        return;
+      }
+      case 'term.input': {
+        const termId = params.termId;
+        const dataB64 = params.dataB64;
+        if (typeof termId !== 'number' || typeof dataB64 !== 'string') {
+          throw new SandboxError('E_BAD_REQUEST', 'invalid terminal input');
+        }
+        const child = terminals.get(termId);
+        if (child?.stdin !== null && child?.stdin !== undefined && !child.stdin.destroyed) {
+          child.stdin.write(Buffer.from(dataB64, 'base64'));
+        }
+        respond(id, {});
+        return;
+      }
+      case 'term.kill': {
+        const termId = params.termId;
+        if (typeof termId === 'number') {
+          const child = terminals.get(termId);
+          if (child !== undefined) {
+            killProcessGroup(child);
+            terminals.delete(termId);
+          }
+        }
+        respond(id, {});
+        return;
+      }
       default:
         throw new SandboxError('E_UNKNOWN_METHOD', `unknown method: ${method}`);
     }
@@ -234,10 +323,12 @@ async function main(): Promise<void> {
   process.stdin.on('data', (chunk: Buffer) => decoder.push(chunk));
   process.stdin.on('end', () => {
     for (const entry of execs.values()) entry.running.kill();
+    killAllTerminals();
     process.exit(0);
   });
   process.on('SIGTERM', () => {
     for (const entry of execs.values()) entry.running.kill();
+    killAllTerminals();
     process.exit(0);
   });
   process.on('uncaughtException', (err) => {
