@@ -28,6 +28,7 @@ export function HomeBrowserPage({
   onPreview,
   preview,
   initialPath = null,
+  folderOrder = [],
   variant = 'page',
   active = true,
 }: {
@@ -35,6 +36,7 @@ export function HomeBrowserPage({
   onPreview: (target: PreviewTarget) => void;
   preview: PreviewTarget | null;
   initialPath?: string | null;
+  folderOrder?: readonly string[];
   variant?: 'page' | 'panel';
   active?: boolean;
 }) {
@@ -60,13 +62,24 @@ export function HomeBrowserPage({
       .homeDir('')
       .then((listing) => {
         if (cancelled) return;
+        const orderIndex = new Map(folderOrder.map((name, index) => [name, index]));
         const dirs = listing.entries
           .filter((entry) => entry.kind === 'dir')
-          .sort(
-            (left, right) =>
-              Number(left.name.startsWith('.')) - Number(right.name.startsWith('.')) ||
-              left.name.localeCompare(right.name),
-          );
+          .sort((left, right) => {
+            const hiddenLeft = left.name.startsWith('.') ? 1 : 0;
+            const hiddenRight = right.name.startsWith('.') ? 1 : 0;
+            if (hiddenLeft !== hiddenRight) return hiddenLeft - hiddenRight;
+            if (hiddenLeft === 1) return left.name.localeCompare(right.name);
+            const leftRank = orderIndex.get(left.name);
+            const rightRank = orderIndex.get(right.name);
+            if (leftRank !== undefined && rightRank !== undefined) return leftRank - rightRank;
+            if (leftRank !== undefined) return -1;
+            if (rightRank !== undefined) return 1;
+            return (
+              (left.createdAtMs ?? left.mtimeMs) - (right.createdAtMs ?? right.mtimeMs) ||
+              left.name.localeCompare(right.name)
+            );
+          });
         setFolders(dirs);
         const requested = (initialPath ?? '')
           .replace(/\\/g, '/')
@@ -104,7 +117,7 @@ export function HomeBrowserPage({
     return () => {
       cancelled = true;
     };
-  }, [initialPath]);
+  }, [initialPath, folderOrder]);
 
   useEffect(() => {
     if (path === '') return undefined;
