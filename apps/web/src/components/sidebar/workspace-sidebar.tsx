@@ -99,7 +99,6 @@ export function WorkspaceSidebar({
   request,
   workspaceId,
   workspaceDir,
-  workspaceOrder,
   onActiveFileChange,
 }: {
   open: boolean;
@@ -111,7 +110,6 @@ export function WorkspaceSidebar({
   request: SidebarPreviewRequest | null;
   workspaceId: string | null;
   workspaceDir: string | null;
-  workspaceOrder: readonly string[];
   onActiveFileChange: (target: PreviewTarget | null) => void;
 }) {
   const { t } = useI18n();
@@ -550,7 +548,6 @@ export function WorkspaceSidebar({
                 onPreview={openFileTab}
                 preview={activeFileTarget}
                 initialPath={workspaceDir}
-                folderOrder={workspaceOrder}
                 variant="panel"
                 active={open && activeTabId === tab.id}
               />
