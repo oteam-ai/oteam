@@ -118,6 +118,8 @@ export interface WorkspaceDirEntry {
   kind: 'dir' | 'file';
   size: number;
   mtimeMs: number;
+  /** Directory creation time when the filesystem provides it (for stable ordering). */
+  createdAtMs?: number;
 }
 
 export interface WorkspaceDirListing {

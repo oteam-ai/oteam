@@ -493,15 +493,24 @@ export class WorkspacesService {
       const absolute = join(directory, entry.name);
       let size = 0;
       let mtimeMs = 0;
+      let createdAtMs = 0;
       try {
         const info = await stat(absolute);
         size = isDir ? 0 : info.size;
         mtimeMs = info.mtimeMs;
+        createdAtMs = info.birthtimeMs > 0 ? info.birthtimeMs : info.ctimeMs;
       } catch {
         continue;
       }
       const rel = relativePath(root, absolute).split(sep).join('/');
-      entries.push({ name: entry.name, path: rel, kind: isDir ? 'dir' : 'file', size, mtimeMs });
+      entries.push({
+        name: entry.name,
+        path: rel,
+        kind: isDir ? 'dir' : 'file',
+        size,
+        mtimeMs,
+        createdAtMs,
+      });
     }
     entries.sort((left, right) =>
       left.kind === right.kind

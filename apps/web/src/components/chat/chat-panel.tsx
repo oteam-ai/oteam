@@ -2310,6 +2310,10 @@ export function ChatPanel({
     (workspace) => workspace.id === attachmentWorkspaceId,
   );
   const attachmentWorkspaceDir = attachmentWorkspace?.name ?? null;
+  const workspaceFolderOrder = useMemo(
+    () => workspaces.map((workspace) => workspace.name),
+    [workspaces],
+  );
 
   // Skills the agent always receives for this id: globally published or a
   // personal preset. Derived from the accessible list so stale ids drop out.
@@ -3171,6 +3175,7 @@ export function ChatPanel({
             onExit={closeHome}
             onPreview={openPreview}
             preview={sidebarOpen ? sidebarActiveFile : null}
+            folderOrder={workspaceFolderOrder}
           />
         </div>
       ) : null}
@@ -3188,6 +3193,7 @@ export function ChatPanel({
         request={sidebarRequest}
         workspaceId={attachmentWorkspaceId}
         workspaceDir={attachmentWorkspaceDir}
+        workspaceOrder={workspaceFolderOrder}
         onActiveFileChange={setSidebarActiveFile}
       />
 
