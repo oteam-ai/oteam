@@ -13,7 +13,6 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { createReadStream } from 'node:fs';
 import { StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
@@ -138,7 +137,7 @@ export class KnowledgeController {
       `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     );
     res.setHeader('Cache-Control', 'private, no-store');
-    return new StreamableFile(createReadStream(file.path));
+    return new StreamableFile(file.stream);
   }
 
   @Get('documents/:id/citations/:citationId/content')
