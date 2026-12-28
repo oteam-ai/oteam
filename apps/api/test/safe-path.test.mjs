@@ -2,6 +2,7 @@
 // Runs on Node's native TypeScript type-stripping: node --test test
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { mkdtemp, mkdir, writeFile, symlink, rm, rename, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,10 +13,26 @@ import {
   lstatChild,
   openExistingDirectory,
   openExistingFile,
+  openWorkspaceRootHandle,
   readDirectoryHandle,
   resolveExistingFile,
   resolveForWrite,
 } from '../src/common/safe-path.ts';
+
+function startRootSwapper(left, right) {
+  const child = spawn('python3', ['-c', `
+import ctypes, sys
+libc = ctypes.CDLL("libc.so.6", use_errno=True)
+left = sys.argv[1].encode()
+right = sys.argv[2].encode()
+while True:
+    libc.renameat2(-100, left, -100, right, 2)
+`, left, right], { stdio: 'ignore' });
+  return async () => {
+    child.kill('SIGKILL');
+    await new Promise((resolve) => child.once('exit', resolve));
+  };
+}
 
 async function fixture() {
   const base = await mkdtemp(join(tmpdir(), 'oteam-safe-path-'));
@@ -274,6 +291,74 @@ test('openExistingDirectory lists through the directory fd and skips symlink chi
     }
     await denies(() => openExistingDirectory(root, 'sub/leak'));
   } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('a workspace root swapped for a symlink is rejected without following it', async () => {
+  const { base, root, outside } = await fixture();
+  try {
+    await rename(root, join(base, 'u1.real'));
+    await symlink(outside, root);
+    await denies(() => openExistingFile(root, 'secret.txt'));
+    await denies(() => resolveExistingFile(root, 'secret.txt'));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('renameat2 root exchange cannot redirect openExistingFile outside root', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-root-race-'));
+  const workspace = join(base, 'ws');
+  const admin = join(base, 'admin');
+  const linkPath = join(base, 'ws.link');
+  await mkdir(join(workspace, 'work'), { recursive: true });
+  await mkdir(join(admin, 'work'), { recursive: true });
+  await writeFile(join(workspace, 'work', 'hello.py'), 'USER');
+  await writeFile(join(admin, 'work', 'hello.py'), 'print("Hello, World!")\n');
+  await symlink(admin, linkPath);
+
+  const stopSwapper = startRootSwapper(workspace, linkPath);
+  const leaks = [];
+  let denied = 0;
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Promise.all(Array.from({ length: 200 }, async () => {
+      try {
+        const body = await readOpened(workspace, 'work/hello.py');
+        if (body !== 'USER') leaks.push(body);
+      } catch {
+        denied += 1;
+      }
+    }));
+  } finally {
+    await stopSwapper();
+    await rm(base, { recursive: true, force: true });
+  }
+
+  assert.deepEqual(leaks, []);
+  assert.ok(denied > 0, 'expected some requests to observe the swapped symlink root');
+});
+
+test('openWorkspaceRootHandle rejects a root that resolves outside the user home', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-home-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'u1';
+  const home = join(base, userId);
+  const workspace = join(home, 'ws');
+  const outside = join(base, 'admin');
+  try {
+    await mkdir(workspace, { recursive: true });
+    await mkdir(outside, { recursive: true });
+    const opened = await openWorkspaceRootHandle(userId, workspace);
+    await opened.handle.close();
+    await rename(workspace, join(home, 'ws.real'));
+    await symlink(outside, workspace);
+    await denies(() => openWorkspaceRootHandle(userId, workspace));
+  } finally {
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
     await rm(base, { recursive: true, force: true });
   }
 });

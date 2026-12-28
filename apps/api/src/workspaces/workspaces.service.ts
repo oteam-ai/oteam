@@ -9,7 +9,7 @@ import type { Workspace as WorkspaceRow } from '../prisma/client';
 import type { Workspace, WorkspaceDirEntry, WorkspaceDirListing, WorkspaceFile } from '@oteam/shared';
 import { createWriteStream, type ReadStream } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
@@ -18,12 +18,15 @@ import { pathToFileURL } from 'node:url';
 import { basename, extname, isAbsolute, join } from 'node:path';
 import { getUserHome } from '../config/paths';
 import {
-  canonicalUserHome,
+  canonicalPathForHandle,
   lstatChild,
-  openExistingDirectory,
-  openExistingFile,
+  openExistingDirectoryAt,
+  openExistingFileAt,
+  openUserHomeHandle,
+  openWorkspaceRootHandle,
   readDirectoryHandle,
   verifyRootInside,
+  writeFileExclusiveAt,
 } from '../common/safe-path';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -328,12 +331,14 @@ export class WorkspacesService {
     }
 
     const safeName = this.safeFileName(file.originalname);
+    let directory: FileHandle | undefined;
     try {
-      const directory = await verifyRootInside(userId, workspace.path);
+      directory = (await openWorkspaceRootHandle(userId, workspace.path)).handle;
       const savedName = await this.writeUniqueFile(directory, safeName, file.buffer);
+      const rootPath = await canonicalPathForHandle(directory);
       return {
         name: savedName,
-        path: join(directory, savedName),
+        path: join(rootPath, savedName),
         size: file.size,
         mediaType: file.mimetype || 'application/octet-stream',
       };
@@ -343,6 +348,8 @@ export class WorkspacesService {
           message: err instanceof Error ? err.message : String(err),
         }),
       );
+    } finally {
+      await directory?.close().catch(() => undefined);
     }
   }
 
@@ -380,8 +387,7 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
     try {
-      const root = await verifyRootInside(userId, workspace.path);
-      return this.streamOpenedFile(await this.openFileUnderRoot(root, name));
+      return this.streamOpenedFile(await this.openWorkspaceRelativeFile(userId, workspace.path, name));
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
@@ -400,8 +406,7 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
     try {
-      const root = await verifyRootInside(userId, workspace.path);
-      return this.streamOpenedFile(await this.openFileUnderRoot(root, rawPath));
+      return this.streamOpenedFile(await this.openWorkspaceRelativeFile(userId, workspace.path, rawPath));
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
@@ -413,8 +418,7 @@ export class WorkspacesService {
     rawPath: string,
   ): Promise<{ stream: ReadStream; name: string; relativePath: string; mediaType: string; size: number }> {
     try {
-      const root = await this.ensureUserHomeRoot(userId);
-      return this.streamOpenedFile(await this.openFileUnderRoot(root, rawPath));
+      return this.streamOpenedFile(await this.openHomeRelativeFile(userId, rawPath));
     } catch {
       throw new NotFoundException(this.i18n.t('home.pathInvalid'));
     }
@@ -432,8 +436,7 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
     try {
-      const root = await verifyRootInside(userId, workspace.path);
-      return await this.openFileUnderRoot(root, rawPath);
+      return await this.openWorkspaceRelativeFile(userId, workspace.path, rawPath);
     } catch (err) {
       if (err instanceof NotFoundException) throw err;
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
@@ -442,20 +445,42 @@ export class WorkspacesService {
 
   private async openHomeFile(userId: string, rawPath: string): Promise<OpenedWorkspaceFile> {
     try {
-      const root = await this.ensureUserHomeRoot(userId);
-      return await this.openFileUnderRoot(root, rawPath);
+      return await this.openHomeRelativeFile(userId, rawPath);
     } catch (err) {
       if (err instanceof NotFoundException) throw err;
       throw new NotFoundException(this.i18n.t('home.pathInvalid'));
     }
   }
 
-  private async openFileUnderRoot(root: string, rawPath: string): Promise<OpenedWorkspaceFile> {
+  private async openWorkspaceRelativeFile(
+    userId: string,
+    workspacePath: string,
+    rawPath: string,
+  ): Promise<OpenedWorkspaceFile> {
+    const root = await openWorkspaceRootHandle(userId, workspacePath);
+    try {
+      return await this.openFileUnderRoot(root.handle, rawPath);
+    } finally {
+      await root.handle.close().catch(() => undefined);
+    }
+  }
+
+  private async openHomeRelativeFile(userId: string, rawPath: string): Promise<OpenedWorkspaceFile> {
+    await this.ensureUserHomeRoot(userId);
+    const root = await openUserHomeHandle(userId);
+    try {
+      return await this.openFileUnderRoot(root.handle, rawPath);
+    } finally {
+      await root.handle.close().catch(() => undefined);
+    }
+  }
+
+  private async openFileUnderRoot(root: FileHandle, rawPath: string): Promise<OpenedWorkspaceFile> {
     if (rawPath === '' || rawPath.includes('\u0000')) {
       throw new Error('file path required');
     }
     const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
-    const opened = await openExistingFile(root, normalized);
+    const opened = await openExistingFileAt(root, normalized);
     return {
       handle: opened.handle,
       name: opened.name,
@@ -501,11 +526,14 @@ export class WorkspacesService {
     if (!workspace) {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
+    let root: FileHandle | undefined;
     try {
-      const root = await verifyRootInside(userId, workspace.path);
+      root = (await openWorkspaceRootHandle(userId, workspace.path)).handle;
       return await this.listDirectoryUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
+    } finally {
+      await root?.close().catch(() => undefined);
     }
   }
 
@@ -514,19 +542,23 @@ export class WorkspacesService {
     userId: string,
     rawPath: string,
   ): Promise<WorkspaceDirListing> {
+    let root: FileHandle | undefined;
     try {
-      const root = await this.ensureUserHomeRoot(userId);
+      await this.ensureUserHomeRoot(userId);
+      root = (await openUserHomeHandle(userId)).handle;
       return await this.listDirectoryUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('home.pathInvalid'));
+    } finally {
+      await root?.close().catch(() => undefined);
     }
   }
 
   private async listDirectoryUnderRoot(
-    root: string,
+    root: FileHandle,
     rawPath: string,
   ): Promise<WorkspaceDirListing> {
-    const opened = await openExistingDirectory(root, rawPath);
+    const opened = await openExistingDirectoryAt(root, rawPath);
     try {
       const listed = await readDirectoryHandle(opened.handle);
       const entries: WorkspaceDirEntry[] = [];
@@ -652,7 +684,7 @@ export class WorkspacesService {
 
   /** Writes with O_EXCL and appends `-1`, `-2`, ... on name collisions. */
   private async writeUniqueFile(
-    directory: string,
+    directory: FileHandle,
     name: string,
     buffer: Buffer,
   ): Promise<string> {
@@ -661,7 +693,7 @@ export class WorkspacesService {
     for (let attempt = 0; attempt < 1000; attempt += 1) {
       const candidate = attempt === 0 ? name : `${stem}-${attempt}${extension}`;
       try {
-        await writeFile(join(directory, candidate), buffer, { flag: 'wx' });
+        await writeFileExclusiveAt(directory, candidate, buffer);
         return candidate;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
@@ -695,8 +727,8 @@ export class WorkspacesService {
     return { ok: true };
   }
 
-  /** Ensures the user home exists as a real directory and returns its canonical path. */
-  private async ensureUserHomeRoot(userId: string): Promise<string> {
+  /** Ensures the user home exists as a real directory. */
+  private async ensureUserHomeRoot(userId: string): Promise<void> {
     const home = getUserHome(userId);
     try {
       await lstat(home);
@@ -704,7 +736,6 @@ export class WorkspacesService {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       await mkdir(home, { recursive: true, mode: 0o700 });
     }
-    return canonicalUserHome(userId);
   }
 
   /** True when the path exists; non-ENOENT stat errors become a 500. */

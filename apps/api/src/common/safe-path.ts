@@ -57,14 +57,82 @@ export function assertInside(rootReal: string, targetReal: string): boolean {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** Canonical path of an already-opened inode. */
+export async function canonicalPathForHandle(handle: FileHandle): Promise<string> {
+  return realpath(pathForHandle(handle));
+}
+
+/**
+ * Opens a directory without following a symlink at the final component.
+ * Never realpath() first: that would follow a raced-in symlink and then open
+ * the target, which is outside the caller's control.
+ */
+async function openDirectoryNoFollow(path: string): Promise<FileHandle> {
+  assertFdWalkSupported();
+  let handle: FileHandle | undefined;
+  try {
+    handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    const info = await handle.stat();
+    if (!info.isDirectory()) {
+      throw new PathDeniedError('root is not a real directory');
+    }
+    return handle;
+  } catch (err) {
+    await closeQuietly(handle);
+    denyOpenFailure(err);
+  }
+}
+
+/** Opens `$OTEAM_HOME/<userId>` with O_NOFOLLOW. Caller must close `handle`. */
+export async function openUserHomeHandle(
+  userId: string,
+): Promise<{ handle: FileHandle; path: string }> {
+  const handle = await openDirectoryNoFollow(getUserHome(userId));
+  try {
+    return { handle, path: await canonicalPathForHandle(handle) };
+  } catch (err) {
+    await closeQuietly(handle);
+    throw err;
+  }
+}
+
+/**
+ * Opens a workspace root as a real directory inside the user's home.
+ * The open itself uses O_NOFOLLOW, so a renameat2 exchange with a symlink
+ * cannot redirect the handle. Caller must close `handle`.
+ */
+export async function openWorkspaceRootHandle(
+  userId: string,
+  workspacePath: string,
+): Promise<{ handle: FileHandle; path: string }> {
+  const home = await openUserHomeHandle(userId);
+  let handle: FileHandle | undefined;
+  try {
+    handle = await openDirectoryNoFollow(workspacePath);
+    const path = await canonicalPathForHandle(handle);
+    if (!assertInside(home.path, path) || path === home.path) {
+      throw new PathDeniedError('root outside user home');
+    }
+    return { handle, path };
+  } catch (err) {
+    await closeQuietly(handle);
+    throw err;
+  } finally {
+    await closeQuietly(home.handle);
+  }
+}
+
 /** realpath of the user home; throws when missing or swapped for a symlink. */
 export async function canonicalUserHome(userId: string): Promise<string> {
-  const home = getUserHome(userId);
-  const info = await lstat(home);
-  if (info.isSymbolicLink() || !info.isDirectory()) {
-    throw new PathDeniedError('user home is not a real directory');
+  const home = await openUserHomeHandle(userId);
+  try {
+    return home.path;
+  } finally {
+    await closeQuietly(home.handle);
   }
-  return realpath(home);
 }
 
 /**
@@ -72,24 +140,12 @@ export async function canonicalUserHome(userId: string): Promise<string> {
  * user's home and returns its canonical form. Rejects symlinked roots.
  */
 export async function verifyRootInside(userId: string, root: string): Promise<string> {
-  const homeReal = await canonicalUserHome(userId);
-  const info = await lstat(root);
-  if (info.isSymbolicLink() || !info.isDirectory()) {
-    throw new PathDeniedError('root is not a real directory');
+  const opened = await openWorkspaceRootHandle(userId, root);
+  try {
+    return opened.path;
+  } finally {
+    await closeQuietly(opened.handle);
   }
-  const rootReal = await realpath(root);
-  if (!assertInside(homeReal, rootReal)) {
-    throw new PathDeniedError('root outside user home');
-  }
-  return rootReal;
-}
-
-async function assertRealRoot(root: string): Promise<string> {
-  const info = await lstat(root);
-  if (info.isSymbolicLink() || !info.isDirectory()) {
-    throw new PathDeniedError('root is not a real directory');
-  }
-  return realpath(root);
 }
 
 function assertFdWalkSupported(): void {
@@ -141,22 +197,12 @@ async function closeQuietly(handle: FileHandle | undefined): Promise<void> {
 }
 
 async function openVerifiedRoot(root: string): Promise<{ handle: FileHandle; rootReal: string }> {
-  assertFdWalkSupported();
-  const rootReal = await assertRealRoot(root);
-  let handle: FileHandle | undefined;
+  const handle = await openDirectoryNoFollow(root);
   try {
-    handle = await open(
-      rootReal,
-      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-    );
-    const info = await handle.stat();
-    if (!info.isDirectory()) {
-      throw new PathDeniedError('root is not a real directory');
-    }
-    return { handle, rootReal };
+    return { handle, rootReal: await canonicalPathForHandle(handle) };
   } catch (err) {
     await closeQuietly(handle);
-    denyOpenFailure(err);
+    throw err;
   }
 }
 
@@ -205,13 +251,15 @@ async function walkFromRoot(
 }
 
 /**
- * Opens an existing regular file under root. Every component is opened with
- * O_NOFOLLOW from a directory fd, so a later path swap cannot redirect I/O.
+ * Opens an existing regular file under an already-opened root directory.
+ * Does not close `rootHandle`.
  */
-export async function openExistingFile(root: string, relPath: string): Promise<OpenedExistingFile> {
+export async function openExistingFileAt(
+  rootHandle: FileHandle,
+  relPath: string,
+): Promise<OpenedExistingFile> {
   const safe = assertSafeRelative(relPath);
   const segments = safe.split('/');
-  const { handle: rootHandle } = await openVerifiedRoot(root);
   let fileHandle: FileHandle | undefined;
   try {
     fileHandle = await walkFromRoot(
@@ -232,26 +280,36 @@ export async function openExistingFile(root: string, relPath: string): Promise<O
   } catch (err) {
     await closeQuietly(fileHandle);
     throw err;
+  }
+}
+
+/**
+ * Opens an existing regular file under root. Every component is opened with
+ * O_NOFOLLOW from a directory fd, so a later path swap cannot redirect I/O.
+ */
+export async function openExistingFile(root: string, relPath: string): Promise<OpenedExistingFile> {
+  const { handle: rootHandle } = await openVerifiedRoot(root);
+  try {
+    return await openExistingFileAt(rootHandle, relPath);
   } finally {
     await closeQuietly(rootHandle);
   }
 }
 
 /**
- * Opens an existing directory under root. An empty relative path opens the
- * root itself. Intermediate and final components refuse symlinks.
+ * Opens an existing directory under an already-opened root. An empty relative
+ * path duplicates the root handle. Does not close `rootHandle`.
  */
-export async function openExistingDirectory(
-  root: string,
+export async function openExistingDirectoryAt(
+  rootHandle: FileHandle,
   relPath: string,
 ): Promise<OpenedExistingDirectory> {
   const trimmed = typeof relPath === 'string' ? relPath.trim() : '';
   if (trimmed === '' || trimmed === '.') {
-    const { handle } = await openVerifiedRoot(root);
+    const handle = await open(pathForHandle(rootHandle), constants.O_RDONLY | constants.O_DIRECTORY);
     return { handle, relativePath: '' };
   }
   const safe = assertSafeRelative(trimmed.replace(/\\/g, '/').replace(/^\/+/, ''));
-  const { handle: rootHandle } = await openVerifiedRoot(root);
   let dirHandle: FileHandle | undefined;
   try {
     dirHandle = await walkFromRoot(
@@ -267,8 +325,40 @@ export async function openExistingDirectory(
   } catch (err) {
     await closeQuietly(dirHandle);
     throw err;
+  }
+}
+
+/**
+ * Opens an existing directory under root. An empty relative path opens the
+ * root itself. Intermediate and final components refuse symlinks.
+ */
+export async function openExistingDirectory(
+  root: string,
+  relPath: string,
+): Promise<OpenedExistingDirectory> {
+  const { handle: rootHandle } = await openVerifiedRoot(root);
+  try {
+    return await openExistingDirectoryAt(rootHandle, relPath);
   } finally {
     await closeQuietly(rootHandle);
+  }
+}
+
+/** Creates a new file under an opened directory without following symlinks. */
+export async function writeFileExclusiveAt(
+  dir: FileHandle,
+  name: string,
+  data: string | Buffer,
+): Promise<void> {
+  const handle = await open(
+    childProcPath(dir, name),
+    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    await handle.writeFile(data);
+  } finally {
+    await handle.close();
   }
 }
 
@@ -291,16 +381,18 @@ export async function lstatChild(dir: FileHandle, name: string) {
  * returned handle; re-opening this path is racy.
  */
 export async function resolveExistingFile(root: string, relPath: string): Promise<string> {
-  const opened = await openExistingFile(root, relPath);
+  const { handle: rootHandle, rootReal } = await openVerifiedRoot(root);
+  let opened: OpenedExistingFile | undefined;
   try {
-    const rootReal = await realpath(root);
-    const targetReal = await realpath(pathForHandle(opened.handle));
+    opened = await openExistingFileAt(rootHandle, relPath);
+    const targetReal = await canonicalPathForHandle(opened.handle);
     if (!assertInside(rootReal, targetReal) || targetReal === rootReal) {
       throw new PathDeniedError('path outside the allowed root');
     }
     return targetReal;
   } finally {
-    await closeQuietly(opened.handle);
+    await closeQuietly(opened?.handle);
+    await closeQuietly(rootHandle);
   }
 }
 
@@ -311,7 +403,8 @@ export async function resolveExistingFile(root: string, relPath: string): Promis
  */
 export async function resolveForWrite(root: string, relPath: string): Promise<string> {
   const safe = assertSafeRelative(relPath);
-  const rootReal = await assertRealRoot(root);
+  const { handle: rootHandle, rootReal } = await openVerifiedRoot(root);
+  await closeQuietly(rootHandle);
   const target = resolve(rootReal, safe);
 
   const missing: string[] = [];
