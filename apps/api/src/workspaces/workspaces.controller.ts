@@ -1,4 +1,3 @@
-import { createReadStream } from 'node:fs';
 import {
   Body,
   Controller,
@@ -61,7 +60,7 @@ export class WorkspacesController {
       `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     );
     res.setHeader('Cache-Control', 'private, max-age=60');
-    return new StreamableFile(createReadStream(file.path));
+    return new StreamableFile(file.stream);
   }
 
   @Get(':id/file')
@@ -79,7 +78,7 @@ export class WorkspacesController {
       `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     );
     res.setHeader('Cache-Control', 'private, max-age=60');
-    return new StreamableFile(createReadStream(file.path));
+    return new StreamableFile(file.stream);
   }
 
   @Get(':id/list')
