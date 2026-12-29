@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, writeFile, symlink, rm, rename, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, rm, rename, readFile, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -13,10 +13,14 @@ import {
   lstatChild,
   openExistingDirectory,
   openExistingFile,
+  openSkillDirHandle,
   openWorkspaceRootHandle,
   readDirectoryHandle,
+  renameAt,
   resolveExistingFile,
   resolveForWrite,
+  writeFileNoFollowAt,
+  writeFileNoFollowBeneath,
 } from '../src/common/safe-path.ts';
 
 function startRootSwapper(left, right) {
@@ -32,6 +36,19 @@ while True:
     child.kill('SIGKILL');
     await new Promise((resolve) => child.once('exit', resolve));
   };
+}
+
+async function waitUntilSymlink(path) {
+  const deadline = Date.now() + 1000;
+  while (Date.now() < deadline) {
+    try {
+      if ((await lstat(path)).isSymbolicLink()) return;
+    } catch {
+      // The path may disappear briefly during the exchange.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error(`timed out waiting for ${path} to become a symlink`);
 }
 
 async function fixture() {
@@ -322,15 +339,17 @@ test('renameat2 root exchange cannot redirect openExistingFile outside root', as
   const leaks = [];
   let denied = 0;
   try {
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    await Promise.all(Array.from({ length: 200 }, async () => {
-      try {
-        const body = await readOpened(workspace, 'work/hello.py');
-        if (body !== 'USER') leaks.push(body);
-      } catch {
-        denied += 1;
-      }
-    }));
+    await waitUntilSymlink(workspace);
+    for (let round = 0; round < 20 && denied === 0; round += 1) {
+      await Promise.all(Array.from({ length: 100 }, async () => {
+        try {
+          const body = await readOpened(workspace, 'work/hello.py');
+          if (body !== 'USER') leaks.push(body);
+        } catch {
+          denied += 1;
+        }
+      }));
+    }
   } finally {
     await stopSwapper();
     await rm(base, { recursive: true, force: true });
@@ -361,4 +380,87 @@ test('openWorkspaceRootHandle rejects a root that resolves outside the user home
     else process.env.OTEAM_HOME = previousHome;
     await rm(base, { recursive: true, force: true });
   }
+});
+
+test('skill writes stay on the opened directory fd after a root swap', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-skill-home-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'u1';
+  const home = join(base, userId);
+  const skillDir = join(home, '.skills', 'toctou-skill');
+  const victim = join(base, 'admin', 'work');
+  try {
+    await mkdir(skillDir, { recursive: true });
+    await mkdir(victim, { recursive: true });
+    await writeFile(join(skillDir, 'SKILL.md'), 'original');
+    const opened = await openSkillDirHandle(userId, 'toctou-skill');
+    try {
+      await rename(skillDir, join(home, '.skills', 'toctou-skill.real'));
+      await symlink(victim, skillDir);
+      await writeFileNoFollowAt(opened.handle, '.SKILL.md.tmp', 'raced');
+      await renameAt(opened.handle, '.SKILL.md.tmp', 'SKILL.md');
+      await writeFileNoFollowBeneath(opened.handle, 'refs/note.md', 'nested');
+    } finally {
+      await opened.handle.close();
+    }
+    assert.equal(await readFile(join(home, '.skills', 'toctou-skill.real', 'SKILL.md'), 'utf8'), 'raced');
+    assert.equal(await readFile(join(home, '.skills', 'toctou-skill.real', 'refs', 'note.md'), 'utf8'), 'nested');
+    await assert.rejects(() => readFile(join(victim, 'SKILL.md'), 'utf8'));
+    await assert.rejects(() => readFile(join(victim, 'refs', 'note.md'), 'utf8'));
+  } finally {
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('renameat2 skill directory exchange cannot write into another user directory', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-skill-race-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'u1';
+  const home = join(base, userId);
+  const skillDir = join(home, '.skills', 'toctou-skill');
+  const victim = join(base, 'admin', 'work');
+  const linkPath = join(home, '.skills', '.toctou-link');
+  await mkdir(skillDir, { recursive: true });
+  await mkdir(victim, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), 'original');
+  await symlink(victim, linkPath);
+
+  const stopSwapper = startRootSwapper(skillDir, linkPath);
+  const leaks = [];
+  let denied = 0;
+  try {
+    await waitUntilSymlink(skillDir);
+    for (let round = 0; round < 20 && denied === 0; round += 1) {
+      await Promise.all(Array.from({ length: 100 }, async (_, index) => {
+        let opened;
+        try {
+          opened = await openSkillDirHandle(userId, 'toctou-skill');
+          await writeFileNoFollowAt(opened.handle, '.SKILL.md.tmp', `race-${round}-${index}`);
+          await renameAt(opened.handle, '.SKILL.md.tmp', 'SKILL.md');
+        } catch {
+          denied += 1;
+        } finally {
+          await opened?.handle.close().catch(() => undefined);
+        }
+      }));
+    }
+    try {
+      const leaked = await readFile(join(victim, 'SKILL.md'), 'utf8');
+      leaks.push(leaked);
+    } catch {
+      // Victim directory must stay untouched.
+    }
+  } finally {
+    await stopSwapper();
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
+    await rm(base, { recursive: true, force: true });
+  }
+
+  assert.deepEqual(leaks, []);
+  assert.ok(denied > 0, 'expected some skill writes to observe the swapped symlink directory');
 });

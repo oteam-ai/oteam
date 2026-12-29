@@ -19,10 +19,20 @@ import type {
   TeamSkillSummary,
 } from '@oteam/shared';
 import { existsSync } from 'node:fs';
-import { lstat, mkdir, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import type { FileHandle } from 'node:fs/promises';
+import { lstat, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { getSkillsHome } from '../config/paths';
-import { resolveForWrite, verifyRootInside, writeFileNoFollow } from '../common/safe-path';
+import {
+  lstatChild,
+  openSkillDirHandle,
+  renameAt,
+  rmRecursiveAt,
+  unlinkAt,
+  verifyRootInside,
+  writeFileNoFollowAt,
+  writeFileNoFollowBeneath,
+} from '../common/safe-path';
 import { migrateSkillsHome } from '../config/skills-migration';
 import { I18nService } from '../i18n/i18n.service';
 import type { MessageKey } from '../i18n/messages';
@@ -533,18 +543,20 @@ export class SkillsService implements OnModuleInit {
 
     const contentChanged =
       description !== row.description || instructions !== row.instructions;
-    const dir = this.skillDir(row.ownerId, row.slug);
-    const tmp = join(dir, SKILL_TMP_FILENAME);
+    let skillDir: FileHandle | undefined;
     let nextContent = '';
 
     if (contentChanged) {
       nextContent = buildSkillMarkdown(row.slug, description, instructions);
       try {
-        await mkdir(dir, { recursive: true });
-        await verifyRootInside(userId, dir);
-        await writeFileNoFollow(tmp, nextContent);
+        skillDir = (await openSkillDirHandle(userId, row.slug)).handle;
+        await writeFileNoFollowAt(skillDir, SKILL_TMP_FILENAME, nextContent);
       } catch (err) {
-        await rm(tmp, { force: true }).catch(() => undefined);
+        if (skillDir !== undefined) {
+          await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
+          await skillDir.close().catch(() => undefined);
+          skillDir = undefined;
+        }
         throw new InternalServerErrorException(
           this.i18n.t('skill.updateFailed', { message: errorMessage(err) }),
         );
@@ -571,31 +583,33 @@ export class SkillsService implements OnModuleInit {
         await this.prisma.skill.update({ where: { id: row.id }, data });
       }
     } catch (err) {
-      if (contentChanged) {
-        await rm(tmp, { force: true }).catch(() => undefined);
+      if (skillDir !== undefined) {
+        await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
+        await skillDir.close().catch(() => undefined);
       }
       throw new InternalServerErrorException(
         this.i18n.t('skill.updateFailed', { message: errorMessage(err) }),
       );
     }
 
-    if (contentChanged) {
-      const file = join(dir, SKILL_FILE_NAME);
+    if (contentChanged && skillDir !== undefined) {
       try {
-        await rename(tmp, file);
+        await renameAt(skillDir, SKILL_TMP_FILENAME, SKILL_FILE_NAME);
       } catch (err) {
         // The DB row is already committed; fall back to a direct write so the
         // on-disk SKILL.md catches up with the database.
         try {
-          await writeFileNoFollow(file, nextContent);
-          await rm(tmp, { force: true }).catch(() => undefined);
+          await writeFileNoFollowAt(skillDir, SKILL_FILE_NAME, nextContent);
+          await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
         } catch {
-          await rm(tmp, { force: true }).catch(() => undefined);
-          console.warn(`[skills] failed to write ${file}: ${errorMessage(err)}`);
+          await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
+          console.warn(`[skills] failed to write ${SKILL_FILE_NAME}: ${errorMessage(err)}`);
           throw new InternalServerErrorException(
             this.i18n.t('skill.updateFailed', { message: errorMessage(err) }),
           );
         }
+      } finally {
+        await skillDir.close().catch(() => undefined);
       }
     }
 
@@ -1139,22 +1153,24 @@ export class SkillsService implements OnModuleInit {
     packageFiles?: SkillPackageFile[],
   ): Promise<SkillRow> {
     const dir = this.skillDir(userId, data.slug);
-    const file = join(dir, SKILL_FILE_NAME);
-    const tmp = join(dir, SKILL_TMP_FILENAME);
     const dirExisted = existsSync(dir);
+    let skillDir: FileHandle | undefined;
 
-    // Only remove the directory when this call created it and no completed
-    // skill file lives there yet; this keeps a racing successful create intact.
+    // Only wipe files this call created when no completed SKILL.md lives on
+    // the opened inode yet; this keeps a racing successful create intact.
     const cleanupDir = async (): Promise<void> => {
-      if (dirExisted) return;
-      if (existsSync(file)) return;
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      if (dirExisted || skillDir === undefined) return;
+      try {
+        const existing = await lstatChild(skillDir, SKILL_FILE_NAME);
+        if (existing.isFile()) return;
+      } catch {
+        // Missing SKILL.md means this create never finished.
+      }
+      await rmRecursiveAt(skillDir).catch(() => undefined);
     };
 
     try {
-      await mkdir(dir, { recursive: true });
-      // Reject a symlinked skill directory (or skills home) before any write.
-      await verifyRootInside(userId, dir);
+      skillDir = (await openSkillDirHandle(userId, data.slug)).handle;
       for (const packageFile of packageFiles ?? []) {
         if (
           packageFile.relPath === SKILL_FILE_NAME ||
@@ -1162,16 +1178,23 @@ export class SkillsService implements OnModuleInit {
         ) {
           continue;
         }
-        const target = await resolveForWrite(dir, packageFile.relPath);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFileNoFollow(target, packageFile.data);
+        await writeFileNoFollowBeneath(skillDir, packageFile.relPath, packageFile.data);
       }
-      await writeFileNoFollow(tmp, content);
+      await writeFileNoFollowAt(skillDir, SKILL_TMP_FILENAME, content);
     } catch (err) {
-      await rm(tmp, { force: true }).catch(() => undefined);
-      await cleanupDir();
+      if (skillDir !== undefined) {
+        await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
+        await cleanupDir();
+        await skillDir.close().catch(() => undefined);
+      }
       throw new InternalServerErrorException(
         this.i18n.t('skill.createFailed', { message: errorMessage(err) }),
+      );
+    }
+
+    if (skillDir === undefined) {
+      throw new InternalServerErrorException(
+        this.i18n.t('skill.createFailed', { message: 'skill directory was not opened' }),
       );
     }
 
@@ -1179,8 +1202,9 @@ export class SkillsService implements OnModuleInit {
     try {
       row = await this.prisma.skill.create({ data });
     } catch (err) {
-      await rm(tmp, { force: true }).catch(() => undefined);
+      await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
       await cleanupDir();
+      await skillDir.close().catch(() => undefined);
       if (this.isUniqueViolation(err)) {
         throw new BadRequestException(this.i18n.t(conflictKey));
       }
@@ -1190,18 +1214,20 @@ export class SkillsService implements OnModuleInit {
     }
 
     try {
-      await rename(tmp, file);
+      await renameAt(skillDir, SKILL_TMP_FILENAME, SKILL_FILE_NAME);
     } catch (err) {
       // Roll the row back so a half-created skill cannot linger in listings.
       await this.prisma.skill
         .delete({ where: { id: row.id } })
         .catch(() => undefined);
-      await rm(tmp, { force: true }).catch(() => undefined);
+      await unlinkAt(skillDir, SKILL_TMP_FILENAME).catch(() => undefined);
       await cleanupDir();
+      await skillDir.close().catch(() => undefined);
       throw new InternalServerErrorException(
         this.i18n.t('skill.createFailed', { message: errorMessage(err) }),
       );
     }
+    await skillDir.close().catch(() => undefined);
     return row;
   }
 
