@@ -7,7 +7,7 @@
  */
 import { constants, type Dirent } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
-import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rename, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { getUserHome } from '../config/paths';
 
@@ -100,18 +100,18 @@ export async function openUserHomeHandle(
 }
 
 /**
- * Opens a workspace root as a real directory inside the user's home.
- * The open itself uses O_NOFOLLOW, so a renameat2 exchange with a symlink
- * cannot redirect the handle. Caller must close `handle`.
+ * Opens a directory that must live inside the user's home. The open itself
+ * uses O_NOFOLLOW, so a renameat2 exchange with a symlink cannot redirect
+ * the handle. Caller must close `handle`.
  */
-export async function openWorkspaceRootHandle(
+export async function openOwnedRootHandle(
   userId: string,
-  workspacePath: string,
+  rootPath: string,
 ): Promise<{ handle: FileHandle; path: string }> {
   const home = await openUserHomeHandle(userId);
   let handle: FileHandle | undefined;
   try {
-    handle = await openDirectoryNoFollow(workspacePath);
+    handle = await openDirectoryNoFollow(rootPath);
     const path = await canonicalPathForHandle(handle);
     if (!assertInside(home.path, path) || path === home.path) {
       throw new PathDeniedError('root outside user home');
@@ -123,6 +123,18 @@ export async function openWorkspaceRootHandle(
   } finally {
     await closeQuietly(home.handle);
   }
+}
+
+/**
+ * Opens a workspace root as a real directory inside the user's home.
+ * The open itself uses O_NOFOLLOW, so a renameat2 exchange with a symlink
+ * cannot redirect the handle. Caller must close `handle`.
+ */
+export async function openWorkspaceRootHandle(
+  userId: string,
+  workspacePath: string,
+): Promise<{ handle: FileHandle; path: string }> {
+  return openOwnedRootHandle(userId, workspacePath);
 }
 
 /** realpath of the user home; throws when missing or swapped for a symlink. */
@@ -140,7 +152,7 @@ export async function canonicalUserHome(userId: string): Promise<string> {
  * user's home and returns its canonical form. Rejects symlinked roots.
  */
 export async function verifyRootInside(userId: string, root: string): Promise<string> {
-  const opened = await openWorkspaceRootHandle(userId, root);
+  const opened = await openOwnedRootHandle(userId, root);
   try {
     return opened.path;
   } finally {
@@ -359,6 +371,135 @@ export async function writeFileExclusiveAt(
     await handle.writeFile(data);
   } finally {
     await handle.close();
+  }
+}
+
+async function mkdirChild(dir: FileHandle, name: string): Promise<void> {
+  try {
+    await mkdir(childProcPath(dir, name), 0o700);
+  } catch (err) {
+    if (!isFsError(err, 'EEXIST')) throw err;
+  }
+}
+
+/** Opens or creates one child directory without following a final symlink. */
+export async function openOrCreateDirectoryAt(
+  parent: FileHandle,
+  name: string,
+): Promise<FileHandle> {
+  await mkdirChild(parent, name);
+  return openChild(parent, name, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+}
+
+/**
+ * Opens `$OTEAM_HOME/<userId>/.skills/<slug>` through home and `.skills` fds.
+ * Creates missing directories. Caller must close `handle`.
+ */
+export async function openSkillDirHandle(
+  userId: string,
+  slug: string,
+): Promise<{ handle: FileHandle; path: string }> {
+  const home = await openUserHomeHandle(userId);
+  let skills: FileHandle | undefined;
+  let skill: FileHandle | undefined;
+  try {
+    skills = await openOrCreateDirectoryAt(home.handle, '.skills');
+    skill = await openOrCreateDirectoryAt(skills, slug);
+    const path = await canonicalPathForHandle(skill);
+    if (!assertInside(home.path, path) || path === home.path) {
+      throw new PathDeniedError('skill directory outside user home');
+    }
+    return { handle: skill, path };
+  } catch (err) {
+    await closeQuietly(skill);
+    throw err;
+  } finally {
+    await closeQuietly(skills);
+    await closeQuietly(home.handle);
+  }
+}
+
+/** Writes or truncates a file under an opened directory without following symlinks. */
+export async function writeFileNoFollowAt(
+  dir: FileHandle,
+  name: string,
+  data: string | Buffer,
+): Promise<void> {
+  const handle = await open(
+    childProcPath(dir, name),
+    constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW,
+    0o600,
+  );
+  try {
+    await handle.writeFile(data);
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Writes a relative path beneath an opened root. Missing parent directories
+ * are created with O_NOFOLLOW; no component may be a symlink.
+ */
+export async function writeFileNoFollowBeneath(
+  root: FileHandle,
+  relPath: string,
+  data: string | Buffer,
+): Promise<void> {
+  const safe = assertSafeRelative(relPath);
+  const segments = safe.split('/');
+  const fileName = segments.pop();
+  if (fileName === undefined) {
+    throw new PathDeniedError('invalid relative path');
+  }
+  let current = root;
+  let owned = false;
+  try {
+    for (const segment of segments) {
+      const next = await openOrCreateDirectoryAt(current, segment);
+      if (owned) await closeQuietly(current);
+      current = next;
+      owned = true;
+    }
+    await writeFileNoFollowAt(current, fileName, data);
+  } finally {
+    if (owned) await closeQuietly(current);
+  }
+}
+
+/** Renames one child of an opened directory; both names stay on that inode. */
+export async function renameAt(dir: FileHandle, from: string, to: string): Promise<void> {
+  await rename(childProcPath(dir, from), childProcPath(dir, to));
+}
+
+/** Unlinks one child of an opened directory; missing files are ignored. */
+export async function unlinkAt(dir: FileHandle, name: string): Promise<void> {
+  try {
+    await unlink(childProcPath(dir, name));
+  } catch (err) {
+    if (!isFsError(err, 'ENOENT')) throw err;
+  }
+}
+
+/** Recursively removes the contents of an opened directory without following symlinks. */
+export async function rmRecursiveAt(dir: FileHandle): Promise<void> {
+  const entries = await readdir(pathForHandle(dir), { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isDirectory() && !entry.isSymbolicLink()) {
+      const child = await openChild(
+        dir,
+        entry.name,
+        constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+      );
+      try {
+        await rmRecursiveAt(child);
+      } finally {
+        await closeQuietly(child);
+      }
+      await rmdir(childProcPath(dir, entry.name));
+    } else {
+      await unlinkAt(dir, entry.name);
+    }
   }
 }
 
