@@ -198,6 +198,21 @@ test('readSkillPackageDir collects aux files, skipping SKILL.md and symlinks', a
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('readSkillPackageDir rejects a skill directory that is a symlink', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-pkg-link-'));
+  try {
+    const real = join(base, 'real');
+    const link = join(base, 'link');
+    await mkdir(real, { recursive: true });
+    await writeFile(join(real, 'SKILL.md'), MD);
+    await writeFile(join(real, 'hello.py'), 'print("Hello, World!")\n');
+    await symlink(real, link);
+    await assert.rejects(() => readSkillPackageDir(link));
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
 test('validateSkillPackageSpec allows non-English display names', async () => {
   const { validateSkillPackageSpec } = await import('../src/skills/skill-content.ts');
   assert.equal(validateSkillPackageSpec({ name: 'zip-demo', description: 'd' }), null);

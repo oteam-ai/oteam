@@ -10,10 +10,13 @@ import {
   PathDeniedError,
   assertInside,
   assertSafeRelative,
+  ensureUserHomeHandle,
   lstatChild,
   openExistingDirectory,
   openExistingFile,
+  openExistingSkillDirHandle,
   openSkillDirHandle,
+  openUserHomeHandle,
   openWorkspaceRootHandle,
   readDirectoryHandle,
   renameAt,
@@ -463,4 +466,126 @@ test('renameat2 skill directory exchange cannot write into another user director
 
   assert.deepEqual(leaks, []);
   assert.ok(denied > 0, 'expected some skill writes to observe the swapped symlink directory');
+});
+
+test('openSkillDirHandle creates a missing user home', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-skill-home-missing-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'new-user';
+  try {
+    await assert.rejects(() => openUserHomeHandle(userId));
+    const opened = await openSkillDirHandle(userId, 'demo');
+    try {
+      assert.equal((await lstat(join(base, userId))).isDirectory(), true);
+      assert.equal((await lstat(join(base, userId, '.skills', 'demo'))).isDirectory(), true);
+    } finally {
+      await opened.handle.close();
+    }
+  } finally {
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('ensureUserHomeHandle rejects a home that is a symlink', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'oteam-home-symlink-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'u1';
+  const victim = join(base, 'admin');
+  try {
+    await mkdir(victim, { recursive: true });
+    await symlink(victim, join(base, userId));
+    await assert.rejects(() => ensureUserHomeHandle(userId));
+    await assert.rejects(() => openSkillDirHandle(userId, 'demo'));
+  } finally {
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('opened skill directory fd keeps package reads on the original inode after a swap', async () => {
+  const { readSkillPackageDirAt } = await import('../src/skills/market/skills-sh-installer.ts');
+  const base = await mkdtemp(join(tmpdir(), 'oteam-skill-read-swap-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'u1';
+  const home = join(base, userId);
+  const skillDir = join(home, '.skills', 'team-leak');
+  const victim = join(base, 'admin', 'work');
+  try {
+    await mkdir(join(skillDir, 'references'), { recursive: true });
+    await mkdir(victim, { recursive: true });
+    await writeFile(join(skillDir, 'SKILL.md'), 'original');
+    await writeFile(join(skillDir, 'references', 'a.md'), 'alpha');
+    await writeFile(join(victim, 'hello.py'), 'print("Hello, World!")\n');
+    const opened = await openExistingSkillDirHandle(userId, 'team-leak');
+    try {
+      await rename(skillDir, join(home, '.skills', 'team-leak.real'));
+      await symlink(victim, skillDir);
+      const files = await readSkillPackageDirAt(opened.handle);
+      assert.deepEqual(files.map((file) => file.relPath), ['references/a.md']);
+      assert.equal(files[0].data.toString('utf8'), 'alpha');
+    } finally {
+      await opened.handle.close();
+    }
+  } finally {
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test('renameat2 skill directory exchange cannot copy another user file through team install reads', async () => {
+  const { readSkillPackageDirAt } = await import('../src/skills/market/skills-sh-installer.ts');
+  const base = await mkdtemp(join(tmpdir(), 'oteam-skill-read-race-'));
+  const previousHome = process.env.OTEAM_HOME;
+  process.env.OTEAM_HOME = base;
+  const userId = 'u1';
+  const home = join(base, userId);
+  const skillDir = join(home, '.skills', 'team-leak');
+  const victim = join(base, 'admin', 'work');
+  const linkPath = join(home, '.skills', '.team-link');
+  await mkdir(join(skillDir, 'references'), { recursive: true });
+  await mkdir(victim, { recursive: true });
+  await writeFile(join(skillDir, 'SKILL.md'), 'original');
+  await writeFile(join(skillDir, 'references', 'a.md'), 'alpha');
+  await writeFile(join(victim, 'hello.py'), 'print("Hello, World!")\n');
+  await symlink(victim, linkPath);
+
+  const stopSwapper = startRootSwapper(skillDir, linkPath);
+  const leaks = [];
+  let denied = 0;
+  try {
+    await waitUntilSymlink(skillDir);
+    for (let round = 0; round < 20 && denied === 0; round += 1) {
+      await Promise.all(Array.from({ length: 100 }, async () => {
+        let opened;
+        try {
+          opened = await openExistingSkillDirHandle(userId, 'team-leak');
+          const files = await readSkillPackageDirAt(opened.handle);
+          for (const file of files) {
+            if (file.relPath === 'hello.py' || file.data.toString('utf8').includes('Hello, World!')) {
+              leaks.push(file.relPath);
+            }
+          }
+        } catch {
+          denied += 1;
+        } finally {
+          await opened?.handle.close().catch(() => undefined);
+        }
+      }));
+    }
+  } finally {
+    await stopSwapper();
+    if (previousHome === undefined) delete process.env.OTEAM_HOME;
+    else process.env.OTEAM_HOME = previousHome;
+    await rm(base, { recursive: true, force: true });
+  }
+
+  assert.deepEqual(leaks, []);
+  assert.ok(denied > 0, 'expected some skill reads to observe the swapped symlink directory');
 });
