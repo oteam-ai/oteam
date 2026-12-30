@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import {
   Controller,
   Get,
@@ -40,7 +41,7 @@ export class HomeController {
       `inline; filename*=UTF-8''${encodeURIComponent(file.name)}`,
     );
     res.setHeader('Cache-Control', 'private, max-age=60');
-    return new StreamableFile(file.stream);
+    return new StreamableFile(createReadStream(file.path));
   }
 
   @Get('preview')
