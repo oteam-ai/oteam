@@ -7,26 +7,19 @@ import {
 import { Prisma } from '../prisma/client';
 import type { Workspace as WorkspaceRow } from '../prisma/client';
 import type { Workspace, WorkspaceDirEntry, WorkspaceDirListing, WorkspaceFile } from '@oteam/shared';
-import { createWriteStream, type ReadStream } from 'node:fs';
-import type { FileHandle } from 'node:fs/promises';
-import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
-import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { basename, extname, isAbsolute, join } from 'node:path';
+import { basename, extname, isAbsolute, join, relative as relativePath, resolve, sep } from 'node:path';
 import { getUserHome } from '../config/paths';
 import {
-  canonicalPathForHandle,
-  lstatChild,
-  openExistingDirectoryAt,
-  openExistingFileAt,
-  openUserHomeHandle,
-  openWorkspaceRootHandle,
-  readDirectoryHandle,
+  assertInside,
+  assertSafeRelative,
+  canonicalUserHome,
+  resolveExistingFile,
   verifyRootInside,
-  writeFileExclusiveAt,
 } from '../common/safe-path';
 import { I18nService } from '../i18n/i18n.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -45,14 +38,6 @@ export interface UploadedWorkspaceFile {
   mimetype: string;
   size: number;
   buffer: Buffer;
-}
-
-interface OpenedWorkspaceFile {
-  handle: FileHandle;
-  name: string;
-  relativePath: string;
-  mediaType: string;
-  size: number;
 }
 
 /** Minimal extension → MIME map used when serving workspace files inline. */
@@ -331,14 +316,12 @@ export class WorkspacesService {
     }
 
     const safeName = this.safeFileName(file.originalname);
-    let directory: FileHandle | undefined;
     try {
-      directory = (await openWorkspaceRootHandle(userId, workspace.path)).handle;
+      const directory = await verifyRootInside(userId, workspace.path);
       const savedName = await this.writeUniqueFile(directory, safeName, file.buffer);
-      const rootPath = await canonicalPathForHandle(directory);
       return {
         name: savedName,
-        path: join(rootPath, savedName),
+        path: join(directory, savedName),
         size: file.size,
         mediaType: file.mimetype || 'application/octet-stream',
       };
@@ -348,8 +331,6 @@ export class WorkspacesService {
           message: err instanceof Error ? err.message : String(err),
         }),
       );
-    } finally {
-      await directory?.close().catch(() => undefined);
     }
   }
 
@@ -375,7 +356,7 @@ export class WorkspacesService {
     userId: string,
     id: string,
     rawName: string,
-  ): Promise<{ stream: ReadStream; name: string; mediaType: string; size: number }> {
+  ): Promise<{ path: string; name: string; mediaType: string; size: number }> {
     const workspace = await this.prisma.workspace.findFirst({
       where: { id, userId },
     });
@@ -387,7 +368,11 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
     try {
-      return this.streamOpenedFile(await this.openWorkspaceRelativeFile(userId, workspace.path, name));
+      const root = await verifyRootInside(userId, workspace.path);
+      const path = await resolveExistingFile(root, name);
+      const info = await stat(path);
+      if (!info.isFile()) throw new Error('not a file');
+      return { path, name, mediaType: fileMimeType(name), size: info.size };
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
@@ -398,7 +383,7 @@ export class WorkspacesService {
     userId: string,
     id: string,
     rawPath: string,
-  ): Promise<{ stream: ReadStream; name: string; relativePath: string; mediaType: string; size: number }> {
+  ): Promise<{ path: string; name: string; relativePath: string; mediaType: string; size: number }> {
     const workspace = await this.prisma.workspace.findFirst({
       where: { id, userId },
     });
@@ -406,7 +391,8 @@ export class WorkspacesService {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
     try {
-      return this.streamOpenedFile(await this.openWorkspaceRelativeFile(userId, workspace.path, rawPath));
+      const root = await verifyRootInside(userId, workspace.path);
+      return await this.resolveFileUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
     }
@@ -416,99 +402,34 @@ export class WorkspacesService {
   async resolveHomeFilePath(
     userId: string,
     rawPath: string,
-  ): Promise<{ stream: ReadStream; name: string; relativePath: string; mediaType: string; size: number }> {
+  ): Promise<{ path: string; name: string; relativePath: string; mediaType: string; size: number }> {
     try {
-      return this.streamOpenedFile(await this.openHomeRelativeFile(userId, rawPath));
+      const root = await this.ensureUserHomeRoot(userId);
+      return await this.resolveFileUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('home.pathInvalid'));
     }
   }
 
-  private async openWorkspaceFile(
-    userId: string,
-    id: string,
+  private async resolveFileUnderRoot(
+    root: string,
     rawPath: string,
-  ): Promise<OpenedWorkspaceFile> {
-    const workspace = await this.prisma.workspace.findFirst({
-      where: { id, userId },
-    });
-    if (!workspace) {
-      throw new NotFoundException(this.i18n.t('workspace.notFound'));
-    }
-    try {
-      return await this.openWorkspaceRelativeFile(userId, workspace.path, rawPath);
-    } catch (err) {
-      if (err instanceof NotFoundException) throw err;
-      throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
-    }
-  }
-
-  private async openHomeFile(userId: string, rawPath: string): Promise<OpenedWorkspaceFile> {
-    try {
-      return await this.openHomeRelativeFile(userId, rawPath);
-    } catch (err) {
-      if (err instanceof NotFoundException) throw err;
-      throw new NotFoundException(this.i18n.t('home.pathInvalid'));
-    }
-  }
-
-  private async openWorkspaceRelativeFile(
-    userId: string,
-    workspacePath: string,
-    rawPath: string,
-  ): Promise<OpenedWorkspaceFile> {
-    const root = await openWorkspaceRootHandle(userId, workspacePath);
-    try {
-      return await this.openFileUnderRoot(root.handle, rawPath);
-    } finally {
-      await root.handle.close().catch(() => undefined);
-    }
-  }
-
-  private async openHomeRelativeFile(userId: string, rawPath: string): Promise<OpenedWorkspaceFile> {
-    await this.ensureUserHomeRoot(userId);
-    const root = await openUserHomeHandle(userId);
-    try {
-      return await this.openFileUnderRoot(root.handle, rawPath);
-    } finally {
-      await root.handle.close().catch(() => undefined);
-    }
-  }
-
-  private async openFileUnderRoot(root: FileHandle, rawPath: string): Promise<OpenedWorkspaceFile> {
+  ): Promise<{ path: string; name: string; relativePath: string; mediaType: string; size: number }> {
     if (rawPath === '' || rawPath.includes('\u0000')) {
       throw new Error('file path required');
     }
     const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+/, '');
-    const opened = await openExistingFileAt(root, normalized);
+    const absolute = await resolveExistingFile(root, normalized);
+    const info = await stat(absolute);
+    if (!info.isFile()) throw new Error('not a file');
+    const rel = relativePath(root, absolute);
     return {
-      handle: opened.handle,
-      name: opened.name,
-      relativePath: opened.relativePath,
-      mediaType: fileMimeType(opened.name),
-      size: opened.size,
+      path: absolute,
+      name: basename(absolute),
+      relativePath: rel.split(sep).join('/'),
+      mediaType: fileMimeType(absolute),
+      size: info.size,
     };
-  }
-
-  private streamOpenedFile(file: OpenedWorkspaceFile): {
-    stream: ReadStream;
-    name: string;
-    relativePath: string;
-    mediaType: string;
-    size: number;
-  } {
-    try {
-      return {
-        stream: file.handle.createReadStream({ autoClose: true }),
-        name: file.name,
-        relativePath: file.relativePath,
-        mediaType: file.mediaType,
-        size: file.size,
-      };
-    } catch (err) {
-      void file.handle.close().catch(() => undefined);
-      throw err;
-    }
   }
 
   /**
@@ -526,14 +447,11 @@ export class WorkspacesService {
     if (!workspace) {
       throw new NotFoundException(this.i18n.t('workspace.notFound'));
     }
-    let root: FileHandle | undefined;
     try {
-      root = (await openWorkspaceRootHandle(userId, workspace.path)).handle;
+      const root = await verifyRootInside(userId, workspace.path);
       return await this.listDirectoryUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('workspace.fileRequired'));
-    } finally {
-      await root?.close().catch(() => undefined);
     }
   }
 
@@ -542,68 +460,68 @@ export class WorkspacesService {
     userId: string,
     rawPath: string,
   ): Promise<WorkspaceDirListing> {
-    let root: FileHandle | undefined;
     try {
-      await this.ensureUserHomeRoot(userId);
-      root = (await openUserHomeHandle(userId)).handle;
+      const root = await this.ensureUserHomeRoot(userId);
       return await this.listDirectoryUnderRoot(root, rawPath);
     } catch {
       throw new NotFoundException(this.i18n.t('home.pathInvalid'));
-    } finally {
-      await root?.close().catch(() => undefined);
     }
   }
 
   private async listDirectoryUnderRoot(
-    root: FileHandle,
+    root: string,
     rawPath: string,
   ): Promise<WorkspaceDirListing> {
-    const opened = await openExistingDirectoryAt(root, rawPath);
-    try {
-      const listed = await readDirectoryHandle(opened.handle);
-      const entries: WorkspaceDirEntry[] = [];
-      for (const entry of listed) {
-        if (entry.isSymbolicLink()) continue;
-        let size = 0;
-        let mtimeMs = 0;
-        let createdAtMs = 0;
-        let isDir = false;
-        try {
-          const info = await lstatChild(opened.handle, entry.name);
-          if (info.isSymbolicLink()) continue;
-          isDir = info.isDirectory();
-          if (!isDir && !info.isFile()) continue;
-          size = isDir ? 0 : info.size;
-          mtimeMs = info.mtimeMs;
-          createdAtMs = info.birthtimeMs > 0 ? info.birthtimeMs : info.ctimeMs;
-        } catch {
-          continue;
-        }
-        const rel = opened.relativePath === ''
-          ? entry.name
-          : `${opened.relativePath}/${entry.name}`;
-        entries.push({
-          name: entry.name,
-          path: rel,
-          kind: isDir ? 'dir' : 'file',
-          size,
-          mtimeMs,
-          createdAtMs,
-        });
+    let directory = root;
+    const trimmed = rawPath.trim();
+    if (trimmed !== '') {
+      const safe = assertSafeRelative(trimmed.replace(/\\/g, '/').replace(/^\/+/, ''));
+      const target = resolve(root, safe);
+      const info = await lstat(target);
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error('not a directory');
       }
-      entries.sort((left, right) =>
-        left.kind === right.kind
-          ? left.name.localeCompare(right.name)
-          : left.kind === 'dir' ? -1 : 1,
-      );
-      return {
-        path: opened.relativePath,
-        entries: entries.slice(0, DIR_LISTING_MAX_ENTRIES),
-        truncated: entries.length > DIR_LISTING_MAX_ENTRIES,
-      };
-    } finally {
-      await opened.handle.close().catch(() => undefined);
+      directory = await realpath(target);
+      if (!assertInside(root, directory)) throw new Error('outside root');
     }
+    const listed = await readdir(directory, { withFileTypes: true });
+    const entries: WorkspaceDirEntry[] = [];
+    for (const entry of listed) {
+      if (entry.isSymbolicLink()) continue;
+      const isDir = entry.isDirectory();
+      if (!isDir && !entry.isFile()) continue;
+      const absolute = join(directory, entry.name);
+      let size = 0;
+      let mtimeMs = 0;
+      let createdAtMs = 0;
+      try {
+        const info = await stat(absolute);
+        size = isDir ? 0 : info.size;
+        mtimeMs = info.mtimeMs;
+        createdAtMs = info.birthtimeMs > 0 ? info.birthtimeMs : info.ctimeMs;
+      } catch {
+        continue;
+      }
+      const rel = relativePath(root, absolute).split(sep).join('/');
+      entries.push({
+        name: entry.name,
+        path: rel,
+        kind: isDir ? 'dir' : 'file',
+        size,
+        mtimeMs,
+        createdAtMs,
+      });
+    }
+    entries.sort((left, right) =>
+      left.kind === right.kind
+        ? left.name.localeCompare(right.name)
+        : left.kind === 'dir' ? -1 : 1,
+    );
+    return {
+      path: relativePath(root, directory).split(sep).join('/'),
+      entries: entries.slice(0, DIR_LISTING_MAX_ENTRIES),
+      truncated: entries.length > DIR_LISTING_MAX_ENTRIES,
+    };
   }
 
   /** Serve an office document as a generated PDF for the right-side preview. */
@@ -612,7 +530,7 @@ export class WorkspacesService {
     id: string,
     rawPath: string,
   ): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
-    const file = await this.openWorkspaceFile(userId, id, rawPath);
+    const file = await this.resolveFilePath(userId, id, rawPath);
     return this.previewOfficeFile(file);
   }
 
@@ -621,28 +539,19 @@ export class WorkspacesService {
     userId: string,
     rawPath: string,
   ): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
-    const file = await this.openHomeFile(userId, rawPath);
+    const file = await this.resolveHomeFilePath(userId, rawPath);
     return this.previewOfficeFile(file);
   }
 
-  private async previewOfficeFile(file: OpenedWorkspaceFile): Promise<{
-    buffer: Buffer;
+  private async previewOfficeFile(file: {
+    path: string;
     name: string;
-    mediaType: string;
-  }> {
-    let tempDirectory: string | undefined;
+  }): Promise<{ buffer: Buffer; name: string; mediaType: string }> {
+    if (!isOfficeFile(file.name)) {
+      throw new BadRequestException(this.i18n.t('workspace.fileRequired'));
+    }
+    const tempDirectory = await mkdtemp(join(tmpdir(), 'oteam-preview-'));
     try {
-      if (!isOfficeFile(file.name)) {
-        throw new BadRequestException(this.i18n.t('workspace.fileRequired'));
-      }
-      tempDirectory = await mkdtemp(join(tmpdir(), 'oteam-preview-'));
-      // Copy from the already-opened fd so LibreOffice never re-resolves a
-      // user-controlled path that could be swapped for a host symlink.
-      const snapshot = join(tempDirectory, `source${extname(file.name)}`);
-      await pipeline(
-        file.handle.createReadStream({ autoClose: false }),
-        createWriteStream(snapshot, { flags: 'wx', mode: 0o600 }),
-      );
       const profile = pathToFileURL(join(tempDirectory, 'profile')).href;
       await execFileAsync(
         LIBREOFFICE_BIN,
@@ -654,7 +563,7 @@ export class WorkspacesService {
           `-env:UserInstallation=${profile}`,
           '--outdir',
           tempDirectory,
-          snapshot,
+          file.path,
         ],
         { timeout: 30_000 },
       );
@@ -668,23 +577,19 @@ export class WorkspacesService {
         mediaType: 'application/pdf',
       };
     } catch (err) {
-      if (err instanceof BadRequestException) throw err;
       throw new InternalServerErrorException(
         this.i18n.t('workspace.uploadFailed', {
           message: err instanceof Error ? err.message : String(err),
         }),
       );
     } finally {
-      await file.handle.close().catch(() => undefined);
-      if (tempDirectory !== undefined) {
-        await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
-      }
+      await rm(tempDirectory, { recursive: true, force: true }).catch(() => undefined);
     }
   }
 
   /** Writes with O_EXCL and appends `-1`, `-2`, ... on name collisions. */
   private async writeUniqueFile(
-    directory: FileHandle,
+    directory: string,
     name: string,
     buffer: Buffer,
   ): Promise<string> {
@@ -693,7 +598,7 @@ export class WorkspacesService {
     for (let attempt = 0; attempt < 1000; attempt += 1) {
       const candidate = attempt === 0 ? name : `${stem}-${attempt}${extension}`;
       try {
-        await writeFileExclusiveAt(directory, candidate, buffer);
+        await writeFile(join(directory, candidate), buffer, { flag: 'wx' });
         return candidate;
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue;
@@ -727,8 +632,8 @@ export class WorkspacesService {
     return { ok: true };
   }
 
-  /** Ensures the user home exists as a real directory. */
-  private async ensureUserHomeRoot(userId: string): Promise<void> {
+  /** Ensures the user home exists as a real directory and returns its canonical path. */
+  private async ensureUserHomeRoot(userId: string): Promise<string> {
     const home = getUserHome(userId);
     try {
       await lstat(home);
@@ -736,6 +641,7 @@ export class WorkspacesService {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
       await mkdir(home, { recursive: true, mode: 0o700 });
     }
+    return canonicalUserHome(userId);
   }
 
   /** True when the path exists; non-ENOENT stat errors become a 500. */

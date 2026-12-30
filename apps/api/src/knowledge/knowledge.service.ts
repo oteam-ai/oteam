@@ -7,8 +7,7 @@ import {
 } from '@nestjs/common';
 import type { KnowledgeBase, KnowledgeDocument, ModelProvider } from '../prisma/client';
 import { createHash } from 'node:crypto';
-import type { ReadStream } from 'node:fs';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type {
   KnowledgeBaseSummary,
@@ -21,7 +20,7 @@ import {
   KNOWLEDGE_SOURCE_FILENAMES,
 } from '@oteam/shared';
 import { getOteamHome } from '../config/paths';
-import { openExistingFile } from '../common/safe-path';
+import { resolveExistingFile } from '../common/safe-path';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateKnowledgeBaseDto,
@@ -733,10 +732,7 @@ export class KnowledgeService {
     return this.documentSummary(row);
   }
 
-  async documentContent(
-    userId: string,
-    documentId: string,
-  ): Promise<{ stream: ReadStream; name: string; size: number }> {
+  async documentContent(userId: string, documentId: string): Promise<{ path: string; name: string; size: number }> {
     const row = await this.prisma.knowledgeDocument.findUnique({ where: { id: documentId } });
     if (!row) throw new NotFoundException('Document not found');
     await this.assertAccess(userId, row.knowledgeBaseId);
@@ -745,12 +741,9 @@ export class KnowledgeService {
       : null;
     if (!version) throw new NotFoundException('Document version not found');
     const root = join(this.root(), 'documents');
-    const opened = await openExistingFile(root, relative(root, version.sourcePath));
-    return {
-      stream: opened.handle.createReadStream({ autoClose: true }),
-      name: pdfDisplayName(row.originalName),
-      size: opened.size,
-    };
+    const path = await resolveExistingFile(root, relative(root, version.sourcePath));
+    const info = await stat(path);
+    return { path, name: pdfDisplayName(row.originalName), size: info.size };
   }
 
   async deleteDocument(userId: string, documentId: string): Promise<void> {
