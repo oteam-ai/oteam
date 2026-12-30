@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import { getSkillsHome } from '../config/paths';
 import {
   lstatChild,
+  openExistingSkillDirHandle,
   openSkillDirHandle,
   renameAt,
   rmRecursiveAt,
@@ -39,7 +40,7 @@ import type { MessageKey } from '../i18n/messages';
 import { PrismaService } from '../prisma/prisma.service';
 import { CATALOG, findCatalogSkill } from './catalog';
 import { CreateSkillDto, CreateSkillPackageDto, UpdateSkillDto } from './dto';
-import { readSkillPackageDir } from './market/skills-sh-installer';
+import { readSkillPackageDirAt } from './market/skills-sh-installer';
 import {
   extractSkillPackage,
   readZipEntries,
@@ -994,17 +995,25 @@ export class SkillsService implements OnModuleInit {
     const source = this.asSkillSource(representative.source);
     // Carry the representative's installed package files (references, scripts)
     // over to the new install; a missing source dir falls back to SKILL.md only.
+    // Keep the opened source fd through the copy so a renameat2 swap of the
+    // skill directory cannot redirect the read into another user's files.
     let packageFiles: SkillPackageFile[] | undefined;
     const sourceDir = this.skillDir(representative.ownerId, representative.slug);
+    let sourceHandle: FileHandle | undefined;
     try {
-      await verifyRootInside(representative.ownerId, sourceDir);
-      if (existsSync(join(sourceDir, SKILL_FILE_NAME))) {
-        packageFiles = await readSkillPackageDir(sourceDir);
+      sourceHandle = (
+        await openExistingSkillDirHandle(representative.ownerId, representative.slug)
+      ).handle;
+      const skillFile = await lstatChild(sourceHandle, SKILL_FILE_NAME);
+      if (skillFile.isFile()) {
+        packageFiles = await readSkillPackageDirAt(sourceHandle);
       }
     } catch (err) {
       console.warn(
         `[skills] team install could not read package files from ${sourceDir}: ${errorMessage(err)}`,
       );
+    } finally {
+      await sourceHandle?.close().catch(() => undefined);
     }
     try {
       const slug = await this.uniqueSlugFor(

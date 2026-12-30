@@ -100,6 +100,27 @@ export async function openUserHomeHandle(
 }
 
 /**
+ * Creates `$OTEAM_HOME/<userId>` when missing, then opens it with O_NOFOLLOW.
+ * A raced-in symlink is rejected by the open. Caller must close `handle`.
+ */
+export async function ensureUserHomeHandle(
+  userId: string,
+): Promise<{ handle: FileHandle; path: string }> {
+  const home = getUserHome(userId);
+  try {
+    const info = await lstat(home);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new PathDeniedError('user home is not a real directory');
+    }
+  } catch (err) {
+    if (err instanceof PathDeniedError) throw err;
+    if (!isFsError(err, 'ENOENT')) throw err;
+    await mkdir(home, { recursive: true, mode: 0o700 });
+  }
+  return openUserHomeHandle(userId);
+}
+
+/**
  * Opens a directory that must live inside the user's home. The open itself
  * uses O_NOFOLLOW, so a renameat2 exchange with a symlink cannot redirect
  * the handle. Caller must close `handle`.
@@ -393,9 +414,38 @@ export async function openOrCreateDirectoryAt(
 
 /**
  * Opens `$OTEAM_HOME/<userId>/.skills/<slug>` through home and `.skills` fds.
- * Creates missing directories. Caller must close `handle`.
+ * Creates a missing user home and missing directories. Caller must close `handle`.
  */
 export async function openSkillDirHandle(
+  userId: string,
+  slug: string,
+): Promise<{ handle: FileHandle; path: string }> {
+  const home = await ensureUserHomeHandle(userId);
+  let skills: FileHandle | undefined;
+  let skill: FileHandle | undefined;
+  try {
+    skills = await openOrCreateDirectoryAt(home.handle, '.skills');
+    skill = await openOrCreateDirectoryAt(skills, slug);
+    const path = await canonicalPathForHandle(skill);
+    if (!assertInside(home.path, path) || path === home.path) {
+      throw new PathDeniedError('skill directory outside user home');
+    }
+    return { handle: skill, path };
+  } catch (err) {
+    await closeQuietly(skill);
+    throw err;
+  } finally {
+    await closeQuietly(skills);
+    await closeQuietly(home.handle);
+  }
+}
+
+/**
+ * Opens an existing `$OTEAM_HOME/<userId>/.skills/<slug>` without creating it.
+ * Every component is opened with O_NOFOLLOW so a later path swap cannot
+ * redirect I/O. Caller must close `handle`.
+ */
+export async function openExistingSkillDirHandle(
   userId: string,
   slug: string,
 ): Promise<{ handle: FileHandle; path: string }> {
@@ -403,8 +453,16 @@ export async function openSkillDirHandle(
   let skills: FileHandle | undefined;
   let skill: FileHandle | undefined;
   try {
-    skills = await openOrCreateDirectoryAt(home.handle, '.skills');
-    skill = await openOrCreateDirectoryAt(skills, slug);
+    skills = await openChild(
+      home.handle,
+      '.skills',
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
+    skill = await openChild(
+      skills,
+      slug,
+      constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    );
     const path = await canonicalPathForHandle(skill);
     if (!assertInside(home.path, path) || path === home.path) {
       throw new PathDeniedError('skill directory outside user home');
