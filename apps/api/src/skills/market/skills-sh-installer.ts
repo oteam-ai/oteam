@@ -12,11 +12,20 @@
  */
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { buildAgentEnv } from '../../agents/sandbox/env';
+import {
+  PathDeniedError,
+  lstatChild,
+  openExistingDirectory,
+  openExistingDirectoryAt,
+  openExistingFileAt,
+  readDirectoryHandle,
+} from '../../common/safe-path';
 import type { SkillPackageFile } from './zip';
 
 const execFileAsync = promisify(execFile);
@@ -57,39 +66,89 @@ export function parseSkillsShInstallRef(ref: string): SkillsShInstallRef | null 
   return { owner: parts[0], repo: parts[1], skillId: parts[2] };
 }
 
+function isSkippableOpenError(err: unknown): boolean {
+  if (err instanceof PathDeniedError) return true;
+  const code = (err as NodeJS.ErrnoException).code;
+  return code === 'ENOENT' || code === 'ELOOP' || code === 'ENOTDIR';
+}
+
 /**
- * Reads every regular file of an installed skill directory into memory,
+ * Reads every regular file of an already-opened skill directory into memory,
  * skipping the canonical SKILL.md (always regenerated from the database) and
- * symlinks. Enforces the same file/byte caps as archive extraction.
+ * symlinks. Walks from the directory fd with O_NOFOLLOW so a later path swap
+ * cannot redirect the copy. Enforces the same file/byte caps as archive
+ * extraction.
  */
-export async function readSkillPackageDir(dir: string): Promise<SkillPackageFile[]> {
+export async function readSkillPackageDirAt(dir: FileHandle): Promise<SkillPackageFile[]> {
   const files: SkillPackageFile[] = [];
   let totalBytes = 0;
-  const walk = async (current: string): Promise<void> => {
-    const entries = await readdir(current, { withFileTypes: true });
+  const walk = async (current: FileHandle, prefix: string): Promise<void> => {
+    const entries = await readDirectoryHandle(current);
     for (const entry of entries) {
-      const full = join(current, entry.name);
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
-        await walk(full);
+      let info;
+      try {
+        info = await lstatChild(current, entry.name);
+      } catch (err) {
+        if (isSkippableOpenError(err)) continue;
+        throw err;
+      }
+      if (info.isSymbolicLink()) continue;
+      const relPath = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+      if (info.isDirectory()) {
+        let child: FileHandle | undefined;
+        try {
+          child = (await openExistingDirectoryAt(current, entry.name)).handle;
+        } catch (err) {
+          if (isSkippableOpenError(err)) continue;
+          throw err;
+        }
+        try {
+          await walk(child, relPath);
+        } finally {
+          await child.close().catch(() => undefined);
+        }
         continue;
       }
-      if (!entry.isFile()) continue;
-      const relPath = relative(dir, full).split(sep).join('/');
+      if (!info.isFile()) continue;
       if (relPath === 'SKILL.md' || relPath === '.SKILL.md.tmp') continue;
-      const data = await readFile(full);
-      totalBytes += data.length;
-      if (totalBytes > PACKAGE_MAX_BYTES) {
-        throw new Error('skill package exceeds the 25 MiB limit');
+      let opened;
+      try {
+        opened = await openExistingFileAt(current, entry.name);
+      } catch (err) {
+        if (isSkippableOpenError(err)) continue;
+        throw err;
       }
-      if (files.length >= PACKAGE_MAX_FILES) {
-        throw new Error('skill package exceeds the 1000-file limit');
+      try {
+        const data = await opened.handle.readFile();
+        totalBytes += data.length;
+        if (totalBytes > PACKAGE_MAX_BYTES) {
+          throw new Error('skill package exceeds the 25 MiB limit');
+        }
+        if (files.length >= PACKAGE_MAX_FILES) {
+          throw new Error('skill package exceeds the 1000-file limit');
+        }
+        files.push({ relPath, data });
+      } finally {
+        await opened.handle.close().catch(() => undefined);
       }
-      files.push({ relPath, data });
     }
   };
-  await walk(dir);
+  await walk(dir, '');
   return files;
+}
+
+/**
+ * Reads every regular file of an installed skill directory into memory.
+ * The directory itself is opened with O_NOFOLLOW; a symlink at `dir` is
+ * rejected rather than followed.
+ */
+export async function readSkillPackageDir(dir: string): Promise<SkillPackageFile[]> {
+  const opened = await openExistingDirectory(dir, '');
+  try {
+    return await readSkillPackageDirAt(opened.handle);
+  } finally {
+    await opened.handle.close().catch(() => undefined);
+  }
 }
 
 /**
